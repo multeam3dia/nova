@@ -22,8 +22,8 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
-
+      # The ubuntu runner ships the Android SDK. setup-android is not needed
+      # and fails on the license prompt of newer runner images.
       - name: Version aus dem Tag lesen
         id: v
         run: |
