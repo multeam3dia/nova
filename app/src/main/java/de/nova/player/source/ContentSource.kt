@@ -1,0 +1,140 @@
+package de.nova.player.source
+
+import de.nova.player.core.Card
+import de.nova.player.core.Details
+import de.nova.player.core.Episode
+import de.nova.player.core.Genre
+import de.nova.player.core.Hoster
+import de.nova.player.core.Kind
+import de.nova.player.core.Net
+import de.nova.player.core.SourceId
+import de.nova.player.core.Stream
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+
+/**
+ * One catalog. The app shows three catalogs (movies, series, anime) and never
+ * names the site behind them.
+ */
+interface ContentSource {
+    val id: SourceId
+    val kind: Kind
+    val base: String
+
+    suspend fun popular(): List<Card>
+
+    /** The complete list, or one page of it. Page 1 is the start. */
+    suspend fun catalog(page: Int): List<Card>
+    suspend fun genres(): List<Genre>
+    suspend fun byGenre(slug: String, page: Int): List<Card>
+    suspend fun search(query: String): List<Card>
+
+    suspend fun details(url: String): Details
+    suspend fun episodes(seasonUrl: String): List<Episode>
+
+    /** Language tracks and hoster links of an episode or movie page. */
+    suspend fun hosters(pageUrl: String): List<Hoster>
+
+    /** Turns a hoster entry into a direct stream the player can open. */
+    suspend fun resolve(hoster: Hoster, pageUrl: String): Stream
+}
+
+object Sources {
+    val aniworld: ContentSource by lazy { AniworldSource() }
+    val serienstream: ContentSource by lazy { SerienstreamSource() }
+    val filmo: ContentSource by lazy { FilmoSource() }
+
+    fun of(kind: Kind): ContentSource = when (kind) {
+        Kind.ANIME -> aniworld
+        Kind.SERIES -> serienstream
+        Kind.MOVIE -> filmo
+    }
+
+    fun byId(id: SourceId): ContentSource = when (id) {
+        SourceId.ANIWORLD -> aniworld
+        SourceId.SERIENSTREAM -> serienstream
+        SourceId.FILMO -> filmo
+    }
+}
+
+/** Shared reading helpers. All three sites build their lists the same way. */
+internal object Cards {
+
+    fun poster(img: Element): String? {
+        val raw = sequenceOf("data-src", "data-original", "src")
+            .map { img.attr(it) }
+            .firstOrNull { it.isNotBlank() && !it.startsWith("data:") }
+        return raw
+    }
+
+    /**
+     * Reads every poster card whose link starts with [prefix].
+     * [trim] cuts the link down to the title page, so a season link does not
+     * produce a second entry.
+     */
+    fun parse(
+        doc: Document,
+        base: String,
+        prefix: String,
+        source: SourceId,
+        kind: Kind,
+        trim: (String) -> String
+    ): List<Card> {
+        val out = LinkedHashMap<String, Card>()
+        for (a in doc.select("a[href]")) {
+            val href = a.attr("href")
+            if (!href.contains(prefix)) continue
+            val abs = Net.absolute(base, href) ?: continue
+            val url = trim(abs)
+            if (url in out) continue
+            val img = a.selectFirst("img") ?: continue
+            var title = img.attr("alt").trim()
+            if (title.isBlank()) title = a.attr("title").trim()
+            if (title.isBlank()) {
+                title = a.selectFirst(
+                    ".movie-poster-grid-card__title, .v2-poster__title, .show-title, h6, h3"
+                )?.text()?.trim().orEmpty()
+            }
+            if (title.isBlank()) title = a.text().trim()
+            if (title.isBlank()) continue
+            val poster = poster(img)?.let { Net.absolute(base, it) }
+            val note = a.selectFirst(".v2-poster__sub, .show-genre")?.text()?.trim()
+            out[url] = Card(title, url, poster, source, kind, note?.takeIf { it.isNotBlank() })
+        }
+        return out.values.toList()
+    }
+
+    /** Reads the plain A–Z index that one of the sites serves without posters. */
+    fun textList(
+        doc: Document,
+        base: String,
+        prefix: String,
+        itemSelector: String,
+        source: SourceId,
+        kind: Kind
+    ): List<Card> {
+        val out = LinkedHashMap<String, Card>()
+        for (a in doc.select("$itemSelector a[href]")) {
+            val href = a.attr("href")
+            if (!href.contains(prefix)) continue
+            val url = Net.absolute(base, href) ?: continue
+            val title = a.text().trim().ifBlank { a.attr("title").trim() }
+            if (title.isBlank()) continue
+            out.putIfAbsent(url, Card(title, url, null, source, kind))
+        }
+        return out.values.toList()
+    }
+
+    fun genres(doc: Document, base: String, pattern: String): List<Genre> {
+        val seen = LinkedHashMap<String, Genre>()
+        for (a in doc.select("a[href*=$pattern]")) {
+            val href = a.attr("href")
+            val slug = href.substringAfterLast("/").substringBefore("?").trim()
+            val name = a.text().trim().ifBlank { slug }
+            if (slug.isBlank() || name.isBlank()) continue
+            if (name.lowercase() in setOf("mehr", "alle", "mehr anzeigen")) continue
+            seen.putIfAbsent(slug, Genre(name.replaceFirstChar { it.uppercase() }, slug))
+        }
+        return seen.values.toList()
+    }
+}

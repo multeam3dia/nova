@@ -1,0 +1,79 @@
+name: APK bauen und Release anlegen
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Version aus dem Tag lesen
+        id: v
+        run: |
+          RAW="${GITHUB_REF_NAME#v}"
+          if [ -z "$RAW" ]; then RAW="0.0.0-${GITHUB_SHA::7}"; fi
+          # Keep the version code above the codes of the local builds.
+          CODE=$(( 100 + $(git rev-list --count HEAD) ))
+          echo "name=$RAW" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+
+      - name: Signaturschlüssel einsetzen
+        env:
+          KS: ${{ secrets.KEYSTORE_BASE64 }}
+          KSPASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEYPASS: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/nova.jks"
+            {
+              echo "KEYSTORE_FILE=$RUNNER_TEMP/nova.jks"
+              echo "KEYSTORE_PASSWORD=$KSPASS"
+              echo "KEY_ALIAS=$ALIAS"
+              echo "KEY_PASSWORD=$KEYPASS"
+            } >> "$GITHUB_ENV"
+          else
+            echo "::error::Der Signaturschlüssel fehlt. Ohne ihn hat jede APK eine andere Signatur und der Update-Knopf kann sie nicht installieren."
+            echo "Lege diese vier Repository-Secrets an: KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD."
+            exit 1
+          fi
+
+      - name: Bauen
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleRelease --console=plain --no-daemon \
+            -PVER_NAME=${{ steps.v.outputs.name }} \
+            -PVER_CODE=${{ steps.v.outputs.code }}
+
+      - name: APK umbenennen
+        run: cp app/build/outputs/apk/release/app-release.apk "Nova-${{ steps.v.outputs.name }}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: Nova-*.apk
+
+      - name: Release anlegen
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Nova-${{ steps.v.outputs.name }}.apk
+          name: Nova ${{ steps.v.outputs.name }}
+          body: "Automatischer Build von ${{ github.sha }}. Der Update-Knopf in der App findet dieses Release."

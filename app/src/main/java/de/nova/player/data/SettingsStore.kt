@@ -1,0 +1,44 @@
+package de.nova.player.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore by preferencesDataStore(name = "nova_settings")
+
+data class Settings(
+    val track: String = "Deutsch",
+    val hoster: String = "VOE",
+    val autoplayNext: Boolean = true,
+    val updateRepo: String = "multeam3dia/nova"
+)
+
+class SettingsStore(private val context: Context) {
+
+    private val keyTrack = stringPreferencesKey("track")
+    private val keyHoster = stringPreferencesKey("hoster")
+    private val keyRepo = stringPreferencesKey("update_repo")
+
+    val flow: Flow<Settings> = context.dataStore.data.map { prefs ->
+        Settings(
+            track = prefs[keyTrack] ?: "Deutsch",
+            hoster = prefs[keyHoster] ?: "VOE",
+            updateRepo = prefs[keyRepo] ?: "multeam3dia/nova"
+        )
+    }
+
+    suspend fun setTrack(value: String) {
+        context.dataStore.edit { it[keyTrack] = value }
+    }
+
+    suspend fun setHoster(value: String) {
+        context.dataStore.edit { it[keyHoster] = value }
+    }
+
+    suspend fun setUpdateRepo(value: String) {
+        context.dataStore.edit { it[keyRepo] = value }
+    }
+}

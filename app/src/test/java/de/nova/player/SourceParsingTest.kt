@@ -1,0 +1,200 @@
+package de.nova.player
+
+import de.nova.player.core.Net
+import de.nova.player.source.AniworldSource
+import de.nova.player.source.FilmoSource
+import de.nova.player.source.SerienstreamSource
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * Runs the real parsers against pages that were saved from the live sites.
+ * A site change shows up here as a failing test instead of an empty screen.
+ */
+class SourceParsingTest {
+
+    @Before
+    fun setUp() {
+        Net.transport = { url -> page(url) }
+    }
+
+    @After
+    fun tearDown() {
+        Net.transport = null
+    }
+
+    private fun page(url: String): String {
+        val name = when {
+            url == "https://aniworld.to" || url == "https://aniworld.to/" -> "aniworld_home.html"
+            url == "https://serienstream.to" || url == "https://serienstream.to/" -> "st_home.html"
+            url.contains("aniworld.to/suche") -> "aniworld_search.html"
+            url.contains("aniworld.to/beliebte-animes") -> "aniworld_popular.html"
+            url.contains("aniworld.to/animes") -> "aniworld_catalog.html"
+            url.contains("/episode-") -> "aniworld_episode.html"
+            url.contains("/staffel-") -> "aniworld_series.html"
+            url.contains("aniworld.to/anime/") -> "aniworld_series.html"
+            url.contains("aniworld.to/genre/") -> "aniworld_popular.html"
+
+            url.contains("serienstream.to/suche") -> "st_search.html"
+            url.contains("serienstream.to/beliebte-serien") -> "st_popular.html"
+            url.contains("serienstream.to/serien") -> "st_catalog.html"
+            url.contains("/episode-") -> "st_episode.html"
+            url.contains("/staffel-") -> "st_season.html"
+            url.contains("serienstream.to/serie/") -> "st_series.html"
+            url.contains("serienstream.to/genre/") -> "st_genre.html"
+
+            url.contains("filmo.to/popular") -> "fi_popular.html"
+            url.contains("filmo.to/search") -> "fi_search.html"
+            url.contains("filmo.to/movies?page") -> "fi_catalog.html"
+            url.contains("filmo.to/movies/") -> "fi_movie.html"
+            url.contains("filmo.to/genres") -> "fi_popular.html"
+
+            else -> throw IllegalArgumentException("No fixture for $url")
+        }
+        return checkNotNull(javaClass.classLoader?.getResourceAsStream("fixtures/$name")) {
+            "missing fixture $name"
+        }.bufferedReader().use { it.readText() }
+    }
+
+    @Test
+    fun aniworldPopularHasTitlesAndPosters() = runBlocking {
+        val cards = AniworldSource().popular()
+        assertTrue("popular list is empty", cards.size > 10)
+        val first = cards.first()
+        assertTrue("title blank", first.title.isNotBlank())
+        assertTrue("poster missing: ${first.poster}", first.poster?.startsWith("http") == true)
+        assertTrue("url wrong: ${first.url}", first.url.startsWith("https://aniworld.to/anime/"))
+    }
+
+    @Test
+    fun aniworldSearchFindsNaruto() = runBlocking {
+        val cards = AniworldSource().search("naruto")
+        assertTrue("no results", cards.isNotEmpty())
+        assertTrue(
+            "Naruto missing in ${cards.take(5).map { it.title }}",
+            cards.any { it.title.equals("Naruto", ignoreCase = true) }
+        )
+    }
+
+    @Test
+    fun aniworldCatalogIsTheWholeList() = runBlocking {
+        val cards = AniworldSource().catalog(1)
+        assertTrue("catalog too small: ${cards.size}", cards.size > 1000)
+    }
+
+    @Test
+    fun aniworldDetailsAndEpisodes() = runBlocking {
+        val source = AniworldSource()
+        val details = source.details("https://aniworld.to/anime/solo-leveling")
+        assertEquals("Solo Leveling", details.title.trim())
+        assertTrue("no seasons", details.seasons.isNotEmpty())
+
+        val season = details.seasons.first { it.number == 1 }
+        val episodes = source.episodes(season.url)
+        assertTrue("no episodes", episodes.isNotEmpty())
+        assertEquals(1, episodes.first().number)
+        assertTrue(episodes.first().url.contains("/staffel-1/episode-1"))
+    }
+
+    @Test
+    fun aniworldHostersCarryLanguageAndHoster() = runBlocking {
+        val hosters = AniworldSource()
+            .hosters("https://aniworld.to/anime/solo-leveling/staffel-1/episode-1")
+        assertTrue("no hosters", hosters.isNotEmpty())
+        assertTrue("VOE missing: $hosters", hosters.any { it.name == "VOE" })
+        assertTrue("language label missing", hosters.any { it.trackLabel.contains("Deutsch") })
+        assertTrue("redirect link wrong", hosters.first().url.contains("/r?t="))
+    }
+
+    @Test
+    fun serienstreamPopularSearchAndDetails() = runBlocking {
+        val source = SerienstreamSource()
+        val popular = source.popular()
+        assertTrue("popular empty", popular.size > 10)
+        assertTrue("poster missing", popular.first().poster?.startsWith("http") == true)
+
+        val hits = source.search("dark")
+        assertTrue("no search hits", hits.isNotEmpty())
+        assertTrue(
+            "no dark title in ${hits.take(5).map { it.title }}",
+            hits.any { it.title.contains("dark", ignoreCase = true) }
+        )
+
+        val details = source.details("https://serienstream.to/serie/dark")
+        assertEquals("Dark", details.title.trim())
+        assertTrue("no seasons", details.seasons.isNotEmpty())
+        assertTrue("no genres", details.genres.isNotEmpty())
+    }
+
+    @Test
+    fun serienstreamEpisodesAndHosters() = runBlocking {
+        val source = SerienstreamSource()
+        val episodes = source.episodes("https://serienstream.to/serie/dark/staffel-1")
+        assertTrue("no episodes", episodes.isNotEmpty())
+        assertEquals(1, episodes.first().number)
+
+        val hosters = source.hosters("https://serienstream.to/serie/dark/staffel-1/episode-1")
+        assertTrue("no hosters", hosters.isNotEmpty())
+        assertTrue("direct link wrong", hosters.first().url.contains("/r?t="))
+    }
+
+    @Test
+    fun filmoPopularSearchAndDetails() = runBlocking {
+        val source = FilmoSource()
+        val popular = source.popular()
+        assertTrue("popular empty", popular.size > 10)
+        assertTrue("url wrong", popular.first().url.startsWith("https://filmo.to/movies/"))
+
+        val hits = source.search("heat")
+        assertTrue("no search hits", hits.isNotEmpty())
+
+        val details = source.details("https://filmo.to/movies/bad-day")
+        assertEquals("Bad Day", details.title.trim())
+        assertTrue("single flag missing", details.single)
+        assertTrue("no description", !details.description.isNullOrBlank())
+        assertTrue("no genres: ${details.genres}", details.genres.isNotEmpty())
+        assertTrue("no year", !details.year.isNullOrBlank())
+    }
+
+    @Test
+    fun filmoHostersReadChips() = runBlocking {
+        val hosters = FilmoSource().hosters("https://filmo.to/movies/bad-day")
+        assertTrue("no hosters", hosters.isNotEmpty())
+        assertTrue("token missing", hosters.first().url.contains("|"))
+        assertTrue(
+            "language missing: $hosters",
+            hosters.any { it.trackLabel == "Deutsch" }
+        )
+    }
+
+    @Test
+    fun genresComeFromTheSites() = runBlocking {
+        val aniworld = AniworldSource().genres()
+        assertTrue("aniworld genres empty", aniworld.isNotEmpty())
+        assertTrue(aniworld.any { it.slug == "action" })
+
+        val series = SerienstreamSource().genres()
+        assertTrue("serienstream genres empty", series.isNotEmpty())
+        assertTrue(series.any { it.slug == "action" })
+
+        assertTrue("filmo genres empty", FilmoSource().genres().isNotEmpty())
+    }
+
+    @Test
+    fun catalogsListTitlesWithoutPosters() = runBlocking {
+        val anime = AniworldSource().catalog(1)
+        assertTrue("anime catalog empty", anime.size > 1000)
+        assertTrue(anime.any { it.title.contains("Solo Leveling", ignoreCase = true) })
+
+        val series = SerienstreamSource().catalog(1)
+        assertTrue("series catalog empty", series.size > 1000)
+        assertTrue(series.any { it.title.equals("Dark", ignoreCase = true) })
+
+        val movies = FilmoSource().catalog(1)
+        assertTrue("movie catalog empty", movies.size > 10)
+    }
+}

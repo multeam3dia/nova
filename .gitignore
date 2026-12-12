@@ -1,0 +1,18 @@
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build
+/app/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+scratch/
+
+# signing key stays on this machine
+/signing/
+/reference/
+/nova-source.zip
+*.log

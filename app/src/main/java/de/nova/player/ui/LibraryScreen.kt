@@ -1,0 +1,173 @@
+package de.nova.player.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import de.nova.player.core.Kind
+import de.nova.player.data.LibraryStore
+import de.nova.player.data.ProgressEntry
+import de.nova.player.data.WatchEntry
+
+@Composable
+fun LibraryScreen(
+    library: LibraryStore,
+    onOpenTitle: (String, Kind) -> Unit,
+    onPlayEpisode: (ProgressEntry) -> Unit
+) {
+    val progress by library.progress.collectAsState()
+    val watchlist by library.watchlist.collectAsState()
+
+    val continueList = progress.values
+        .filter { it.positionMs > 10_000 && !it.finished }
+        .sortedByDescending { it.updatedAt }
+
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { SectionTitle("Weiterschauen") }
+        if (continueList.isEmpty()) {
+            item {
+                Text(
+                    text = "Noch nichts angefangen.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+        } else {
+            items(continueList, key = { it.key }) { entry ->
+                ContinueRow(entry) { onPlayEpisode(entry) }
+            }
+        }
+
+        item { SectionTitle("Merkliste") }
+        val list = watchlist.values.sortedByDescending { it.addedAt }
+        if (list.isEmpty()) {
+            item {
+                Text(
+                    text = "Noch nichts gemerkt. Nutze das Lesezeichen auf einer Detailseite.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+        } else {
+            items(list, key = { it.url }) { entry ->
+                WatchRow(entry) {
+                    val kind = LibraryStore.kindOf(entry.kind)
+                    onOpenTitle(entry.url, kind)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContinueRow(entry: ProgressEntry, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .focusRing(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Poster(entry.poster)
+            Column(Modifier.padding(start = 12.dp)) {
+                Text(
+                    text = entry.showTitle.ifBlank { entry.title },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (entry.number > 0) "S${entry.season} · E${entry.number} · ${entry.title}"
+                    else entry.title,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                LinearProgressIndicator(
+                    progress = { entry.percent },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .height(3.dp),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WatchRow(entry: WatchEntry, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusRing(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Poster(entry.poster)
+        Column(Modifier.padding(start = 12.dp)) {
+            Text(
+                text = entry.title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = LibraryStore.kindOf(entry.kind).label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
+@Composable
+private fun Poster(url: String?) {
+    androidx.compose.foundation.layout.Box(
+        modifier = Modifier
+            .width(52.dp)
+            .height(78.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        if (!url.isNullOrBlank()) {
+            AsyncImage(
+                model = url,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}

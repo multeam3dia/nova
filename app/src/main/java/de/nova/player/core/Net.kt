@@ -1,0 +1,141 @@
+package de.nova.player.core
+
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.JavaNetCookieJar
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
+import java.net.CookieManager
+import java.net.CookiePolicy
+import java.util.concurrent.TimeUnit
+
+/**
+ * All network access goes through here. The sites answer plain HTTP requests, so
+ * no browser engine is needed for the catalog. Only hoster pages need a little
+ * JavaScript emulation, and that lives in [de.nova.player.stream.Extractors].
+ */
+object Net {
+
+    const val UA =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+    val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    private val cookies = JavaNetCookieJar(CookieManager(null, CookiePolicy.ACCEPT_ALL))
+
+    val client: OkHttpClient = OkHttpClient.Builder()
+        .cookieJar(cookies)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(40, TimeUnit.SECONDS)
+        .callTimeout(60, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+
+    private fun request(url: String, referer: String?): Request =
+        Request.Builder()
+            .url(url)
+            .header("User-Agent", UA)
+            .header("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "de-DE,de;q=0.9,en;q=0.6")
+            .header("Upgrade-Insecure-Requests", "1")
+            .apply { if (referer != null) header("Referer", referer) }
+            .build()
+
+    /** Test seam: a reader can answer server calls from saved pages. */
+    var transport: (suspend (String) -> String)? = null
+
+    suspend fun text(url: String, referer: String? = null): String {
+        transport?.let { return it(url) }
+        return withContext(Dispatchers.IO) {
+            client.newCall(request(url, referer)).execute().use { resp ->
+                if (!resp.isSuccessful) throw HttpError(resp.code, url)
+                resp.body?.string().orEmpty()
+            }
+        }
+    }
+
+    suspend fun doc(url: String, referer: String? = null): Document =
+        withContext(Dispatchers.IO) { Jsoup.parse(text(url, referer), url) }
+
+    /** Follows the response chain and reports the final URL, which hosters rely on. */
+    suspend fun follow(url: String, referer: String? = null): Pair<String, String> =
+        withContext(Dispatchers.IO) {
+            client.newCall(request(url, referer)).execute().use { resp ->
+                if (!resp.isSuccessful) throw HttpError(resp.code, url)
+                resp.request.url.toString() to resp.body?.string().orEmpty()
+            }
+        }
+
+    suspend fun postJson(
+        url: String,
+        body: String,
+        referer: String?,
+        csrf: String?,
+        xhr: Boolean = true
+    ): String = withContext(Dispatchers.IO) {
+        val b = Request.Builder()
+            .url(url)
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .header("User-Agent", UA)
+            .header("Accept", "application/json, text/plain, */*")
+            .header("Content-Type", "application/json")
+            .header("Accept-Language", "de-DE,de;q=0.9")
+            .apply {
+                if (referer != null) header("Referer", referer)
+                if (csrf != null) header("X-CSRF-TOKEN", csrf)
+                if (xhr) header("X-Requested-With", "XMLHttpRequest")
+            }
+            .build()
+        client.newCall(b).execute().use { resp ->
+            if (!resp.isSuccessful) throw HttpError(resp.code, url)
+            resp.body?.string().orEmpty()
+        }
+    }
+
+    suspend fun postForm(url: String, fields: Map<String, String>, referer: String?): String =
+        withContext(Dispatchers.IO) {
+            val form = FormBody.Builder().apply { fields.forEach { (k, v) -> add(k, v) } }.build()
+            val b = Request.Builder()
+                .url(url)
+                .post(form)
+                .header("User-Agent", UA)
+                .header("Referer", referer ?: url)
+                .build()
+            client.newCall(b).execute().use { resp ->
+                if (!resp.isSuccessful) throw HttpError(resp.code, url)
+                resp.body?.string().orEmpty()
+            }
+        }
+
+    fun absolute(base: String, href: String?): String? {
+        if (href.isNullOrBlank()) return null
+        val h = unescapeHtml(href.trim())
+        return when {
+            h.startsWith("http://") || h.startsWith("https://") -> h
+            h.startsWith("//") -> "https:$h"
+            else -> base.toHttpUrlOrNull()?.resolve(h)?.toString()
+                ?: runCatching { java.net.URI(base).resolve(h).toString() }.getOrNull()
+        }
+    }
+
+    fun unescapeHtml(s: String): String = Jsoup.parse(s).text().ifBlank { s }
+
+    suspend fun <T> guard(tag: String, block: suspend () -> T): T? = try {
+        block()
+    } catch (t: Throwable) {
+        Log.w("Nova", "$tag failed: ${t.message}")
+        null
+    }
+}
+
+class HttpError(val code: Int, val url: String) : Exception("HTTP $code for $url")

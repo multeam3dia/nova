@@ -1,0 +1,138 @@
+package de.nova.player.source
+
+import de.nova.player.core.Card
+import de.nova.player.core.Details
+import de.nova.player.core.Episode
+import de.nova.player.core.Genre
+import de.nova.player.core.Hoster
+import de.nova.player.core.Kind
+import de.nova.player.core.Net
+import de.nova.player.core.Season
+import de.nova.player.core.SourceId
+import de.nova.player.core.Stream
+import de.nova.player.stream.Extractors
+import org.jsoup.nodes.Document
+
+/** Series. */
+class SerienstreamSource : ContentSource {
+    override val id = SourceId.SERIENSTREAM
+    override val kind = Kind.SERIES
+    override val base = "https://serienstream.to"
+
+    private fun trim(url: String): String {
+        val slug = url.substringAfter("/serie/").trim('/').substringBefore("/")
+        return "$base/serie/$slug"
+    }
+
+    private fun cards(doc: Document) = Cards.parse(doc, base, "/serie/", id, kind, ::trim)
+
+    override suspend fun popular(): List<Card> = cards(Net.doc("$base/beliebte-serien"))
+
+    override suspend fun catalog(page: Int): List<Card> {
+        if (page > 1) return emptyList()
+        val doc = Net.doc("$base/serien")
+        val withPoster = cards(doc)
+        if (withPoster.isNotEmpty()) return withPoster
+        return Cards.textList(doc, base, "/serie/", "li.series-item", id, kind)
+    }
+
+    override suspend fun genres(): List<Genre> {
+        val doc = Net.doc(base)
+        val list = Cards.genres(doc, base, "/genre/")
+        return list.ifEmpty { fallbackGenres }
+    }
+
+    override suspend fun byGenre(slug: String, page: Int): List<Card> {
+        val url = if (page <= 1) "$base/genre/$slug" else "$base/genre/$slug?page=$page"
+        return cards(Net.doc(url))
+    }
+
+    override suspend fun search(query: String): List<Card> {
+        if (query.isBlank()) return emptyList()
+        val url = "$base/suche?term=" + java.net.URLEncoder.encode(query.trim(), "UTF-8")
+        return cards(Net.doc(url))
+    }
+
+    override suspend fun details(url: String): Details {
+        val doc = Net.doc(url)
+        val title = doc.selectFirst("h1.h2, h1")?.text()?.trim().orEmpty()
+        val description = doc.selectFirst("span.description-text")?.text()
+            ?: doc.selectFirst("meta[name=description]")?.attr("content")
+        val posterRaw = doc.selectFirst("img[data-src*=/media/images/channel/]")?.attr("data-src")
+            ?: doc.selectFirst("meta[property=og:image]")?.attr("content")
+        val year = Regex("""/jahr/(\d{4})""").find(doc.html())?.groupValues?.get(1)
+        val fsk = Regex("""FSK\s+(\d+|NA)""").find(doc.text())?.groupValues?.get(1)
+        val genres = doc.select("li.series-group").firstNotNullOfOrNull { li ->
+            li.select("a").map { it.text().trim() }.takeIf { it.isNotEmpty() }
+        } ?: emptyList()
+
+        val slug = trim(url).substringAfter("/serie/")
+        val seasons = LinkedHashMap<String, Season>()
+        for (a in doc.select("a[href*=/staffel-]")) {
+            val abs = Net.absolute(base, a.attr("href")) ?: continue
+            if (!abs.contains("/serie/$slug/")) continue
+            val num = Regex("""/staffel-(\d+)""").find(abs)?.groupValues?.get(1)?.toIntOrNull() ?: continue
+            val key = "$base/serie/$slug/staffel-$num"
+            seasons.putIfAbsent(key, Season("Staffel $num", key, num))
+        }
+
+        return Details(
+            title = title.ifBlank { slug },
+            url = "$base/serie/$slug",
+            source = id,
+            kind = kind,
+            poster = posterRaw?.let { Net.absolute(base, it) },
+            description = description,
+            year = year,
+            genres = genres,
+            rating = fsk?.let { if (it == "NA") null else "FSK $it" },
+            seasons = seasons.values.sortedBy { it.number ?: 0 }
+        )
+    }
+
+    override suspend fun episodes(seasonUrl: String): List<Episode> {
+        val doc = Net.doc(seasonUrl)
+        val out = LinkedHashMap<String, Episode>()
+        for (a in doc.select("a[href*=/episode-]")) {
+            val abs = Net.absolute(base, a.attr("href")) ?: continue
+            val m = Regex("""/staffel-(\d+)/episode-(\d+)""").find(abs) ?: continue
+            val s = m.groupValues[1].toIntOrNull() ?: continue
+            val n = m.groupValues[2].toIntOrNull() ?: continue
+            val title = a.text().trim()
+            out.putIfAbsent(
+                abs,
+                Episode(
+                    title.ifBlank { "Episode $n" },
+                    abs,
+                    n,
+                    s
+                )
+            )
+        }
+        return out.values.sortedBy { it.number }
+    }
+
+    override suspend fun hosters(pageUrl: String): List<Hoster> {
+        val doc = Net.doc(pageUrl)
+        val out = ArrayList<Hoster>()
+        for (btn in doc.select("button[data-play-url]")) {
+            val name = btn.attr("data-provider-name").trim()
+            if (name.isBlank()) continue
+            val abs = Net.absolute(base, btn.attr("data-play-url").trim()) ?: continue
+            val label = btn.attr("data-language-label").trim().ifBlank { "Deutsch" }
+            out.add(Hoster(name, label, abs))
+        }
+        return out.distinctBy { it.trackLabel + "|" + it.name }
+    }
+
+    override suspend fun resolve(hoster: Hoster, pageUrl: String): Stream =
+        Extractors.resolve(hoster.name, hoster.url, pageUrl)
+
+    private val fallbackGenres = listOf(
+        Genre("Action", "action"), Genre("Abenteuer", "abenteuer"),
+        Genre("Comedy", "comedy"), Genre("Drama", "drama"),
+        Genre("Fantasy", "fantasy"), Genre("Horror", "horror"),
+        Genre("Krimi", "krimi"), Genre("Mystery", "mystery"),
+        Genre("Science-Fiction", "science-fiction"), Genre("Thriller", "thriller")
+    )
+}

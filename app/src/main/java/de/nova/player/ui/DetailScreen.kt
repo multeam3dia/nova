@@ -1,0 +1,300 @@
+package de.nova.player.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import de.nova.player.core.Details
+import de.nova.player.core.Episode
+import de.nova.player.core.Kind
+import de.nova.player.data.LibraryStore
+import de.nova.player.data.WatchEntry
+import de.nova.player.source.Sources
+import kotlinx.coroutines.launch
+
+@Composable
+fun DetailScreen(
+    url: String,
+    kindName: String,
+    library: LibraryStore,
+    onBack: () -> Unit,
+    onPlay: (Details, Episode) -> Unit
+) {
+    val kind = runCatching { Kind.valueOf(kindName) }.getOrDefault(Kind.ANIME)
+    val source = Sources.of(kind)
+    var details by remember(url) { mutableStateOf<Load<Details>>(Load.Loading) }
+    var episodes by remember(url) { mutableStateOf<Load<List<Episode>>>(Load.Idle) }
+    var seasonIndex by remember(url) { mutableStateOf(0) }
+    var attempt by remember(url) { mutableStateOf(0) }
+    val progress by library.progress.collectAsState()
+
+    LaunchedEffect(url, attempt) {
+        details = Load.Loading
+        details = try {
+            Load.Ok(source.details(url))
+        } catch (t: Throwable) {
+            Load.Fail(t.message ?: "Unbekannter Fehler")
+        }
+    }
+
+    val loaded = (details as? Load.Ok)?.value
+
+    LaunchedEffect(loaded?.url, seasonIndex) {
+        val d = loaded ?: return@LaunchedEffect
+        val season = d.seasons.getOrNull(seasonIndex) ?: return@LaunchedEffect
+        episodes = Load.Loading
+        episodes = try {
+            Load.Ok(source.episodes(season.url))
+        } catch (t: Throwable) {
+            Load.Fail(t.message ?: "Unbekannter Fehler")
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, top = 4.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Default.ArrowBack, contentDescription = "Zurück")
+            }
+            Text(
+                text = when (kind) {
+                    Kind.MOVIE -> "Film"
+                    Kind.SERIES -> "Serie"
+                    Kind.ANIME -> "Anime"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        when (val s = details) {
+            Load.Idle, Load.Loading -> LoadingBox()
+            is Load.Fail -> ErrorBox(s.message) { attempt++ }
+            is Load.Ok -> {
+                val d = s.value
+                LazyColumn(Modifier.fillMaxSize()) {
+                    item { Header(d, library, onPlay) }
+                    if (!d.single && d.seasons.isNotEmpty()) {
+                        item {
+                            ChipRow(
+                                labels = d.seasons.map { it.label },
+                                selected = seasonIndex,
+                                onSelect = { seasonIndex = it }
+                            )
+                        }
+                    }
+                    when (val e = episodes) {
+                        Load.Idle, Load.Loading -> item { InlineSpinner() }
+                        is Load.Fail -> item {
+                            Text(
+                                text = e.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                        is Load.Ok -> items(e.value, key = { it.url }) { episode ->
+                            val entry = progress[episode.url]
+                            EpisodeRow(
+                                episode = episode,
+                                progress = entry?.percent?.takeIf { it > 0f },
+                                onClick = { onPlay(d, episode) }
+                            )
+                        }
+                    }
+                    item { Spacer(Modifier.height(24.dp)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Header(
+    d: Details,
+    library: LibraryStore,
+    onPlay: (Details, Episode) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var saved by remember(d.url) { mutableStateOf(library.isWatched(d.url)) }
+
+    Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+        Row {
+            Box(
+                modifier = Modifier
+                    .width(110.dp)
+                    .height(165.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                if (!d.poster.isNullOrBlank()) {
+                    AsyncImage(
+                        model = d.poster,
+                        contentDescription = d.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+            Column(Modifier.padding(start = 14.dp)) {
+                Text(
+                    text = d.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                val meta = listOfNotNull(d.year, d.rating, d.extra)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+                if (meta.isNotBlank()) {
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+                if (d.genres.isNotEmpty()) {
+                    Text(
+                        text = d.genres.joinToString(", "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                }
+                Row(
+                    modifier = Modifier.padding(top = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (d.single) {
+                        FilledTonalButton(
+                            modifier = Modifier.focusRing(RoundedCornerShape(24.dp)),
+                            onClick = { onPlay(d, Episode(d.title, d.url, 1, 0, true)) }
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Ansehen")
+                        }
+                    }
+                    IconButton(onClick = {
+                        scope.launch {
+                            library.toggleWatch(d.url) {
+                                WatchEntry(
+                                    url = d.url,
+                                    title = d.title,
+                                    poster = d.poster,
+                                    source = d.source.name,
+                                    kind = d.kind.name,
+                                    addedAt = System.currentTimeMillis()
+                                )
+                            }
+                            saved = library.isWatched(d.url)
+                        }
+                    }) {
+                        Icon(
+                            imageVector = if (saved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                            contentDescription = "Merken",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+        if (!d.description.isNullOrBlank()) {
+            Text(
+                text = d.description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 6,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 12.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun EpisodeRow(episode: Episode, progress: Float?, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusRing(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = if (episode.isMovie) "Film" else "E${episode.number}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(46.dp)
+            )
+            Text(
+                text = episode.title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                Icons.Default.PlayArrow,
+                contentDescription = "Abspielen",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        if (progress != null) {
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .height(3.dp),
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}

@@ -1,0 +1,205 @@
+package de.nova.player.update
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import de.nova.player.core.Net
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import org.json.JSONArray
+import java.io.File
+import java.security.MessageDigest
+
+class UpdateError(message: String) : Exception(message)
+
+data class UpdateRelease(
+    val tag: String,
+    val name: String,
+    val apkUrl: String,
+    val apkSize: Long,
+    val notes: String
+)
+
+/**
+ * Reads the newest release from a GitHub repository, loads the APK and hands it
+ * to the Android package installer. The installer of the TV does the rest.
+ */
+object Updater {
+
+    private const val APK_MIME = "application/vnd.android.package-archive"
+    private const val API = "https://api.github.com/repos"
+
+    fun currentVersion(context: Context): String =
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull().orEmpty().ifBlank { "0.1.0" }
+
+    suspend fun latest(repo: String): UpdateRelease = withContext(Dispatchers.IO) {
+        val clean = repo.trim().removePrefix("https://github.com/").trim('/')
+        if (!clean.contains('/')) throw UpdateError("Bitte owner/repo angeben, z. B. name/nova")
+        val body = try {
+            val request = Request.Builder()
+                .url("$API/$clean/releases?per_page=1")
+                .header("User-Agent", Net.UA)
+                .header("Accept", "application/vnd.github+json")
+                .build()
+            Net.client.newCall(request).execute().use { resp ->
+                when {
+                    resp.isSuccessful -> resp.body?.string().orEmpty()
+                    resp.code == 404 -> throw UpdateError("Repository oder Release nicht gefunden")
+                    resp.code == 403 -> throw UpdateError("GitHub begrenzt die Anfragen. Später erneut versuchen.")
+                    else -> throw UpdateError("GitHub antwortet mit Fehler ${resp.code}")
+                }
+            }
+        } catch (e: UpdateError) {
+            throw e
+        } catch (t: Throwable) {
+            throw UpdateError("Kein Netz oder GitHub nicht erreichbar: ${t.message}")
+        }
+
+        val releases = runCatching { JSONArray(body) }.getOrNull()
+        if (releases == null || releases.length() == 0) {
+            throw UpdateError("Dieses Repository hat noch kein Release.")
+        }
+        val release = releases.getJSONObject(0)
+        val assets = release.optJSONArray("assets") ?: JSONArray()
+        var url = ""
+        var size = 0L
+        for (i in 0 until assets.length()) {
+            val asset = assets.getJSONObject(i)
+            if (asset.optString("name").endsWith(".apk", true)) {
+                url = asset.optString("browser_download_url")
+                size = asset.optLong("size")
+                break
+            }
+        }
+        if (url.isBlank()) throw UpdateError("Das Release hat keine APK-Datei.")
+        UpdateRelease(
+            tag = release.optString("tag_name").ifBlank { release.optString("name") },
+            name = release.optString("name").ifBlank { release.optString("tag_name") },
+            apkUrl = url,
+            apkSize = size,
+            notes = release.optString("body").take(600)
+        )
+    }
+
+    /** Loads the APK into the cache and reports the percent it has done. */
+    suspend fun download(
+        context: Context,
+        release: UpdateRelease,
+        onProgress: (Int) -> Unit
+    ): File = withContext(Dispatchers.IO) {
+        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
+        val target = File(dir, "nova-update.apk")
+        val request = Request.Builder()
+            .url(release.apkUrl)
+            .header("User-Agent", Net.UA)
+            .header("Accept", "application/octet-stream")
+            .build()
+        try {
+            Net.client.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) throw UpdateError("Download fehlgeschlagen: HTTP ${resp.code}")
+                val total = resp.body?.contentLength()?.takeIf { it > 0 } ?: release.apkSize
+                resp.body?.byteStream()?.use { input ->
+                    target.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var done = 0L
+                        var last = -1
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                            done += read
+                            if (total > 0) {
+                                val percent = ((done * 100) / total).toInt().coerceIn(0, 100)
+                                if (percent != last) {
+                                    last = percent
+                                    onProgress(percent)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (e: UpdateError) {
+            throw e
+        } catch (t: Throwable) {
+            throw UpdateError("Download abgebrochen: ${t.message}")
+        }
+        if (target.length() < 1024 * 1024) throw UpdateError("Die geladene Datei ist zu klein.")
+        target
+    }
+
+    /**
+     * Android only installs an update when the key is the same. This check gives a
+     * clear message instead of the short "App nicht installiert" of the installer.
+     */
+    fun signaturesMatch(context: Context, apk: File): Boolean {
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 28) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+        val archive = pm.getPackageArchiveInfo(apk.absolutePath, flags) ?: return false
+        if (archive.packageName != context.packageName) return false
+        val installed = runCatching { pm.getPackageInfo(context.packageName, flags) }.getOrNull()
+            ?: return false
+        return fingerprints(archive, flags).let { a ->
+            a.isNotEmpty() && a == fingerprints(installed, flags)
+        }
+    }
+
+    private fun fingerprints(info: android.content.pm.PackageInfo, flags: Int): Set<String> {
+        val certs = if (Build.VERSION.SDK_INT >= 28) {
+            info.signingInfo?.apkContentsSigners?.toList().orEmpty()
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures?.toList().orEmpty()
+        }
+        return certs.mapTo(mutableSetOf()) {
+            MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString("") { b ->
+                "%02x".format(b)
+            }
+        }
+    }
+
+    fun canInstall(context: Context): Boolean =
+        if (Build.VERSION.SDK_INT >= 26) {
+            runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(true)
+        } else {
+            true
+        }
+
+    /** Opens the system switch for "install unknown apps". */
+    fun openInstallPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 26) return false
+        val intent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { context.startActivity(intent) }.isSuccess
+    }
+
+    fun install(context: Context, apk: File) {
+        val intent = if (Build.VERSION.SDK_INT >= 24) {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", apk)
+            Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, APK_MIME)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } else {
+            @Suppress("DEPRECATION")
+            Intent(Intent.ACTION_VIEW).setDataAndType(Uri.fromFile(apk), APK_MIME)
+        }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (runCatching { context.startActivity(intent) }.isFailure) {
+            throw UpdateError("Der Fire TV hat keinen Installer für APK-Dateien gefunden.")
+        }
+    }
+}

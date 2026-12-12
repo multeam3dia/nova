@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- The downloaded update APK lives in the cache directory. -->
+    <cache-path name="updates" path="updates/" />
+    <external-cache-path name="updates_external" path="updates/" />
+</paths>

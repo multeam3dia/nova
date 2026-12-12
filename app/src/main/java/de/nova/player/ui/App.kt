@@ -1,0 +1,218 @@
+package de.nova.player.ui
+
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import de.nova.player.NovaApp
+import de.nova.player.core.Details
+import de.nova.player.core.Episode
+import de.nova.player.data.LibraryStore
+import de.nova.player.data.ProgressEntry
+
+private const val HOME = "home"
+private const val SEARCH = "search"
+private const val LIBRARY = "library"
+private const val SETTINGS = "settings"
+
+private val mainRoutes = setOf(HOME, SEARCH, LIBRARY, SETTINGS)
+
+private data class Destination(val route: String, val label: String, val icon: ImageVector)
+
+private val destinations = listOf(
+    Destination(HOME, "Start", Icons.Default.Home),
+    Destination(SEARCH, "Suche", Icons.Default.Search),
+    Destination(LIBRARY, "Meine Liste", Icons.Default.Bookmark),
+    Destination(SETTINGS, "Einstellungen", Icons.Default.Settings)
+)
+
+private fun detailRoute(url: String, kind: String) =
+    "detail?url=${Uri.encode(url)}&kind=$kind"
+
+private fun playerRoute(
+    url: String,
+    kind: String,
+    title: String,
+    show: String,
+    poster: String?,
+    season: Int,
+    number: Int
+) = "player?url=${Uri.encode(url)}&kind=$kind&title=${Uri.encode(title)}" +
+    "&show=${Uri.encode(show)}&poster=${Uri.encode(poster.orEmpty())}" +
+    "&season=$season&number=$number"
+
+@Composable
+fun NovaRoot() {
+    val context = LocalContext.current
+    val app = context.applicationContext as NovaApp
+    val nav = rememberNavController()
+    val backStack by nav.currentBackStackEntryAsState()
+    val route = backStack?.destination?.route
+    val isTv = LocalIsTv.current
+    val onMain = route in mainRoutes
+    val inPlayer = route?.startsWith("player") == true
+
+    if (isTv) {
+        // A TV has no bottom bar. A rail on the left keeps the focus order simple.
+        Row(
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            if (onMain) {
+                NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                    destinations.forEach { item ->
+                        val selected = route == item.route
+                        NavigationRailItem(
+                            selected = selected,
+                            onClick = { nav.goTo(item.route) },
+                            icon = { Icon(item.icon, contentDescription = item.label) },
+                            label = { Text(item.label) },
+                            modifier = Modifier.focusRing()
+                        )
+                    }
+                }
+            }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    // 4K TVs overscan a little, so keep the edges free.
+                    .padding(if (inPlayer) 0.dp else 24.dp)
+            ) {
+                AppNavHost(nav, app)
+            }
+        }
+    } else {
+        Scaffold(
+            bottomBar = {
+                if (onMain) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        destinations.forEach { item ->
+                            BottomItem(nav, item, route == item.route)
+                        }
+                    }
+                }
+            }
+        ) { padding ->
+            AppNavHost(nav, app, Modifier.padding(padding))
+        }
+    }
+}
+
+@Composable
+private fun AppNavHost(
+    nav: NavHostController,
+    app: NovaApp,
+    modifier: Modifier = Modifier
+) {
+    NavHost(navController = nav, startDestination = HOME, modifier = modifier) {
+        composable(HOME) {
+            HomeScreen { card -> nav.navigate(detailRoute(card.url, card.kind.name)) }
+        }
+        composable(SEARCH) {
+            SearchScreen { card -> nav.navigate(detailRoute(card.url, card.kind.name)) }
+        }
+        composable(LIBRARY) {
+            LibraryScreen(
+                library = app.library,
+                onOpenTitle = { url, kind -> nav.navigate(detailRoute(url, kind.name)) },
+                onPlayEpisode = { entry -> nav.navigate(playerRouteFrom(entry)) }
+            )
+        }
+        composable(SETTINGS) {
+            SettingsScreen(app.settings)
+        }
+        composable("detail?url={url}&kind={kind}") { entry ->
+            DetailScreen(
+                url = entry.arguments?.getString("url").orEmpty(),
+                kindName = entry.arguments?.getString("kind").orEmpty(),
+                library = app.library,
+                onBack = { nav.popBackStack() },
+                onPlay = { details, episode -> nav.navigate(playerRoute(details, episode)) }
+            )
+        }
+        composable(
+            "player?url={url}&kind={kind}&title={title}&show={show}" +
+                "&poster={poster}&season={season}&number={number}"
+        ) { entry ->
+            val args = entry.arguments
+            PlayerScreen(
+                pageUrl = args?.getString("url").orEmpty(),
+                kindName = args?.getString("kind").orEmpty(),
+                title = args?.getString("title").orEmpty(),
+                showTitle = args?.getString("show").orEmpty(),
+                poster = args?.getString("poster"),
+                season = args?.getString("season")?.toIntOrNull() ?: 0,
+                number = args?.getString("number")?.toIntOrNull() ?: 0,
+                onBack = { nav.popBackStack() }
+            )
+        }
+    }
+}
+
+private fun NavHostController.goTo(route: String) {
+    if (currentDestination?.route == route) return
+    navigate(route) {
+        popUpTo(HOME)
+        launchSingleTop = true
+    }
+}
+
+@Composable
+private fun RowScope.BottomItem(nav: NavHostController, item: Destination, selected: Boolean) {
+    NavigationBarItem(
+        selected = selected,
+        onClick = { nav.goTo(item.route) },
+        icon = { Icon(item.icon, contentDescription = item.label) },
+        label = { Text(item.label) }
+    )
+}
+
+private fun playerRoute(details: Details, episode: Episode): String = playerRoute(
+    url = episode.url,
+    kind = details.kind.name,
+    title = episode.title,
+    show = details.title,
+    poster = details.poster,
+    season = episode.season,
+    number = episode.number
+)
+
+private fun playerRouteFrom(entry: ProgressEntry): String = playerRoute(
+    url = entry.url,
+    kind = LibraryStore.kindOf(entry.kind).name,
+    title = entry.title,
+    show = entry.showTitle,
+    poster = entry.poster,
+    season = entry.season,
+    number = entry.number
+)
