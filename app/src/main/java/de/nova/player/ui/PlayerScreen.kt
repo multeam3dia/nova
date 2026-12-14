@@ -1,12 +1,17 @@
 package de.nova.player.ui
 
 import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
@@ -25,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -67,6 +73,15 @@ fun PlayerScreen(
     val kind = runCatching { Kind.valueOf(kindName) }.getOrDefault(Kind.ANIME)
     var state by remember(pageUrl) { mutableStateOf<PlayState>(PlayState.Loading) }
     var attempt by remember(pageUrl) { mutableStateOf(0) }
+    // The small back button shows at the start and after a key press.
+    var chrome by remember { mutableStateOf(true) }
+
+    LaunchedEffect(chrome) {
+        if (chrome) {
+            delay(4000)
+            chrome = false
+        }
+    }
 
     // A film is longer than the screen timeout of a TV.
     val activity = context as? android.app.Activity
@@ -115,13 +130,23 @@ fun PlayerScreen(
         app.library.progress.value[pageUrl]?.positionMs ?: 0L
     }
 
-    Column(Modifier.fillMaxSize().background(Color.Black)) {
+    // The remote back key leaves the player.
+    BackHandler { onBack() }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            // Any key brings the small back button back.
+            .onPreviewKeyEvent {
+                chrome = true
+                false
+            }
+    ) {
         val current = state
         if (current is PlayState.Ready) {
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
+                modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
                 VideoSurface(
@@ -149,8 +174,7 @@ fun PlayerScreen(
         } else {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
+                    .fillMaxSize()
                     .background(Color.Black),
                 contentAlignment = Alignment.Center
             ) {
@@ -186,11 +210,27 @@ fun PlayerScreen(
             }
         }
 
-        RowBar(
-            title = if (showTitle.isBlank() || showTitle == title) title else showTitle,
-            subtitle = title,
-            onBack = onBack
-        )
+        // No title bar over the video. Only a small back button, and it hides
+        // itself after a few seconds.
+        AnimatedVisibility(
+            visible = chrome,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopStart)
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .padding(10.dp)
+                    .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+            ) {
+                Icon(
+                    Icons.Default.ArrowBack,
+                    contentDescription = "Zurück",
+                    tint = Color.White
+                )
+            }
+        }
     }
 }
 
@@ -282,31 +322,3 @@ private fun VideoSurface(
     )
 }
 
-@Composable
-private fun RowBar(title: String, subtitle: String, onBack: () -> Unit) {
-    androidx.compose.foundation.layout.Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 4.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        IconButton(onClick = onBack) {
-            Icon(Icons.Default.ArrowBack, contentDescription = "Zurück")
-        }
-        Column(Modifier.padding(end = 8.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            if (subtitle.isNotBlank() && subtitle != title) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}

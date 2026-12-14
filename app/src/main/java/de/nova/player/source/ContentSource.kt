@@ -135,6 +135,28 @@ internal object Cards {
         return out.values.toList()
     }
 
+    /**
+     * The real episode title of one row of the episode table. The sites keep
+     * the German title in the first line and the English one below it.
+     */
+    fun episodeTitle(row: Element): String? {
+        val cell = row.selectFirst(".episode-title-cell") ?: return null
+        val de = cell.selectFirst(".episode-title-ger")
+        val text = de?.attr("title")?.trim().takeUnless { it.isNullOrBlank() }
+            ?: de?.text()?.trim().takeUnless { it.isNullOrBlank() }
+        if (text != null) return text
+        val en = cell.selectFirst(".episode-title-eng")
+        return en?.attr("title")?.trim().takeUnless { it.isNullOrBlank() }
+            ?: en?.text()?.trim().takeUnless { it.isNullOrBlank() }
+    }
+
+    /** The episode link inside one table row, taken from the row click. */
+    fun episodeHref(row: Element): String? {
+        val click = Regex("""'([^']*/episode-\d+)'""").find(row.attr("onclick"))
+        if (click != null) return click.groupValues[1]
+        return row.selectFirst("a[href*=/episode-]")?.attr("href")
+    }
+
     fun genres(doc: Document, base: String, pattern: String): List<Genre> {
         val seen = LinkedHashMap<String, Genre>()
         for (a in doc.select("a[href*=$pattern]")) {

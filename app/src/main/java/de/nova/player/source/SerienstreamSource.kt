@@ -99,21 +99,25 @@ class SerienstreamSource : ContentSource {
     override suspend fun episodes(seasonUrl: String): List<Episode> {
         val doc = Net.doc(seasonUrl)
         val out = LinkedHashMap<String, Episode>()
-        for (a in doc.select("a[href*=/episode-]")) {
-            val abs = Net.absolute(base, a.attr("href")) ?: continue
+        // The episode table holds the real title of each episode.
+        for (row in doc.select("tr.episode-row")) {
+            val abs = Cards.episodeHref(row)?.let { Net.absolute(base, it) } ?: continue
             val m = Regex("""/staffel-(\d+)/episode-(\d+)""").find(abs) ?: continue
             val s = m.groupValues[1].toIntOrNull() ?: continue
             val n = m.groupValues[2].toIntOrNull() ?: continue
-            val title = a.text().trim()
-            out.putIfAbsent(
-                abs,
-                Episode(
-                    title.ifBlank { "Episode $n" },
-                    abs,
-                    n,
-                    s
-                )
-            )
+            val title = Cards.episodeTitle(row) ?: "Episode $n"
+            out.putIfAbsent(abs, Episode(title, abs, n, s))
+        }
+        if (out.isEmpty()) {
+            // Old pages have no table, only plain links.
+            for (a in doc.select("a[href*=/episode-]")) {
+                val abs = Net.absolute(base, a.attr("href")) ?: continue
+                val m = Regex("""/staffel-(\d+)/episode-(\d+)""").find(abs) ?: continue
+                val s = m.groupValues[1].toIntOrNull() ?: continue
+                val n = m.groupValues[2].toIntOrNull() ?: continue
+                val title = a.text().trim()
+                out.putIfAbsent(abs, Episode(title.ifBlank { "Episode $n" }, abs, n, s))
+            }
         }
         return out.values.sortedBy { it.number }
     }

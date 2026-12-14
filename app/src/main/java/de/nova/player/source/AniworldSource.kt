@@ -103,6 +103,17 @@ class AniworldSource : ContentSource {
         val doc = Net.doc(seasonUrl)
         val out = LinkedHashMap<String, Episode>()
         val movieSeason = seasonUrl.endsWith("/filme")
+        if (!movieSeason) {
+            // The episode table holds the real title of each episode.
+            for (row in doc.select("tr.episode-row")) {
+                val abs = Cards.episodeHref(row)?.let { Net.absolute(base, it) } ?: continue
+                val m = Regex("""/staffel-(\d+)/episode-(\d+)""").find(abs) ?: continue
+                val s = m.groupValues[1].toIntOrNull() ?: continue
+                val n = m.groupValues[2].toIntOrNull() ?: continue
+                val title = Cards.episodeTitle(row) ?: "Episode $n"
+                out.putIfAbsent(abs, Episode(title, abs, n, s))
+            }
+        }
         for (a in doc.select("a[href]")) {
             val abs = Net.absolute(base, a.attr("href")) ?: continue
             if (movieSeason) {
@@ -113,12 +124,8 @@ class AniworldSource : ContentSource {
                 val m = Regex("""/staffel-(\d+)/episode-(\d+)""").find(abs) ?: continue
                 val s = m.groupValues[1].toIntOrNull() ?: continue
                 val n = m.groupValues[2].toIntOrNull() ?: continue
-                val label = Regex("""^(.*?)\s*S\d+E\d+""").find(a.attr("title"))?.groupValues?.get(1)?.trim()
-                val text = a.text().trim().removePrefix(a.ownText().ifBlank { "" })
-                val title = label?.takeIf { it.isNotBlank() }
-                    ?: a.attr("title").takeIf { it.isNotBlank() && !it.contains("S$s") }
-                    ?: "Episode $n"
-                out.putIfAbsent(abs, Episode(title, abs, n, s))
+                // Old pages have no table, so a plain link is the fallback.
+                out.putIfAbsent(abs, Episode("Episode $n", abs, n, s))
             }
         }
         return out.values.sortedBy { it.number }

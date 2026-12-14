@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -140,18 +139,15 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
                 if (next != letter) letter = next
             }
         )
-        // Typing with a remote is awkward, so only a phone gets the filter.
-        if (!LocalIsTv.current) {
-            OutlinedTextField(
-                value = filter,
-                onValueChange = { filter = it },
-                singleLine = true,
-                label = { Text("In ${Letters.label(letter)} filtern") },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
-            )
-        }
+        // The keyboard opens only after OK on the field, also on a TV.
+        TvTextField(
+            value = filter,
+            onValueChange = { filter = it },
+            label = "Im Verzeichnis filtern",
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+        )
         val shown = if (filter.isBlank()) items
         else items.filter { it.title.contains(filter, ignoreCase = true) }
         Box(Modifier.weight(1f)) {

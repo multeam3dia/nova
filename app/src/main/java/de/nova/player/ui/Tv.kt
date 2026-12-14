@@ -3,11 +3,8 @@ package de.nova.player.ui
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -26,17 +23,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -78,9 +78,9 @@ fun RowScope.TvSpacer() {
 }
 
 /**
- * A text field that a remote can use. On a TV a normal text field opens the
- * keyboard the moment it gets focus, which is annoying. This one shows a plain
- * row first. The keyboard comes only after OK.
+ * A text field that a remote can use. It looks like a normal field, but on a
+ * TV it stays read only until the user presses OK on it. A read only field
+ * never opens the keyboard, so the remote can move past the field.
  */
 @Composable
 fun TvTextField(
@@ -90,74 +90,58 @@ fun TvTextField(
     modifier: Modifier = Modifier,
     onDone: () -> Unit = {}
 ) {
-    if (!LocalIsTv.current) {
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            label = { Text(label) },
-            modifier = modifier
-        )
-        return
-    }
+    val isTv = LocalIsTv.current
+    var editing by rememberSaveable { mutableStateOf(!isTv) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = remember { FocusRequester() }
+    val active = !isTv || editing
 
-    var typing by rememberSaveable { mutableStateOf(false) }
-    if (typing) {
-        val focus = remember { FocusRequester() }
-        val keyboard = LocalSoftwareKeyboardController.current
-        LaunchedEffect(Unit) {
+    LaunchedEffect(active) {
+        if (isTv && active) {
             focus.requestFocus()
             keyboard?.show()
         }
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            label = { Text(label) },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = {
-                keyboard?.hide()
-                typing = false
-                onDone()
-            }),
-            modifier = modifier
-                .focusRequester(focus)
-                // Moving away closes the field again, so the keyboard does not
-                // pop up the next time focus lands here.
-                .onFocusChanged { if (!it.isFocused) typing = false }
-                .focusRing(RoundedCornerShape(8.dp))
-        )
-    } else {
-        Row(
-            modifier = modifier
-                .focusRing(RoundedCornerShape(8.dp))
-                .clip(RoundedCornerShape(8.dp))
-                .clickable { typing = true }
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Default.Edit,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 10.dp)
-            )
-            Text(
-                text = value.ifBlank { "—" },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .padding(start = 10.dp)
-                    .weight(1f)
-            )
-        }
     }
+
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        readOnly = !active,
+        label = { Text(label) },
+        trailingIcon = if (!active) {
+            { Icon(Icons.Default.Edit, contentDescription = null) }
+        } else null,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(
+            onDone = {
+                keyboard?.hide()
+                if (isTv) editing = false
+                onDone()
+            }
+        ),
+        modifier = modifier
+            .focusRequester(focus)
+            .focusRing(RoundedCornerShape(8.dp))
+            // OK on the remote starts the typing. The key is caught before the
+            // field handles it, so no keyboard pops up on plain focus.
+            .onPreviewKeyEvent { event ->
+                if (isTv && !active && event.type == KeyEventType.KeyDown &&
+                    (event.key == Key.DirectionCenter ||
+                        event.key == Key.Enter ||
+                        event.key == Key.NumPadEnter)
+                ) {
+                    editing = true
+                    true
+                } else {
+                    false
+                }
+            }
+            .pointerInput(isTv, active) {
+                if (isTv && !active) detectTapGestures { editing = true }
+            }
+            // Moving away closes the field, so the keyboard stays hidden the
+            // next time focus lands here.
+            .onFocusChanged { if (!it.isFocused) editing = false }
+    )
 }

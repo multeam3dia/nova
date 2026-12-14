@@ -34,8 +34,8 @@ class SourceParsingTest {
             url.contains("aniworld.to/suche") -> "aniworld_search.html"
             url.contains("aniworld.to/beliebte-animes") -> "aniworld_popular.html"
             url.contains("aniworld.to/animes") -> "aniworld_catalog.html"
-            url.contains("/episode-") -> "aniworld_episode.html"
-            url.contains("/staffel-") -> "aniworld_series.html"
+            url.contains("aniworld.to") && url.contains("/episode-") -> "aniworld_episode.html"
+            url.contains("aniworld.to") && url.contains("/staffel-") -> "aniworld_series.html"
             url.contains("aniworld.to/anime/") -> "aniworld_series.html"
             url.contains("aniworld.to/genre/") -> "aniworld_popular.html"
 
@@ -98,6 +98,8 @@ class SourceParsingTest {
         assertTrue("no episodes", episodes.isNotEmpty())
         assertEquals(1, episodes.first().number)
         assertTrue(episodes.first().url.contains("/staffel-1/episode-1"))
+        // The list shows the real episode title, not only "E1".
+        assertEquals("Ich bin es bereits gewohnt", episodes.first().title)
     }
 
     @Test
@@ -136,6 +138,7 @@ class SourceParsingTest {
         val episodes = source.episodes("https://serienstream.to/serie/dark/staffel-1")
         assertTrue("no episodes", episodes.isNotEmpty())
         assertEquals(1, episodes.first().number)
+        assertEquals("Geheimnisse", episodes.first().title)
 
         val hosters = source.hosters("https://serienstream.to/serie/dark/staffel-1/episode-1")
         assertTrue("no hosters", hosters.isNotEmpty())
