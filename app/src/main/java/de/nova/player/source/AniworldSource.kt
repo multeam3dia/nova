@@ -33,9 +33,23 @@ class AniworldSource : ContentSource {
     override suspend fun popular(): List<Card> = cards(Net.doc("$base/beliebte-animes"))
 
     // The popular page groups its covers under headings like
-    // "Neue Staffeln diese Woche" and "Meistgesehen gerade".
-    override suspend fun popularRows(): List<PopularRow> =
-        Cards.rows(Net.doc("$base/beliebte-animes"), "div.mb-5", "h2", ::cards)
+    // "Neue Staffeln diese Woche", "Meistgesehen gerade" and one block per
+    // genre. The genre blocks link to their own page, which holds the whole
+    // list page by page.
+    override suspend fun popularRows(): List<PopularRow> = Cards.rows(
+        Net.doc("$base/beliebte-animes"),
+        "div.mb-5, section.popular-genre-block",
+        "h2, h3",
+        ::cards
+    ) { block ->
+        block.selectFirst("a[href*=/genre/]")?.attr("href")
+            ?.let { Net.absolute(base, it) }
+    }
+
+    override suspend fun popularPage(row: PopularRow, page: Int): List<Card> {
+        val url = row.moreUrl ?: return emptyList()
+        return cards(Net.doc(Cards.withPage(url, page)))
+    }
 
     override suspend fun catalog(page: Int): List<Card> {
         if (page > 1) return emptyList()

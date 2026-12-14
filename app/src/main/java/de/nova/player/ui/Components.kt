@@ -84,16 +84,18 @@ fun PosterCard(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            // The title sits inside the cover. Nothing hangs below the picture,
-            // so no row can cut it off, whatever the screen edge does.
+            // The title sits inside the cover, at the top. Nothing hangs below
+            // the picture, so no row can cut it off. The keyboard of a search
+            // and the lower screen edge cover the bottom of a cover, so the
+            // top stays free.
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
+                    .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .fillMaxHeight(0.5f)
+                    .fillMaxHeight(0.55f)
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f))
+                            listOf(Color.Black.copy(alpha = 0.92f), Color.Transparent)
                         )
                     )
             )
@@ -108,15 +110,15 @@ fun PosterCard(
             }
             Text(
                 text = card.title,
-                style = if (isTv) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium,
+                style = if (isTv) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
                 color = Color.White,
                 maxLines = 2,
                 minLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 8.dp, end = 8.dp, bottom = 10.dp)
+                    .align(Alignment.TopStart)
+                    .padding(start = 8.dp, end = 8.dp, top = 8.dp)
             )
         }
     }

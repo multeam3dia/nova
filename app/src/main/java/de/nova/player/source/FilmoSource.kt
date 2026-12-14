@@ -31,9 +31,17 @@ class FilmoSource : ContentSource {
     override suspend fun popular(): List<Card> = cards(Net.doc("$base/popular"))
 
     // The popular page groups its covers under headings like "Top Kinofilme".
+    // Each heading links to its own page, which holds the whole list.
     override suspend fun popularRows(): List<PopularRow> =
-        Cards.rows(Net.doc("$base/popular"), "div.video-row", "h3", ::cards)
-            .map { it.copy(name = neutral(it.name)) }
+        Cards.rows(Net.doc("$base/popular"), "div.video-row", "h3", ::cards) { block ->
+            block.selectFirst("a[href*=/collections/]")?.attr("href")
+                ?.let { Net.absolute(base, it) }
+        }.map { it.copy(name = neutral(it.name)) }
+
+    override suspend fun popularPage(row: PopularRow, page: Int): List<Card> {
+        val url = row.moreUrl ?: return emptyList()
+        return cards(Net.doc(Cards.withPage(url, page)))
+    }
 
     // One heading of the site names its own brands. The app shows no site name.
     private fun neutral(name: String): String = when {

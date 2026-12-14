@@ -27,6 +27,9 @@ interface ContentSource {
     /** The named groups of the popular page, in page order. */
     suspend fun popularRows(): List<PopularRow> = emptyList()
 
+    /** One more page of a popular group, page 2 and up. */
+    suspend fun popularPage(row: PopularRow, page: Int): List<Card> = emptyList()
+
     /** The complete list, or one page of it. Page 1 is the start. */
     suspend fun catalog(page: Int): List<Card>
 
@@ -170,7 +173,9 @@ internal object Cards {
         root: Element,
         blockSelector: String,
         headingSelector: String,
-        cards: (Element) -> List<Card>
+        cards: (Element) -> List<Card>,
+        /** The link to the full list of the block, if the block has one. */
+        moreUrl: (Element) -> String? = { null }
     ): List<PopularRow> {
         val out = LinkedHashMap<String, PopularRow>()
         for (block in root.select(blockSelector)) {
@@ -183,11 +188,23 @@ internal object Cards {
             if (name.isBlank()) continue
             val list = runCatching { cards(block) }.getOrDefault(emptyList())
             if (list.isEmpty()) continue
+            val more = moreUrl(block)
             val known = out[name]
-            out[name] = if (known == null) PopularRow(name, list)
-            else PopularRow(name, (known.cards + list).distinctBy { it.url })
+            out[name] = if (known == null) PopularRow(name, list, more)
+            else PopularRow(
+                name,
+                (known.cards + list).distinctBy { it.url },
+                known.moreUrl ?: more
+            )
         }
         return out.values.toList()
+    }
+
+    /** Adds the page number to a list link, e.g. "/genre/action?page=2". */
+    fun withPage(url: String, page: Int): String {
+        if (page <= 1) return url
+        val join = if (url.contains("?")) "&" else "?"
+        return "$url${join}page=$page"
     }
 
     fun genres(doc: Document, base: String, pattern: String): List<Genre> {        val seen = LinkedHashMap<String, Genre>()

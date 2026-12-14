@@ -32,11 +32,30 @@ class PopularRowsTest {
     """.trimIndent()
 
     @Test
+    fun `page numbers go onto the list link`() {
+        assertEquals("https://a.org/x", Cards.withPage("https://a.org/x", 1))
+        assertEquals("https://a.org/x?page=2", Cards.withPage("https://a.org/x", 2))
+        assertEquals("https://a.org/x?y=1&page=3", Cards.withPage("https://a.org/x?y=1", 3))
+    }
+
+    @Test
     fun `splits a page into its named rows`() {
         val rows = Cards.rows(Jsoup.parse(html), "div.video-row", "h3", ::cards)
         assertEquals(listOf("Top Kinofilme", "Kinder- und Familienfilme"), rows.map { it.name })
         assertEquals(listOf("Eins", "Zwei"), rows[0].cards.map { it.title })
         assertEquals(listOf("Drei"), rows[1].cards.map { it.title })
+    }
+
+    @Test
+    fun `a group keeps the link to its full list`() {
+        val rows = Cards.rows(
+            Jsoup.parse(html),
+            "div.video-row",
+            "h3",
+            ::cards
+        ) { block -> block.selectFirst("a[href*=/collections/]")?.attr("href") }
+        assertEquals("/collections/top", rows[0].moreUrl)
+        assertEquals(null, rows[1].moreUrl)
     }
 
     @Test

@@ -55,7 +55,6 @@ fun HomeScreen(settings: SettingsStore, onOpen: (Card) -> Unit) {
     // when a search starts, so the whole grid is visible.
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    val isTv = LocalIsTv.current
 
     fun runSearch(text: String) {
         val clean = text.trim()
@@ -63,10 +62,9 @@ fun HomeScreen(settings: SettingsStore, onOpen: (Card) -> Unit) {
         query = clean
         searchedKind = kind
         results = Load.Loading
-        if (!isTv) {
-            keyboard?.hide()
-            focusManager.clearFocus()
-        }
+        // The keyboard covers the lower part of the results, on a TV too.
+        keyboard?.hide()
+        focusManager.clearFocus()
         scope.launch {
             try {
                 val found = Sources.of(kind).search(clean)
@@ -142,6 +140,12 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
     var rows by remember(kind) { mutableStateOf<Load<List<PopularRow>>>(Load.Loading) }
     var attempt by remember(kind) { mutableStateOf(0) }
     var selected by rememberSaveable(kind) { mutableStateOf(0) }
+    // The pages behind the first one, group by group.
+    var extra by remember(kind, selected) { mutableStateOf<List<Card>>(emptyList()) }
+    var page by remember(kind, selected) { mutableStateOf(1) }
+    var loadingMore by remember(kind, selected) { mutableStateOf(false) }
+    var moreDone by remember(kind, selected) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(kind, attempt) {
         rows = Load.Loading
@@ -163,18 +167,44 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
             if (groups.isEmpty()) {
                 EmptyBox("Keine Inhalte gefunden.")
             } else {
+                val index = selected.coerceIn(0, groups.lastIndex)
+                val group = groups[index]
                 Column(Modifier.fillMaxSize()) {
                     if (groups.size > 1) {
                         ChipRow(
                             labels = groups.map { it.name },
-                            selected = selected.coerceIn(0, groups.lastIndex),
+                            selected = index,
                             onSelect = { selected = it }
                         )
                     }
                     Box(Modifier.weight(1f)) {
                         PosterGrid(
-                            groups[selected.coerceIn(0, groups.lastIndex)].cards,
-                            onOpen
+                            cards = group.cards + extra,
+                            onOpen = onOpen,
+                            footer = {
+                                if (group.moreUrl != null && !moreDone) {
+                                    if (loadingMore) {
+                                        InlineSpinner()
+                                    } else {
+                                        LoadMoreButton("Mehr laden") {
+                                            loadingMore = true
+                                            scope.launch {
+                                                val next = runCatching {
+                                                    source.popularPage(group, page + 1)
+                                                }.getOrDefault(emptyList())
+                                                if (next.isEmpty()) {
+                                                    moreDone = true
+                                                } else {
+                                                    page += 1
+                                                    extra = (extra + next)
+                                                        .distinctBy { it.url }
+                                                }
+                                                loadingMore = false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         )
                     }
                 }

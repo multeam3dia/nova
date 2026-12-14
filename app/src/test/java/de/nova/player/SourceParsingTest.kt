@@ -4,6 +4,7 @@ import de.nova.player.core.Net
 import de.nova.player.source.AniworldSource
 import de.nova.player.source.FilmoSource
 import de.nova.player.source.SerienstreamSource
+
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -48,6 +49,7 @@ class SourceParsingTest {
             url.contains("serienstream.to/genre/") -> "st_genre.html"
 
             url.contains("filmo.to/popular") -> "fi_popular.html"
+            url.contains("filmo.to/collections/") -> "fi_popular.html"
             url.contains("filmo.to/search") -> "fi_search.html"
             url.contains("filmo.to/movies?page") -> "fi_catalog.html"
             url.contains("filmo.to/movies/") -> "fi_movie.html"
@@ -206,5 +208,38 @@ class SourceParsingTest {
 
         val movies = FilmoSource().catalog(1)
         assertTrue("movie catalog empty", movies.size > 10)
+    }
+
+    @Test
+    fun seriesPopularHasGenreGroupsWithMorePages() = runBlocking {
+        val source = SerienstreamSource()
+        val rows = source.popularRows()
+        assertTrue("only ${rows.map { it.name }}", rows.size > 10)
+        val action = rows.first { it.name == "Action" }
+        assertTrue("no genre link: ${action.moreUrl}", action.moreUrl?.contains("/genre/action") == true)
+        assertTrue("no cards", action.cards.isNotEmpty())
+        assertTrue("page 2 is empty", source.popularPage(action, 2).isNotEmpty())
+    }
+
+    @Test
+    fun animePopularHasGenreGroupsWithMorePages() = runBlocking {
+        val source = AniworldSource()
+        val rows = source.popularRows()
+        assertTrue("only ${rows.map { it.name }}", rows.size > 10)
+        val action = rows.first { it.name == "Action" }
+        assertTrue("no genre link: ${action.moreUrl}", action.moreUrl?.contains("/genre/action") == true)
+        assertTrue("page 2 is empty", source.popularPage(action, 2).isNotEmpty())
+    }
+
+    @Test
+    fun moviePopularGroupsHaveMorePages() = runBlocking {
+        val source = FilmoSource()
+        val rows = source.popularRows()
+        assertTrue("no groups", rows.size > 3)
+        assertTrue(
+            "no collection link: ${rows.map { it.moreUrl }}",
+            rows.all { it.moreUrl?.contains("/collections/") == true }
+        )
+        assertTrue("page 2 is empty", source.popularPage(rows.first(), 2).isNotEmpty())
     }
 }
