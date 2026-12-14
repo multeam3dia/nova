@@ -140,6 +140,13 @@ fun PosterGrid(
     }
 
     LazyVerticalGrid(
+        // The focus scroll lines up the lower edge of the focused card with
+        // the lower edge of the grid. It ignores the content padding, so the
+        // grid itself stops 44 dp above the bottom on a TV. The edge of the
+        // screen (and the overscan of the TV) then cannot reach the title.
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(bottom = if (isTv) 44.dp else 0.dp),
         // A smaller cover on a TV leaves room for the title under it, so one
         // whole row fits the window and the focus scroll cuts nothing off.
         columns = GridCells.Adaptive(if (isTv) 160.dp else 108.dp),
