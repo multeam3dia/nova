@@ -91,6 +91,11 @@ class SourceParsingTest {
         val source = AniworldSource()
         val details = source.details("https://aniworld.to/anime/solo-leveling")
         assertEquals("Solo Leveling", details.title.trim())
+        // The cover is the channel image, not the wide backdrop from og:image.
+        assertTrue(
+            "poster is not the cover: ${details.poster}",
+            details.poster?.contains("/media/images/channel/") == true
+        )
         assertTrue("no seasons", details.seasons.isNotEmpty())
         // Season 0 is the film list and comes first under the name "Filme".
         assertEquals("Filme", details.seasons.first().label)

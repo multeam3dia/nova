@@ -1,5 +1,6 @@
 package de.nova.player.ui
 
+import android.view.View
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -83,6 +84,11 @@ fun PlayerScreen(
     var chrome by remember { mutableStateOf(true) }
     var paused by remember { mutableStateOf(false) }
 
+    // A pause always brings the title back, and it stays while the film is paused.
+    LaunchedEffect(paused) {
+        if (paused) chrome = true
+    }
+
     LaunchedEffect(chrome, paused) {
         if (chrome && !paused) {
             delay(4000)
@@ -160,6 +166,9 @@ fun PlayerScreen(
                     stream = current.stream,
                     startMs = resumeMs,
                     onPlayingChanged = { playing -> paused = !playing },
+                    // The player view owns the keys of the remote, so it reports
+                    // every key press, seek and shown controller to Compose.
+                    onUserInteraction = { chrome = true },
                     onProgress = { position, duration ->
                         val entry = ProgressEntry(
                             key = pageUrl,
@@ -292,7 +301,8 @@ private fun VideoSurface(
     stream: Stream,
     startMs: Long,
     onProgress: (Long, Long) -> Unit,
-    onPlayingChanged: (Boolean) -> Unit = {}
+    onPlayingChanged: (Boolean) -> Unit = {},
+    onUserInteraction: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val player = remember(stream) {
@@ -351,6 +361,18 @@ private fun VideoSurface(
                 useController = true
                 controllerShowTimeoutMs = 5000
                 setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                // The controller shows up on pause, seek and key press.
+                setControllerVisibilityListener(
+                    object : PlayerView.ControllerVisibilityListener {
+                        override fun onVisibilityChanged(visibility: Int) {
+                            if (visibility == View.VISIBLE) onUserInteraction()
+                        }
+                    }
+                )
+                setOnKeyListener { _, _, _ ->
+                    onUserInteraction()
+                    false
+                }
                 // The remote needs the focus for play, pause and seeking.
                 requestFocus()
                 layoutParams = ViewGroup.LayoutParams(

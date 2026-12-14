@@ -2,7 +2,8 @@ package de.nova.player.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +43,7 @@ private sealed interface UpdateUi {
 }
 
 /** Update from a GitHub release: check, load the APK and start the installer. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UpdateSection(store: SettingsStore, currentVersion: String) {
     val context = LocalContext.current
@@ -121,8 +123,10 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
             .padding(horizontal = 14.dp, vertical = 6.dp)
     )
 
-    Row(
+    // Three buttons do not fit in one row on a phone, so FlowRow wraps them.
+    FlowRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
     ) {
         // The button stays enabled while a check runs, so the remote keeps its
@@ -131,7 +135,11 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
             onClick = { if (!busy) check() },
             modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
         ) {
-            Text(if (state is UpdateUi.Checking) "Suche läuft…" else "Nach Update suchen")
+            Text(
+                text = if (state is UpdateUi.Checking) "Suche läuft…" else "Nach Update suchen",
+                maxLines = 1,
+                softWrap = false
+            )
         }
         val readyRelease = when (val s = state) {
             is UpdateUi.Available -> s.release
@@ -152,13 +160,13 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
                     else load(readyRelease)
                 },
                 modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
-            ) { Text(label) }
+            ) { Text(label, maxLines = 1, softWrap = false) }
         }
         if (state is UpdateUi.Blocked) {
             FilledTonalButton(
                 onClick = { Updater.openInstallPermission(context) },
                 modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
-            ) { Text("Zu den Einstellungen") }
+            ) { Text("Zu den Einstellungen", maxLines = 1, softWrap = false) }
         }
     }
 

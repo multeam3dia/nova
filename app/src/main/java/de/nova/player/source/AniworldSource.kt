@@ -67,11 +67,13 @@ class AniworldSource : ContentSource {
         val title = doc.selectFirst("h1")?.text()?.trim().orEmpty()
         val description = doc.selectFirst("meta[name=description]")?.attr("content")
             ?: doc.selectFirst("meta[property=og:description]")?.attr("content")
-        // Some pages have no og:image, so a real cover on the page is the fallback.
-        val poster = doc.selectFirst("meta[property=og:image]")?.attr("content")
-            ?.takeUnless { it.isBlank() }
-            ?: doc.selectFirst("img[src*=/media/images/anime/], img[data-src*=/media/images/anime/]")
-                ?.let { Cards.poster(it) }
+        // The real cover is the channel image at the top of the page. og:image is
+        // only a wide backdrop, or the site logo on pages without a picture, so
+        // it comes second.
+        val poster = doc.selectFirst("img[data-src*=/media/images/channel/], img[src*=/media/images/channel/]")
+            ?.let { Cards.poster(it) }
+            ?: doc.selectFirst("meta[property=og:image]")?.attr("content")
+                ?.takeUnless { it.isBlank() || it.contains("og-default") || it.contains("/assets/logos/") }
             ?: doc.selectFirst("meta[itemprop=image]")?.attr("content")
         val year = Regex("""/jahr/(\d{4})""").find(doc.html())?.groupValues?.get(1)
         val genres = doc.select("a[href*=/genre/]").map { it.text().trim() }

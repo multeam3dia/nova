@@ -18,7 +18,9 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -27,9 +29,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -198,9 +205,21 @@ fun ChipRow(
     labels: List<String>,
     selected: Int,
     onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** With a remote the chosen chip takes the focus right away. */
+    focusSelected: Boolean = false
 ) {
-    androidx.compose.foundation.lazy.LazyRow(
+    val listState = rememberLazyListState()
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(focusSelected, selected, labels.size) {
+        if (focusSelected && labels.isNotEmpty()) {
+            listState.scrollToItem(selected.coerceIn(0, labels.lastIndex))
+            withFrameNanos { }
+            runCatching { requester.requestFocus() }
+        }
+    }
+    LazyRow(
+        state = listState,
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -210,7 +229,12 @@ fun ChipRow(
                 selected = index == selected,
                 onClick = { onSelect(index) },
                 label = { Text(label) },
-                modifier = Modifier.focusRing(CircleShape)
+                modifier = Modifier
+                    .focusRing(CircleShape)
+                    .then(
+                        if (focusSelected && index == selected) Modifier.focusRequester(requester)
+                        else Modifier
+                    )
             )
         }
     }

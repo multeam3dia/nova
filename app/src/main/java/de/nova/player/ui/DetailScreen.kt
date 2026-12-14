@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +47,7 @@ import de.nova.player.core.Details
 import de.nova.player.core.Episode
 import de.nova.player.core.Kind
 import de.nova.player.data.LibraryStore
+import de.nova.player.data.ProgressEntry
 import de.nova.player.data.WatchEntry
 import de.nova.player.source.Sources
 import kotlinx.coroutines.launch
@@ -63,7 +65,8 @@ fun DetailScreen(
     val source = Sources.of(kind)
     var details by remember(url) { mutableStateOf<Load<Details>>(Load.Loading) }
     var episodes by remember(url) { mutableStateOf<Load<List<Episode>>>(Load.Idle) }
-    var seasonIndex by remember(url) { mutableStateOf(0) }
+    // Null until the details are there, so the app never starts on "Filme".
+    var seasonIndex by remember(url) { mutableStateOf<Int?>(null) }
     var attempt by remember(url) { mutableStateOf(0) }
     val progress by library.progress.collectAsState()
 
@@ -78,9 +81,17 @@ fun DetailScreen(
 
     val loaded = (details as? Load.Ok)?.value
 
+    // Start on the season of the last episode, else on season 1.
+    LaunchedEffect(loaded?.url, progress) {
+        val d = loaded ?: return@LaunchedEffect
+        if (seasonIndex != null) return@LaunchedEffect
+        seasonIndex = startSeasonIndex(d, progress)
+    }
+
     LaunchedEffect(loaded?.url, seasonIndex) {
         val d = loaded ?: return@LaunchedEffect
-        val season = d.seasons.getOrNull(seasonIndex) ?: return@LaunchedEffect
+        val index = seasonIndex ?: return@LaunchedEffect
+        val season = d.seasons.getOrNull(index) ?: return@LaunchedEffect
         episodes = Load.Loading
         episodes = try {
             Load.Ok(source.episodes(season.url))
@@ -121,8 +132,9 @@ fun DetailScreen(
                         item {
                             ChipRow(
                                 labels = d.seasons.map { it.label },
-                                selected = seasonIndex,
-                                onSelect = { seasonIndex = it }
+                                selected = seasonIndex ?: 0,
+                                onSelect = { seasonIndex = it },
+                                focusSelected = LocalIsTv.current
                             )
                         }
                     }
@@ -163,8 +175,11 @@ private fun Header(
     // The watchlist is a flow, so the button changes colour right away.
     val watchlist by library.watchlist.collectAsState()
     val saved = watchlist.containsKey(d.url)
-    val poster = d.poster?.takeIf { it.isNotBlank() }
-        ?: posterFallback?.takeIf { it.isNotBlank() }
+    val detailPoster = d.poster?.takeIf { it.isNotBlank() }
+    val fallback = posterFallback?.takeIf { it.isNotBlank() }
+    var broken by remember(detailPoster) { mutableStateOf(false) }
+    // A cover that does not load falls back to the picture from the search list.
+    val poster = if (broken) fallback else detailPoster ?: fallback
 
     Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
         Row {
@@ -180,6 +195,7 @@ private fun Header(
                         model = poster,
                         contentDescription = d.title,
                         contentScale = ContentScale.Crop,
+                        onError = { broken = true },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -226,31 +242,44 @@ private fun Header(
                     }
                     // A plain icon button is hard to hit with a remote, so this is a
                     // full button with a label next to the play button.
-                    FilledTonalButton(
-                        modifier = Modifier
-                            .padding(start = 12.dp)
-                            .focusRing(RoundedCornerShape(24.dp)),
-                        onClick = {
-                            scope.launch {
-                                library.toggleWatch(d.url) {
-                                    WatchEntry(
-                                        url = d.url,
-                                        title = d.title,
-                                        poster = d.poster,
-                                        source = d.source.name,
-                                        kind = d.kind.name,
-                                        addedAt = System.currentTimeMillis()
-                                    )
-                                }
+                    val toggle: () -> Unit = {
+                        scope.launch {
+                            library.toggleWatch(d.url) {
+                                WatchEntry(
+                                    url = d.url,
+                                    title = d.title,
+                                    poster = detailPoster,
+                                    source = d.source.name,
+                                    kind = d.kind.name,
+                                    addedAt = System.currentTimeMillis()
+                                )
                             }
                         }
-                    ) {
-                        Icon(
-                            imageVector = if (saved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                            contentDescription = null
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (saved) "Gemerkt" else "Merken")
+                    }
+                    val shape = RoundedCornerShape(24.dp)
+                    // A saved title is orange, so it stands out from the grey buttons.
+                    if (saved) {
+                        Button(
+                            onClick = toggle,
+                            modifier = Modifier
+                                .padding(start = 12.dp)
+                                .focusRing(shape)
+                        ) {
+                            Icon(Icons.Default.Bookmark, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Gemerkt")
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = toggle,
+                            modifier = Modifier
+                                .padding(start = 12.dp)
+                                .focusRing(shape)
+                        ) {
+                            Icon(Icons.Default.BookmarkBorder, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Merken")
+                        }
                     }
                 }
             }
@@ -311,3 +340,25 @@ private fun EpisodeRow(episode: Episode, progress: Float?, onClick: () -> Unit) 
         }
     }
 }
+
+/**
+ * The season of the last watched episode, else season 1. "Filme" never wins:
+ * the user picks the films by hand.
+ */
+private fun startSeasonIndex(d: Details, progress: Map<String, ProgressEntry>): Int {
+    if (d.seasons.isEmpty()) return 0
+    val prefix = d.url.trimEnd('/') + "/"
+    val last = progress.values
+        .filter { it.kind == d.kind.name }
+        .filter { it.showTitle == d.title || it.url.startsWith(prefix) }
+        .maxByOrNull { it.updatedAt }
+    val watched = last?.season
+    if (watched != null && watched > 0) {
+        val index = d.seasons.indexOfFirst { it.number == watched }
+        if (index >= 0) return index
+    }
+    val first = d.seasons.indexOfFirst { it.number == 1 }
+    if (first >= 0) return first
+    return d.seasons.indexOfFirst { it.number != null }.takeIf { it >= 0 } ?: 0
+}
+
