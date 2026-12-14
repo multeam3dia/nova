@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -22,12 +22,14 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,10 +68,14 @@ fun LibraryScreen(
         watchlist.values.count { LibraryStore.kindOf(it.kind) == entry }
     }
 
+    // A deleted row takes the focus with it. This key says which row takes
+    // the focus instead, so the remote never ends up on nothing.
+    var restoreKey by remember { mutableStateOf<String?>(null) }
+
     LazyColumn(Modifier.fillMaxSize()) {
-        item { SectionTitle("Weiterschauen") }
+        item(key = "continue-title") { SectionTitle("Weiterschauen") }
         if (allContinue.isEmpty()) {
-            item {
+            item(key = "continue-empty") {
                 Text(
                     text = "Noch nichts angefangen.",
                     style = MaterialTheme.typography.bodySmall,
@@ -78,15 +84,20 @@ fun LibraryScreen(
                 )
             }
         } else {
-            items(continueList, key = { it.key }) { entry ->
+            itemsIndexed(continueList, key = { _, entry -> entry.key }) { index, entry ->
                 ContinueRow(
                     entry = entry,
+                    restoreFocus = restoreKey == entry.key,
                     onClick = { onPlayEpisode(entry) },
-                    onRemove = { library.removeProgress(entry.key) }
+                    onRemove = {
+                        restoreKey = continueList.getOrNull(index + 1)?.key
+                            ?: continueList.getOrNull(index - 1)?.key
+                        library.removeProgress(entry.key)
+                    }
                 )
             }
             if (allContinue.size > LibraryLogic.CONTINUE_LIMIT) {
-                item {
+                item(key = "continue-more") {
                     LoadMoreButton(
                         if (showAllContinue) "Weniger anzeigen"
                         else "Alle anzeigen (${allContinue.size})"
@@ -95,8 +106,8 @@ fun LibraryScreen(
             }
         }
 
-        item { SectionTitle("Merkliste") }
-        item {
+        item(key = "watch-title") { SectionTitle("Merkliste") }
+        item(key = "watch-filter") {
             ChipRow(
                 labels = listOf("Alle") +
                     Kind.entries.mapIndexed { index, entry -> "${entry.label} (${counts[index]})" },
@@ -106,7 +117,7 @@ fun LibraryScreen(
             )
         }
         if (list.isEmpty()) {
-            item {
+            item(key = "watch-empty") {
                 Text(
                     text = if (watchlist.isEmpty())
                         "Noch nichts gemerkt. Nutze das Lesezeichen auf einer Detailseite."
@@ -117,14 +128,19 @@ fun LibraryScreen(
                 )
             }
         } else {
-            items(list, key = { it.url }) { entry ->
+            itemsIndexed(list, key = { _, entry -> entry.url }) { index, entry ->
                 WatchRow(
                     entry = entry,
+                    restoreFocus = restoreKey == entry.url,
                     onClick = {
                         val entryKind = LibraryStore.kindOf(entry.kind)
                         onOpenTitle(entry.url, entryKind)
                     },
-                    onRemove = { library.removeWatch(entry.url) }
+                    onRemove = {
+                        restoreKey = list.getOrNull(index + 1)?.url
+                            ?: list.getOrNull(index - 1)?.url
+                        library.removeWatch(entry.url)
+                    }
                 )
             }
         }
@@ -132,11 +148,22 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun ContinueRow(entry: ProgressEntry, onClick: () -> Unit, onRemove: () -> Unit) {
+private fun ContinueRow(
+    entry: ProgressEntry,
+    restoreFocus: Boolean = false,
+    onClick: () -> Unit,
+    onRemove: () -> Unit
+) {
     // The row and the bin are two separate focus targets. On a TV the remote
     // can move right onto the bin, so the bin is reachable.
     val rowFocus = remember { FocusRequester() }
     val binFocus = remember { FocusRequester() }
+    LaunchedEffect(restoreFocus) {
+        if (restoreFocus) {
+            withFrameNanos { }
+            runCatching { rowFocus.requestFocus() }
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -203,9 +230,20 @@ private fun ContinueRow(entry: ProgressEntry, onClick: () -> Unit, onRemove: () 
 }
 
 @Composable
-private fun WatchRow(entry: WatchEntry, onClick: () -> Unit, onRemove: () -> Unit) {
+private fun WatchRow(
+    entry: WatchEntry,
+    restoreFocus: Boolean = false,
+    onClick: () -> Unit,
+    onRemove: () -> Unit
+) {
     val rowFocus = remember { FocusRequester() }
     val binFocus = remember { FocusRequester() }
+    LaunchedEffect(restoreFocus) {
+        if (restoreFocus) {
+            withFrameNanos { }
+            runCatching { rowFocus.requestFocus() }
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()

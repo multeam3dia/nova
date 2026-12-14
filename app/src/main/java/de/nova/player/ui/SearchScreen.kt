@@ -100,7 +100,9 @@ private fun HistoryRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        items(history) { text ->
+        // A key keeps a history chip in place when a new term comes on top,
+        // so the remote does not lose the focus on it.
+        items(history, key = { "h_$it" }) { text ->
             FilterChip(
                 selected = false,
                 onClick = { onSelect(text) },
@@ -108,7 +110,7 @@ private fun HistoryRow(
                 modifier = Modifier.focusRing(CircleShape)
             )
         }
-        item {
+        item(key = "clear") {
             TextButton(
                 onClick = onClear,
                 modifier = Modifier.focusRing(RoundedCornerShape(24.dp))

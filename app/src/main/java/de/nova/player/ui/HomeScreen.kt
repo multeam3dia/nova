@@ -254,7 +254,10 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
             page = target
             state = Load.Ok(Unit)
         } catch (t: Throwable) {
-            state = Load.Fail(t.message ?: "Unbekannter Fehler")
+            // A title that cannot load further keeps its covers on screen. The
+            // "Mehr laden" button stays, so the remote keeps its focus and can
+            // simply press again.
+            if (target == 1) state = Load.Fail(t.message ?: "Unbekannter Fehler")
         } finally {
             more = false
         }

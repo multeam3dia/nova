@@ -20,7 +20,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -127,9 +127,9 @@ fun DetailScreen(
             is Load.Ok -> {
                 val d = s.value
                 LazyColumn(Modifier.fillMaxSize()) {
-                    item { Header(d, posterFallback, library, onPlay) }
+                    item(key = "header") { Header(d, posterFallback, library, onPlay) }
                     if (!d.single && d.seasons.isNotEmpty()) {
-                        item {
+                        item(key = "seasons") {
                             ChipRow(
                                 labels = d.seasons.map { it.label },
                                 selected = seasonIndex ?: 0,
@@ -139,8 +139,8 @@ fun DetailScreen(
                         }
                     }
                     when (val e = episodes) {
-                        Load.Idle, Load.Loading -> item { InlineSpinner() }
-                        is Load.Fail -> item {
+                        Load.Idle, Load.Loading -> item(key = "episodes-loading") { InlineSpinner() }
+                        is Load.Fail -> item(key = "episodes-error") {
                             Text(
                                 text = e.message,
                                 style = MaterialTheme.typography.bodySmall,
@@ -157,7 +157,7 @@ fun DetailScreen(
                             )
                         }
                     }
-                    item { Spacer(Modifier.height(24.dp)) }
+                    item(key = "bottom-space") { Spacer(Modifier.height(24.dp)) }
                 }
             }
         }
@@ -257,29 +257,27 @@ private fun Header(
                         }
                     }
                     val shape = RoundedCornerShape(24.dp)
-                    // A saved title is orange, so it stands out from the grey buttons.
-                    if (saved) {
-                        Button(
-                            onClick = toggle,
-                            modifier = Modifier
-                                .padding(start = 12.dp)
-                                .focusRing(shape)
-                        ) {
-                            Icon(Icons.Default.Bookmark, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Gemerkt")
-                        }
-                    } else {
-                        FilledTonalButton(
-                            onClick = toggle,
-                            modifier = Modifier
-                                .padding(start = 12.dp)
-                                .focusRing(shape)
-                        ) {
-                            Icon(Icons.Default.BookmarkBorder, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Merken")
-                        }
+                    // One button, only its colours and its label change. Two
+                    // different buttons would drop the focus of the remote
+                    // every time the user presses it.
+                    FilledTonalButton(
+                        onClick = toggle,
+                        colors = if (saved) {
+                            ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else ButtonDefaults.filledTonalButtonColors(),
+                        modifier = Modifier
+                            .padding(start = 12.dp)
+                            .focusRing(shape)
+                    ) {
+                        Icon(
+                            if (saved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                            contentDescription = null
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (saved) "Gemerkt" else "Merken")
                     }
                 }
             }

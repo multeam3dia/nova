@@ -1,8 +1,8 @@
 package de.nova.player.ui
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,11 +20,10 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -67,44 +66,19 @@ sealed interface Load<out T> {
     data class Fail(val message: String) : Load<Nothing>
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PosterCard(
     card: Card,
     onClick: () -> Unit,
     progress: Float? = null,
-    focusRequester: FocusRequester? = null
+    focusRequester: FocusRequester? = null,
+    /** Tells the grid that this cover has the focus, so the grid can scroll. */
+    onFocused: (() -> Unit)? = null
 ) {
     val isTv = LocalIsTv.current
-    // A remote scrolls the grid only while the focus moves. A cover that is
-    // only half visible at the top edge gets scrolled fully into view when it
-    // takes the focus, so the top row can never stay cut off.
-    val bring = remember { BringIntoViewRequester() }
-    val scope = rememberCoroutineScope()
-    var scrollJob by remember { mutableStateOf<Job?>(null) }
     Column(
         modifier = Modifier
-            .bringIntoViewRequester(bring)
-            .onFocusChanged { state ->
-                if (!isTv) return@onFocusChanged
-                if (state.hasFocus) {
-                    scrollJob?.cancel()
-                    scrollJob = scope.launch {
-                        // Ask more than once. A fast press moves the focus on
-                        // while the grid still scrolls, and that one scroll
-                        // stops halfway. Once the cover is fully visible the
-                        // extra requests do nothing.
-                        repeat(3) {
-                            withFrameNanos { }
-                            bring.bringIntoView()
-                            delay(100)
-                        }
-                    }
-                } else {
-                    scrollJob?.cancel()
-                    scrollJob = null
-                }
-            }
+            .onFocusChanged { state -> if (state.hasFocus) onFocused?.invoke() }
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .focusRing(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
@@ -175,7 +149,15 @@ fun PosterGrid(
     /** New results take the focus, so a remote never loses it. */
     focusFirst: Boolean = false
 ) {
+    val isTv = LocalIsTv.current
+    val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
     val firstFocus = remember { FocusRequester() }
+    // The same title twice in one list would break the keys of the items.
+    val uniqueUrls = remember(cards) { cards.map { it.url }.toSet().size == cards.size }
+    val headerCount = if (header != null) 1 else 0
+    var revealJob by remember { mutableStateOf<Job?>(null) }
+
     LaunchedEffect(focusFirst, cards.firstOrNull()?.url) {
         if (focusFirst && cards.isNotEmpty()) {
             // One frame, so the first cover exists before it takes the focus.
@@ -183,7 +165,39 @@ fun PosterGrid(
             runCatching { firstFocus.requestFocus() }
         }
     }
+
+    // The grid is moved by hand instead of by an animation. A fast press of
+    // the remote jumps from cover to cover, and an animation would stop in
+    // the middle: the row stayed half out of the picture and its title was
+    // gone. This scroll asks again a few times and never stops halfway.
+    fun reveal(itemIndex: Int) {
+        if (!isTv) return
+        revealJob?.cancel()
+        revealJob = scope.launch {
+            repeat(3) {
+                withFrameNanos { }
+                val info = gridState.layoutInfo
+                val item = info.visibleItemsInfo.firstOrNull { it.index == itemIndex }
+                if (item == null) {
+                    gridState.scrollToItem(itemIndex)
+                } else {
+                    val top = info.viewportStartOffset + info.beforeContentPadding
+                    val bottom = info.viewportEndOffset - info.afterContentPadding
+                    val start = item.offset.y
+                    val end = start + item.size.height
+                    if (start < top) {
+                        gridState.scrollBy((start - top).toFloat())
+                    } else if (end > bottom) {
+                        gridState.scrollBy((end - bottom).toFloat())
+                    }
+                }
+                delay(60)
+            }
+        }
+    }
+
     LazyVerticalGrid(
+        state = gridState,
         columns = GridCells.Adaptive(if (LocalIsTv.current) 190.dp else 112.dp),
         // Extra room at the bottom, so the title of the last row stays clear of
         // the screen edge and of the bottom bar on a phone.
@@ -196,20 +210,30 @@ fun PosterGrid(
         if (header != null) {
             item(key = "header", span = { GridItemSpan(maxLineSpan) }) { header() }
         }
-        // The position is part of the key: a card that shows up in two groups
-        // must not make two items with the same key.
-        gridItemsIndexed(cards, key = { index, card -> "$index|${card.url}" }) { index, card ->
+        // A cover keeps its key when the list around it changes, so a filter
+        // or a new page never throws the focus away. Only a list with the same
+        // title twice needs the position in the key.
+        gridItemsIndexed(cards, key = { index, card ->
+            if (uniqueUrls) card.url else "$index|${card.url}"
+        }) { index, card ->
             PosterCard(
                 card = card,
                 onClick = { onOpen(card) },
                 progress = progressOf(card),
-                focusRequester = if (focusFirst && index == 0) firstFocus else null
+                focusRequester = if (focusFirst && index == 0) firstFocus else null,
+                onFocused = { reveal(index + headerCount) }
             )
         }
         if (footer != null) {
             // A fixed key keeps the button alive while covers arrive above it.
             // Without it the remote loses the focus on "Mehr laden".
-            item(key = "footer", span = { GridItemSpan(maxLineSpan) }) { footer() }
+            item(key = "footer", span = { GridItemSpan(maxLineSpan) }) {
+                Box(
+                    Modifier.onFocusChanged {
+                        if (it.hasFocus) reveal(cards.size + headerCount)
+                    }
+                ) { footer() }
+            }
         }
     }
 }
@@ -265,7 +289,20 @@ fun ErrorBox(message: String, onRetry: (() -> Unit)? = null) {
                 modifier = Modifier.padding(top = 8.dp)
             )
             if (onRetry != null) {
-                TextButton(onClick = onRetry) { Text("Nochmal versuchen") }
+                // The button is gone while the retry runs. When the error comes
+                // back it takes the focus again, so the remote is not lost.
+                val retryFocus = remember { FocusRequester() }
+                val tv = LocalIsTv.current
+                LaunchedEffect(Unit) {
+                    if (tv) {
+                        withFrameNanos { }
+                        runCatching { retryFocus.requestFocus() }
+                    }
+                }
+                TextButton(
+                    onClick = onRetry,
+                    modifier = Modifier.focusRequester(retryFocus)
+                ) { Text("Nochmal versuchen") }
             }
         }
     }
