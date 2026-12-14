@@ -25,6 +25,9 @@ interface ContentSource {
 
     /** The complete list, or one page of it. Page 1 is the start. */
     suspend fun catalog(page: Int): List<Card>
+
+    /** One letter of the A–Z index, page by page. Poster cards, unlike [catalog]. */
+    suspend fun byLetter(letter: String, page: Int): List<Card> = emptyList()
     suspend fun genres(): List<Genre>
     suspend fun byGenre(slug: String, page: Int): List<Card>
     suspend fun search(query: String): List<Card>
@@ -37,6 +40,13 @@ interface ContentSource {
 
     /** Turns a hoster entry into a direct stream the player can open. */
     suspend fun resolve(hoster: Hoster, pageUrl: String): Stream
+}
+
+/** The A–Z bar: "0-9" first (shown as "#"), then A to Z. */
+object Letters {
+    val all: List<String> = listOf("0-9") + ('A'..'Z').map { it.toString() }
+
+    fun label(letter: String): String = if (letter == "0-9") "#" else letter
 }
 
 object Sources {

@@ -31,6 +31,13 @@ class FilmoSource : ContentSource {
     override suspend fun catalog(page: Int): List<Card> =
         cards(Net.doc("$base/movies?page=${page.coerceAtLeast(1)}"))
 
+    override suspend fun byLetter(letter: String, page: Int): List<Card> {
+        val p = page.coerceAtLeast(1)
+        val slug = letter.lowercase()
+        val url = if (p == 1) "$base/letters/$slug" else "$base/letters/$slug?page=$p"
+        return cards(Net.doc(url))
+    }
+
     override suspend fun genres(): List<Genre> {
         val doc = Net.doc("$base/genres")
         val list = Cards.genres(doc, base, "/genres/")

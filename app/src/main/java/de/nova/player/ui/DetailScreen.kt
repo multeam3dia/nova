@@ -218,26 +218,34 @@ private fun Header(
                             Text("Ansehen")
                         }
                     }
-                    IconButton(onClick = {
-                        scope.launch {
-                            library.toggleWatch(d.url) {
-                                WatchEntry(
-                                    url = d.url,
-                                    title = d.title,
-                                    poster = d.poster,
-                                    source = d.source.name,
-                                    kind = d.kind.name,
-                                    addedAt = System.currentTimeMillis()
-                                )
+                    // A plain icon button is hard to hit with a remote, so this is a
+                    // full button with a label next to the play button.
+                    FilledTonalButton(
+                        modifier = Modifier
+                            .padding(start = 12.dp)
+                            .focusRing(RoundedCornerShape(24.dp)),
+                        onClick = {
+                            scope.launch {
+                                library.toggleWatch(d.url) {
+                                    WatchEntry(
+                                        url = d.url,
+                                        title = d.title,
+                                        poster = d.poster,
+                                        source = d.source.name,
+                                        kind = d.kind.name,
+                                        addedAt = System.currentTimeMillis()
+                                    )
+                                }
+                                saved = library.isWatched(d.url)
                             }
-                            saved = library.isWatched(d.url)
                         }
-                    }) {
+                    ) {
                         Icon(
                             imageVector = if (saved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                            contentDescription = "Merken",
-                            tint = MaterialTheme.colorScheme.primary
+                            contentDescription = null
                         )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (saved) "Gemerkt" else "Merken")
                     }
                 }
             }

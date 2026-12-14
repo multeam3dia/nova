@@ -216,6 +216,20 @@ fun ChipRow(
     }
 }
 
+/** "Mehr laden" and other plain buttons a remote must be able to reach. */
+@Composable
+fun LoadMoreButton(text: String, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(8.dp)
+            .focusRing(RoundedCornerShape(24.dp))
+    ) {
+        Text(text)
+    }
+}
+
 @Composable
 fun InlineSpinner() {
     Row(

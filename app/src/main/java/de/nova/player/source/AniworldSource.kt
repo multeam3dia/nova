@@ -39,6 +39,12 @@ class AniworldSource : ContentSource {
         return Cards.textList(doc, base, "/anime/", "li.series-item", id, kind)
     }
 
+    override suspend fun byLetter(letter: String, page: Int): List<Card> {
+        val p = page.coerceAtLeast(1)
+        val url = if (p == 1) "$base/katalog/$letter" else "$base/katalog/$letter?page=$p"
+        return cards(Net.doc(url))
+    }
+
     override suspend fun genres(): List<Genre> {
         val doc = Net.doc(base)
         val list = Cards.genres(doc, base, "/genre/")

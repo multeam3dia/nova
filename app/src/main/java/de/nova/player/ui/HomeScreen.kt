@@ -1,21 +1,15 @@
 package de.nova.player.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import de.nova.player.core.Card
 import de.nova.player.core.Genre
 import de.nova.player.core.Kind
+import de.nova.player.source.Letters
 import de.nova.player.source.Sources
 import kotlinx.coroutines.launch
 
@@ -72,7 +67,7 @@ fun HomeScreen(onOpen: (Card) -> Unit) {
         )
         when (section) {
             POPULAR -> PopularSection(kind, onOpen)
-            ALPHABET -> CatalogSection(kind, onOpen)
+            ALPHABET -> AlphabetSection(kind, onOpen)
             else -> GenreSection(kind, onOpen)
         }
     }
@@ -101,64 +96,82 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
     }
 }
 
+/**
+ * A–Z browsing. One letter loads one page at a time, so the list starts fast
+ * and shows covers. The letter bar stays above the grid and is always one
+ * press away, also on a TV.
+ */
 @Composable
-private fun CatalogSection(kind: Kind, onOpen: (Card) -> Unit) {
+private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
     val source = Sources.of(kind)
-    var page by remember(kind) { mutableStateOf(1) }
-    var items by remember(kind) { mutableStateOf<List<Card>>(emptyList()) }
-    var state by remember(kind) { mutableStateOf<Load<Unit>>(Load.Loading) }
-    var filter by rememberSaveable(kind) { mutableStateOf("") }
+    var letter by rememberSaveable(kind) { mutableStateOf("A") }
+    var items by remember(kind, letter) { mutableStateOf<List<Card>>(emptyList()) }
+    var page by remember(kind, letter) { mutableStateOf(1) }
+    var state by remember(kind, letter) { mutableStateOf<Load<Unit>>(Load.Loading) }
+    var more by remember(kind, letter) { mutableStateOf(false) }
+    var filter by rememberSaveable(kind, letter) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
     suspend fun load(target: Int) {
-        if (target == 1) state = Load.Loading
+        if (target == 1) state = Load.Loading else more = true
         try {
-            val next = source.catalog(target)
+            val next = source.byLetter(letter, target)
             items = if (target == 1) next else items + next
             page = target
             state = Load.Ok(Unit)
         } catch (t: Throwable) {
             state = Load.Fail(t.message ?: "Unbekannter Fehler")
+        } finally {
+            more = false
         }
     }
 
-    LaunchedEffect(kind) {
-        items = emptyList()
+    LaunchedEffect(kind, letter) {
+        filter = ""
         load(1)
     }
 
-    when (val s = state) {
-        is Load.Loading -> LoadingBox()
-        is Load.Fail -> ErrorBox(s.message) { scope.launch { load(1) } }
-        else -> {
-            val shown = if (filter.isBlank()) items
-            else items.filter { it.title.contains(filter, ignoreCase = true) }
-            Column(Modifier.fillMaxSize()) {
-                OutlinedTextField(
-                    value = filter,
-                    onValueChange = { filter = it },
-                    singleLine = true,
-                    label = { Text("Im Verzeichnis filtern") },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                )
-                PosterGrid(
-                    cards = shown,
-                    onOpen = onOpen,
-                    footer = {
-                        if (filter.isBlank()) {
-                            TextButton(
-                                onClick = { scope.launch { load(page + 1) } },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(8.dp)
-                            ) {
-                                Text("Mehr laden (${items.size} geladen)")
+    Column(Modifier.fillMaxSize()) {
+        ChipRow(
+            labels = Letters.all.map { Letters.label(it) },
+            selected = Letters.all.indexOf(letter),
+            onSelect = { index ->
+                val next = Letters.all[index]
+                if (next != letter) letter = next
+            }
+        )
+        // Typing with a remote is awkward, so only a phone gets the filter.
+        if (!LocalIsTv.current) {
+            OutlinedTextField(
+                value = filter,
+                onValueChange = { filter = it },
+                singleLine = true,
+                label = { Text("In ${Letters.label(letter)} filtern") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            )
+        }
+        val shown = if (filter.isBlank()) items
+        else items.filter { it.title.contains(filter, ignoreCase = true) }
+        Box(Modifier.weight(1f)) {
+            when (val s = state) {
+                is Load.Loading, Load.Idle -> LoadingBox()
+                is Load.Fail -> ErrorBox(s.message) { scope.launch { load(1) } }
+                is Load.Ok -> if (shown.isEmpty()) {
+                    EmptyBox("Unter „${Letters.label(letter)}“ steht nichts.")
+                } else {
+                    PosterGrid(
+                        cards = shown,
+                        onOpen = onOpen,
+                        footer = {
+                            if (more) InlineSpinner()
+                            else LoadMoreButton("Mehr laden (${shown.size})") {
+                                scope.launch { load(page + 1) }
                             }
                         }
-                    }
-                )
+                    )
+                }
             }
         }
     }
@@ -214,42 +227,19 @@ private fun GenreSection(kind: Kind, onOpen: (Card) -> Unit) {
                 cards = c.value + more,
                 onOpen = onOpen,
                 footer = {
-                    TextButton(
-                        onClick = {
-                            val genre = selected ?: return@TextButton
-                            scope.launch {
-                                val next = runCatching { source.byGenre(genre.slug, page + 1) }
-                                    .getOrDefault(emptyList())
-                                if (next.isEmpty()) {
-                                    more = more
-                                } else {
-                                    page += 1
-                                    more = more + next
-                                }
+                    LoadMoreButton("Mehr laden") {
+                        val genre = selected ?: return@LoadMoreButton
+                        scope.launch {
+                            val next = runCatching { source.byGenre(genre.slug, page + 1) }
+                                .getOrDefault(emptyList())
+                            if (next.isNotEmpty()) {
+                                page += 1
+                                more = more + next
                             }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(8.dp)
-                    ) {
-                        Text("Mehr laden")
+                        }
                     }
                 }
             )
         }
-    }
-}
-
-@Composable
-fun SimpleGrid(cards: List<Card>, onOpen: (Card) -> Unit) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(112.dp),
-        contentPadding = PaddingValues(10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        items(cards, key = { it.url + it.title }) { card ->
-            PosterCard(card, { onOpen(card) }, null)
-        }
-        item(span = { GridItemSpan(maxLineSpan) }) { }
     }
 }
