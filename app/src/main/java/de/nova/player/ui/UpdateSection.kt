@@ -112,11 +112,10 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
             .padding(horizontal = 14.dp, vertical = 4.dp)
     )
 
-    OutlinedTextField(
+    TvTextField(
         value = repo,
         onValueChange = { repo = it },
-        singleLine = true,
-        label = { Text("GitHub: name/repo") },
+        label = "GitHub: name/repo",
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 6.dp)

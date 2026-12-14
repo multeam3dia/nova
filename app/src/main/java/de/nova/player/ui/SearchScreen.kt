@@ -3,14 +3,18 @@ package de.nova.player.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,7 +46,6 @@ fun SearchScreen(onOpen: (Card) -> Unit) {
     val kind = Kind.valueOf(kindName)
     var query by rememberSaveable { mutableStateOf("") }
     var state by remember { mutableStateOf<Load<List<Card>>>(Load.Idle) }
-    var editing by rememberSaveable { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
 
     fun start(text: String) {
@@ -54,8 +57,6 @@ fun SearchScreen(onOpen: (Card) -> Unit) {
             } catch (t: Throwable) {
                 Load.Fail(t.message ?: "Unbekannter Fehler")
             }
-            // On a TV the field would sit in the way of the results, so it goes away.
-            if (isTv) editing = false
         }
     }
 
@@ -75,44 +76,38 @@ fun SearchScreen(onOpen: (Card) -> Unit) {
                 }
             }
         )
-        if (!isTv || editing) {
-            OutlinedTextField(
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // On a TV this is a plain row until the user presses OK on it.
+            TvTextField(
                 value = query,
                 onValueChange = { query = it },
-                singleLine = true,
-                label = { Text("Titel suchen") },
-                trailingIcon = {
-                    IconButton(onClick = { start(query) }) {
-                        Icon(Icons.Default.Search, contentDescription = "Suchen")
-                    }
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { start(query) }),
+                label = "Titel suchen",
+                onDone = { start(query) },
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .weight(1f)
                     .padding(horizontal = 12.dp, vertical = 4.dp)
-                    .focusRing(RoundedCornerShape(6.dp))
             )
-        } else {
+            if (!isTv) {
+                IconButton(onClick = { start(query) }) {
+                    Icon(Icons.Default.Search, contentDescription = "Suchen")
+                }
+            }
+        }
+        if (isTv) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Suche: „$query“",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(
-                    onClick = { editing = true },
+                Button(
+                    onClick = { start(query) },
                     modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
                 ) {
-                    Text("Neu suchen")
+                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Suchen")
                 }
             }
         }
