@@ -11,13 +11,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import de.nova.player.core.Kind
+import de.nova.player.data.LibraryLogic
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.WatchEntry
@@ -40,13 +49,21 @@ fun LibraryScreen(
     val progress by library.progress.collectAsState()
     val watchlist by library.watchlist.collectAsState()
 
-    val continueList = progress.values
-        .filter { it.positionMs > 10_000 && !it.finished }
-        .sortedByDescending { it.updatedAt }
+    // 0 means all categories, 1..3 are the three kinds.
+    var filter by rememberSaveable { mutableStateOf(0) }
+    var showAllContinue by rememberSaveable { mutableStateOf(false) }
+    val kind = Kind.entries.getOrNull(filter - 1)
+
+    val allContinue = LibraryLogic.started(progress)
+    val continueList = LibraryLogic.visible(progress, showAllContinue)
+    val list = LibraryLogic.watchlist(watchlist, kind)
+    val counts = Kind.entries.map { entry ->
+        watchlist.values.count { LibraryStore.kindOf(it.kind) == entry }
+    }
 
     LazyColumn(Modifier.fillMaxSize()) {
         item { SectionTitle("Weiterschauen") }
-        if (continueList.isEmpty()) {
+        if (allContinue.isEmpty()) {
             item {
                 Text(
                     text = "Noch nichts angefangen.",
@@ -57,16 +74,38 @@ fun LibraryScreen(
             }
         } else {
             items(continueList, key = { it.key }) { entry ->
-                ContinueRow(entry) { onPlayEpisode(entry) }
+                ContinueRow(
+                    entry = entry,
+                    onClick = { onPlayEpisode(entry) },
+                    onRemove = { library.removeProgress(entry.key) }
+                )
+            }
+            if (allContinue.size > LibraryLogic.CONTINUE_LIMIT) {
+                item {
+                    LoadMoreButton(
+                        if (showAllContinue) "Weniger anzeigen"
+                        else "Alle anzeigen (${allContinue.size})"
+                    ) { showAllContinue = !showAllContinue }
+                }
             }
         }
 
         item { SectionTitle("Merkliste") }
-        val list = watchlist.values.sortedByDescending { it.addedAt }
+        item {
+            ChipRow(
+                labels = listOf("Alle") +
+                    Kind.entries.mapIndexed { index, entry -> "${entry.label} (${counts[index]})" },
+                selected = filter,
+                onSelect = { filter = it },
+                focusSelected = LocalIsTv.current
+            )
+        }
         if (list.isEmpty()) {
             item {
                 Text(
-                    text = "Noch nichts gemerkt. Nutze das Lesezeichen auf einer Detailseite.",
+                    text = if (watchlist.isEmpty())
+                        "Noch nichts gemerkt. Nutze das Lesezeichen auf einer Detailseite."
+                    else "In dieser Kategorie ist nichts gemerkt.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
@@ -74,50 +113,13 @@ fun LibraryScreen(
             }
         } else {
             items(list, key = { it.url }) { entry ->
-                WatchRow(entry) {
-                    val kind = LibraryStore.kindOf(entry.kind)
-                    onOpenTitle(entry.url, kind)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ContinueRow(entry: ProgressEntry, onClick: () -> Unit) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .focusRing(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Poster(entry.poster)
-            Column(Modifier.padding(start = 12.dp)) {
-                Text(
-                    text = entry.showTitle.ifBlank { entry.title },
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = if (entry.number > 0) "S${entry.season} · E${entry.number} · ${entry.title}"
-                    else entry.title,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                LinearProgressIndicator(
-                    progress = { entry.percent },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp)
-                        .height(3.dp),
-                    color = MaterialTheme.colorScheme.primary
+                WatchRow(
+                    entry = entry,
+                    onClick = {
+                        val entryKind = LibraryStore.kindOf(entry.kind)
+                        onOpenTitle(entry.url, entryKind)
+                    },
+                    onRemove = { library.removeWatch(entry.url) }
                 )
             }
         }
@@ -125,17 +127,71 @@ private fun ContinueRow(entry: ProgressEntry, onClick: () -> Unit) {
 }
 
 @Composable
-private fun WatchRow(entry: WatchEntry, onClick: () -> Unit) {
+private fun ContinueRow(entry: ProgressEntry, onClick: () -> Unit, onRemove: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .focusRing(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+            .focusRing(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Poster(entry.poster)
-        Column(Modifier.padding(start = 12.dp)) {
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(start = 12.dp)
+        ) {
+            Text(
+                text = entry.showTitle.ifBlank { entry.title },
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = if (entry.number > 0) "S${entry.season} · E${entry.number} · ${entry.title}"
+                else entry.title,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            LinearProgressIndicator(
+                progress = { entry.percent },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .height(3.dp),
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        IconButton(
+            onClick = onRemove,
+            modifier = Modifier.focusRing(CircleShape)
+        ) {
+            Icon(Icons.Default.Delete, contentDescription = "Aus Weiterschauen entfernen")
+        }
+    }
+}
+
+@Composable
+private fun WatchRow(entry: WatchEntry, onClick: () -> Unit, onRemove: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusRing(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Poster(entry.poster)
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(start = 12.dp)
+        ) {
             Text(
                 text = entry.title,
                 style = MaterialTheme.typography.bodyMedium,
@@ -148,6 +204,12 @@ private fun WatchRow(entry: WatchEntry, onClick: () -> Unit) {
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary
             )
+        }
+        IconButton(
+            onClick = onRemove,
+            modifier = Modifier.focusRing(CircleShape)
+        ) {
+            Icon(Icons.Default.Delete, contentDescription = "Aus der Merkliste entfernen")
         }
     }
 }

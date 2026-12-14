@@ -1,0 +1,25 @@
+package de.nova.player.data
+
+import de.nova.player.core.Kind
+
+/** Pure list helpers for the library screen. A unit test can check them. */
+object LibraryLogic {
+
+    /** The "Weiterschauen" section stays short, even with many started titles. */
+    const val CONTINUE_LIMIT = 10
+
+    /** Every started episode or film, newest first. */
+    fun started(progress: Map<String, ProgressEntry>): List<ProgressEntry> =
+        progress.values
+            .filter { it.positionMs > 10_000 && !it.finished }
+            .sortedByDescending { it.updatedAt }
+
+    fun visible(progress: Map<String, ProgressEntry>, showAll: Boolean): List<ProgressEntry> =
+        started(progress).let { if (showAll) it else it.take(CONTINUE_LIMIT) }
+
+    /** Watchlist entries of one category, or all when [kind] is null. */
+    fun watchlist(list: Map<String, WatchEntry>, kind: Kind?): List<WatchEntry> =
+        list.values
+            .filter { kind == null || LibraryStore.kindOf(it.kind) == kind }
+            .sortedByDescending { it.addedAt }
+}

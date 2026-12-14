@@ -1,75 +1,50 @@
 package de.nova.player.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.nova.player.core.Card
 import de.nova.player.core.Kind
-import de.nova.player.source.Sources
-import kotlinx.coroutines.launch
 
+/**
+ * The search part of the start screen. The state lives in [HomeScreen], so the
+ * results stay when the user looks at another section and comes back.
+ */
 @Composable
-fun SearchScreen(onOpen: (Card) -> Unit) {
+fun SearchSection(
+    kind: Kind,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    results: Load<List<Card>>,
+    history: List<String>,
+    onSearch: (String) -> Unit,
+    onClearHistory: () -> Unit,
+    onOpen: (Card) -> Unit
+) {
     val isTv = LocalIsTv.current
-    var kindName by rememberSaveable { mutableStateOf(Kind.MOVIE.name) }
-    val kind = Kind.valueOf(kindName)
-    var query by rememberSaveable { mutableStateOf("") }
-    var state by remember { mutableStateOf<Load<List<Card>>>(Load.Idle) }
-    val scope = rememberCoroutineScope()
-
-    fun start(text: String) {
-        if (text.isBlank()) return
-        state = Load.Loading
-        scope.launch {
-            state = try {
-                Load.Ok(Sources.of(kind).search(text))
-            } catch (t: Throwable) {
-                Load.Fail(t.message ?: "Unbekannter Fehler")
-            }
-        }
-    }
-
-    LaunchedEffect(kind) {
-        if (query.isNotBlank()) start(query)
-    }
 
     Column(Modifier.fillMaxSize()) {
-        ChipRow(
-            labels = Kind.entries.map { it.label },
-            selected = Kind.entries.indexOf(kind),
-            onSelect = {
-                kindName = Kind.entries[it].name
-                if (query.isNotBlank()) {
-                    state = Load.Idle
-                    start(query)
-                }
-            }
-        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -77,29 +52,66 @@ fun SearchScreen(onOpen: (Card) -> Unit) {
             // On a TV this is a plain row until the user presses OK on it.
             TvTextField(
                 value = query,
-                onValueChange = { query = it },
+                onValueChange = onQueryChange,
                 label = "Titel suchen",
-                onDone = { start(query) },
+                onDone = { onSearch(query) },
                 modifier = Modifier
                     .weight(1f)
                     .padding(horizontal = 12.dp, vertical = 4.dp)
             )
             if (!isTv) {
-                IconButton(onClick = { start(query) }) {
+                IconButton(onClick = { onSearch(query) }) {
                     Icon(Icons.Default.Search, contentDescription = "Suchen")
                 }
             }
         }
+        if (query.isBlank() && history.isNotEmpty()) {
+            HistoryRow(history, onSearch, onClearHistory)
+        }
         Box(Modifier.weight(1f)) {
-            when (val s = state) {
-                Load.Idle -> EmptyBox("Suche in ${kind.label}.")
+            when (results) {
+                Load.Idle -> EmptyBox(
+                    if (history.isEmpty()) "Tippe einen Titel ein."
+                    else "Tippe einen Titel ein oder wähle einen alten Suchbegriff."
+                )
                 is Load.Loading -> LoadingBox()
-                is Load.Fail -> ErrorBox(s.message) { start(query) }
-                is Load.Ok -> if (s.value.isEmpty()) {
-                    EmptyBox("Kein Treffer für „$query“.")
+                is Load.Fail -> ErrorBox(results.message) { onSearch(query) }
+                is Load.Ok -> if (results.value.isEmpty()) {
+                    EmptyBox("Kein Treffer für „$query“ in ${kind.label}.")
                 } else {
-                    PosterGrid(s.value, onOpen)
+                    PosterGrid(results.value, onOpen)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryRow(
+    history: List<String>,
+    onSelect: (String) -> Unit,
+    onClear: () -> Unit
+) {
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        items(history) { text ->
+            FilterChip(
+                selected = false,
+                onClick = { onSelect(text) },
+                label = { Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                modifier = Modifier.focusRing(CircleShape)
+            )
+        }
+        item {
+            TextButton(
+                onClick = onClear,
+                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+            ) {
+                Text("Verlauf löschen")
             }
         }
     }

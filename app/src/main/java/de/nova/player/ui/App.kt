@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,17 +38,15 @@ import de.nova.player.data.LibraryStore
 import de.nova.player.data.ProgressEntry
 
 private const val HOME = "home"
-private const val SEARCH = "search"
 private const val LIBRARY = "library"
 private const val SETTINGS = "settings"
 
-private val mainRoutes = setOf(HOME, SEARCH, LIBRARY, SETTINGS)
+private val mainRoutes = setOf(HOME, LIBRARY, SETTINGS)
 
 private data class Destination(val route: String, val label: String, val icon: ImageVector)
 
 private val destinations = listOf(
     Destination(HOME, "Start", Icons.Default.Home),
-    Destination(SEARCH, "Suche", Icons.Default.Search),
     Destination(LIBRARY, "Meine Liste", Icons.Default.Bookmark),
     Destination(SETTINGS, "Einstellungen", Icons.Default.Settings)
 )
@@ -136,12 +133,7 @@ private fun AppNavHost(
 ) {
     NavHost(navController = nav, startDestination = HOME, modifier = modifier) {
         composable(HOME) {
-            HomeScreen { card ->
-                nav.navigate(detailRoute(card.url, card.kind.name, card.poster))
-            }
-        }
-        composable(SEARCH) {
-            SearchScreen { card ->
+            HomeScreen(app.settings) { card ->
                 nav.navigate(detailRoute(card.url, card.kind.name, card.poster))
             }
         }

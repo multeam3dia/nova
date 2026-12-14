@@ -1,0 +1,74 @@
+package de.nova.player
+
+import de.nova.player.core.Kind
+import de.nova.player.data.LibraryLogic
+import de.nova.player.data.ProgressEntry
+import de.nova.player.data.WatchEntry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LibraryLogicTest {
+
+    private fun progress(key: String, position: Long, duration: Long, updatedAt: Long) =
+        ProgressEntry(
+            key = key,
+            title = key,
+            showTitle = key,
+            url = key,
+            source = "ANIWORLD",
+            kind = "ANIME",
+            positionMs = position,
+            durationMs = duration,
+            updatedAt = updatedAt
+        )
+
+    @Test
+    fun skipsShortAndFinishedEntries() {
+        val map = mapOf(
+            "a" to progress("a", 60_000, 1_440_000, 300),
+            "b" to progress("b", 5_000, 1_440_000, 200),
+            "c" to progress("c", 1_400_000, 1_440_000, 100)
+        )
+        assertEquals(listOf("a"), LibraryLogic.started(map).map { it.key })
+    }
+
+    @Test
+    fun newestComesFirst() {
+        val map = mapOf(
+            "old" to progress("old", 60_000, 1_440_000, 100),
+            "new" to progress("new", 60_000, 1_440_000, 300)
+        )
+        assertEquals(listOf("new", "old"), LibraryLogic.started(map).map { it.key })
+    }
+
+    @Test
+    fun hidesRowsAfterTheLimit() {
+        val map = (1..14).associate { n ->
+            "e$n" to progress("e$n", 60_000, 1_440_000, n.toLong())
+        }
+        assertEquals(LibraryLogic.CONTINUE_LIMIT, LibraryLogic.visible(map, false).size)
+        assertEquals(14, LibraryLogic.visible(map, true).size)
+        assertEquals("e14", LibraryLogic.visible(map, false).first().key)
+        assertTrue(LibraryLogic.visible(map, false).none { it.key == "e1" })
+    }
+
+    @Test
+    fun watchlistSplitsByCategory() {
+        fun watch(url: String, kind: Kind, addedAt: Long) = WatchEntry(
+            url = url,
+            title = url,
+            source = "FILMO",
+            kind = kind.name,
+            addedAt = addedAt
+        )
+        val map = mapOf(
+            "m" to watch("m", Kind.MOVIE, 100),
+            "s" to watch("s", Kind.SERIES, 200),
+            "a" to watch("a", Kind.ANIME, 300)
+        )
+        assertEquals(listOf("a", "s", "m"), LibraryLogic.watchlist(map, null).map { it.url })
+        assertEquals(listOf("s"), LibraryLogic.watchlist(map, Kind.SERIES).map { it.url })
+        assertEquals(listOf("a"), LibraryLogic.watchlist(map, Kind.ANIME).map { it.url })
+    }
+}

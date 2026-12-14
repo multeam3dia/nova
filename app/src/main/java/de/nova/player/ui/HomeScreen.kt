@@ -11,6 +11,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,6 +23,8 @@ import androidx.compose.ui.unit.dp
 import de.nova.player.core.Card
 import de.nova.player.core.Genre
 import de.nova.player.core.Kind
+import de.nova.player.data.Settings
+import de.nova.player.data.SettingsStore
 import de.nova.player.source.Letters
 import de.nova.player.source.Sources
 import kotlinx.coroutines.launch
@@ -29,12 +32,45 @@ import kotlinx.coroutines.launch
 private const val POPULAR = 0
 private const val ALPHABET = 1
 private const val GENRE = 2
+private const val SEARCH = 3
 
 @Composable
-fun HomeScreen(onOpen: (Card) -> Unit) {
+fun HomeScreen(settings: SettingsStore, onOpen: (Card) -> Unit) {
     var kindName by rememberSaveable { mutableStateOf(Kind.MOVIE.name) }
     val kind = Kind.valueOf(kindName)
     var section by rememberSaveable { mutableStateOf(POPULAR) }
+    val scope = rememberCoroutineScope()
+    val prefs by settings.flow.collectAsState(initial = Settings())
+
+    // The search state lives here, so the results stay when the user looks at
+    // another section and comes back.
+    var query by rememberSaveable { mutableStateOf("") }
+    var results by remember { mutableStateOf<Load<List<Card>>>(Load.Idle) }
+    var searchedKind by remember { mutableStateOf<Kind?>(null) }
+
+    fun runSearch(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        query = clean
+        searchedKind = kind
+        results = Load.Loading
+        scope.launch {
+            try {
+                val found = Sources.of(kind).search(clean)
+                results = Load.Ok(found)
+                settings.addSearch(clean)
+            } catch (t: Throwable) {
+                results = Load.Fail(t.message ?: "Unbekannter Fehler")
+            }
+        }
+    }
+
+    // A new category needs a new search, otherwise the old results stay.
+    LaunchedEffect(kind, section) {
+        if (section == SEARCH && query.isNotBlank() && searchedKind != kind) {
+            runSearch(query)
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         if (LocalIsTv.current) {
@@ -60,14 +96,24 @@ fun HomeScreen(onOpen: (Card) -> Unit) {
             }
         }
         ChipRow(
-            labels = listOf("Beliebt", "A–Z", "Genre"),
+            labels = listOf("Beliebt", "A–Z", "Genre", "Suche"),
             selected = section,
             onSelect = { section = it }
         )
         when (section) {
             POPULAR -> PopularSection(kind, onOpen)
             ALPHABET -> AlphabetSection(kind, onOpen)
-            else -> GenreSection(kind, onOpen)
+            GENRE -> GenreSection(kind, onOpen)
+            else -> SearchSection(
+                kind = kind,
+                query = query,
+                onQueryChange = { query = it },
+                results = results,
+                history = prefs.searches,
+                onSearch = { runSearch(it) },
+                onClearHistory = { scope.launch { settings.clearSearches() } },
+                onOpen = onOpen
+            )
         }
     }
 }

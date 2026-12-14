@@ -13,7 +13,8 @@ data class Settings(
     val track: String = "Deutsch",
     val hoster: String = "VOE",
     val autoplayNext: Boolean = true,
-    val updateRepo: String = "multeam3dia/nova"
+    val updateRepo: String = "multeam3dia/nova",
+    val searches: List<String> = emptyList()
 )
 
 class SettingsStore(private val context: Context) {
@@ -21,12 +22,14 @@ class SettingsStore(private val context: Context) {
     private val keyTrack = stringPreferencesKey("track")
     private val keyHoster = stringPreferencesKey("hoster")
     private val keyRepo = stringPreferencesKey("update_repo")
+    private val keySearches = stringPreferencesKey("searches")
 
     val flow: Flow<Settings> = context.dataStore.data.map { prefs ->
         Settings(
             track = prefs[keyTrack] ?: "Deutsch",
             hoster = prefs[keyHoster] ?: "VOE",
-            updateRepo = prefs[keyRepo] ?: "multeam3dia/nova"
+            updateRepo = prefs[keyRepo] ?: "multeam3dia/nova",
+            searches = SearchHistory.decode(prefs[keySearches])
         )
     }
 
@@ -40,5 +43,16 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setUpdateRepo(value: String) {
         context.dataStore.edit { it[keyRepo] = value }
+    }
+
+    suspend fun addSearch(text: String) {
+        context.dataStore.edit { prefs ->
+            val old = SearchHistory.decode(prefs[keySearches])
+            prefs[keySearches] = SearchHistory.encode(SearchHistory.add(old, text))
+        }
+    }
+
+    suspend fun clearSearches() {
+        context.dataStore.edit { it.remove(keySearches) }
     }
 }

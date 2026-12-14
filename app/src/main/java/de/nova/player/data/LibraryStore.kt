@@ -182,10 +182,6 @@ class LibraryStore(
             dao.progressFor(profile, key)?.toDomain()
         }
 
-    suspend fun removeProgress(key: String) = withContext(Dispatchers.IO) {
-        dao.deleteProgress(profile, key)
-    }
-
     suspend fun toggleWatch(url: String, make: () -> WatchEntry) = withContext(Dispatchers.IO) {
         // The map is updated at once, so the button shows the new state
         // without waiting for the database.
@@ -198,6 +194,21 @@ class LibraryStore(
             _watchlist.value = old + (url to entry)
             dao.upsertWatch(entry.toEntity(profile))
         }
+    }
+
+    /** Removes the entry at once, so the row disappears without a wait. */
+    fun removeWatch(url: String) {
+        val old = _watchlist.value
+        if (!old.containsKey(url)) return
+        _watchlist.value = old - url
+        scope.launch { dao.deleteWatch(profile, url) }
+    }
+
+    fun removeProgress(key: String) {
+        val old = _progress.value
+        if (!old.containsKey(key)) return
+        _progress.value = old - key
+        scope.launch { dao.deleteProgress(profile, key) }
     }
 
     fun isWatched(url: String): Boolean = _watchlist.value.containsKey(url)
