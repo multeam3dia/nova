@@ -57,7 +57,9 @@ fun SearchSection(
                 onDone = { onSearch(query) },
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    // Room between the field and the first row of covers, so
+                    // the title on top of a cover stays clear of the field.
+                    .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp)
             )
             if (!isTv) {
                 IconButton(onClick = { onSearch(query) }) {

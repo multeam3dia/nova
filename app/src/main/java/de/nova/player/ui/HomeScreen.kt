@@ -284,7 +284,9 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
             label = "Im Verzeichnis filtern",
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp)
+                // Room between the field and the first row of covers, so the
+                // title on top of a cover stays clear of the field.
+                .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp)
         )
         val shown = if (filter.isBlank()) items
         else items.filter { it.title.contains(filter, ignoreCase = true) }
