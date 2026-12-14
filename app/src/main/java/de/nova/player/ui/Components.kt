@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -36,8 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -83,34 +80,22 @@ fun PosterCard(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            // The title sits inside the cover, at the top. Nothing hangs below
-            // the picture, so no row can cut it off. The keyboard of a search
-            // and the lower screen edge cover the bottom of a cover, so the
-            // top stays free.
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.55f)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Black.copy(alpha = 0.92f), Color.Transparent)
-                        )
-                    )
-            )
-            Text(
-                text = card.title,
-                style = if (isTv) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-                maxLines = 2,
-                minLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = 8.dp, end = 8.dp, top = 8.dp)
-            )
         }
+        // The title sits under the cover, not on it. Text over a picture is
+        // hard to read on a TV. One line keeps every card the same height, so
+        // a whole row fits the window of the grid.
+        Text(
+            text = card.title,
+            style = if (isTv) MaterialTheme.typography.bodyMedium
+            else MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, end = 4.dp, top = 6.dp)
+        )
     }
 }
 
@@ -136,13 +121,15 @@ fun PosterGrid(
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(if (isTv) 190.dp else 112.dp),
+        // A smaller cover on a TV leaves room for the title under it, so one
+        // whole row fits the window and the focus scroll cuts nothing off.
+        columns = GridCells.Adaptive(if (isTv) 170.dp else 112.dp),
         // Room at the bottom, so the last row and its title stay clear of the
         // screen edge and of the bottom bar on a phone. The focus system of
         // Compose then scrolls a row in by itself. No scroll code is needed.
         contentPadding = PaddingValues(
             start = if (isTv) 8.dp else 10.dp,
-            top = if (isTv) 64.dp else 28.dp,
+            top = if (isTv) 20.dp else 12.dp,
             end = if (isTv) 8.dp else 10.dp,
             bottom = if (isTv) 56.dp else 40.dp
         ),
@@ -266,7 +253,8 @@ fun ChipRow(
     LazyRow(
         state = listState,
         modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        // A flat row leaves more height for the covers.
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         itemsIndexed(labels) { index, label ->

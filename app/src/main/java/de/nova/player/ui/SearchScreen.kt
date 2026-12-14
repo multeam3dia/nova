@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -57,9 +58,10 @@ fun SearchSection(
                 onDone = { onSearch(query) },
                 modifier = Modifier
                     .weight(1f)
-                    // Room between the field and the first row of covers, so
-                    // the title on top of a cover stays clear of the field.
-                    .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp)
+                    // A flat field leaves more height for the covers. The
+                    // title under a cover then stays clear of the field.
+                    .height(if (isTv) 52.dp else 56.dp)
+                    .padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 12.dp)
             )
             if (!isTv) {
                 IconButton(onClick = { onSearch(query) }) {
@@ -98,7 +100,7 @@ private fun HistoryRow(
 ) {
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
