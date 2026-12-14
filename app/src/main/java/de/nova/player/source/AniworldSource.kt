@@ -67,7 +67,12 @@ class AniworldSource : ContentSource {
         val title = doc.selectFirst("h1")?.text()?.trim().orEmpty()
         val description = doc.selectFirst("meta[name=description]")?.attr("content")
             ?: doc.selectFirst("meta[property=og:description]")?.attr("content")
+        // Some pages have no og:image, so a real cover on the page is the fallback.
         val poster = doc.selectFirst("meta[property=og:image]")?.attr("content")
+            ?.takeUnless { it.isBlank() }
+            ?: doc.selectFirst("img[src*=/media/images/anime/], img[data-src*=/media/images/anime/]")
+                ?.let { Cards.poster(it) }
+            ?: doc.selectFirst("meta[itemprop=image]")?.attr("content")
         val year = Regex("""/jahr/(\d{4})""").find(doc.html())?.groupValues?.get(1)
         val genres = doc.select("a[href*=/genre/]").map { it.text().trim() }
             .filter { it.isNotEmpty() }.distinct().take(6)
@@ -78,7 +83,10 @@ class AniworldSource : ContentSource {
             val num = Regex("""/staffel-(\d+)""").find(abs)?.groupValues?.get(1)?.toIntOrNull() ?: continue
             if (!abs.contains(trim(url))) continue
             val key = "$base/anime/${trim(url).substringAfter("/anime/")}/staffel-$num"
-            seasons.putIfAbsent(key, Season("Staffel $num", key, num))
+            // Season 0 holds the films of a series, so it gets that name.
+            val label = if (num == 0) "Filme" else "Staffel $num"
+            val number = if (num == 0) null else num
+            seasons.putIfAbsent(key, Season(label, key, number))
         }
         val moviePage = "$base/anime/${trim(url).substringAfter("/anime/")}/filme"
         if (doc.selectFirst("a[href*=/filme]") != null) {
@@ -95,7 +103,10 @@ class AniworldSource : ContentSource {
             year = year,
             genres = genres,
             rating = doc.selectFirst("meta[itemprop=ratingValue]")?.attr("content"),
-            seasons = seasons.values.toList()
+            // "Filme" comes first, then the seasons in order.
+            seasons = seasons.values.sortedWith(
+                compareBy<Season>({ it.number != null }, { it.number ?: 0 })
+            )
         )
     }
 

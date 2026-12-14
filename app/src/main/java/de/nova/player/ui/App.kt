@@ -54,8 +54,8 @@ private val destinations = listOf(
     Destination(SETTINGS, "Einstellungen", Icons.Default.Settings)
 )
 
-private fun detailRoute(url: String, kind: String) =
-    "detail?url=${Uri.encode(url)}&kind=$kind"
+private fun detailRoute(url: String, kind: String, poster: String? = null) =
+    "detail?url=${Uri.encode(url)}&kind=$kind&poster=${Uri.encode(poster.orEmpty())}"
 
 private fun playerRoute(
     url: String,
@@ -136,10 +136,14 @@ private fun AppNavHost(
 ) {
     NavHost(navController = nav, startDestination = HOME, modifier = modifier) {
         composable(HOME) {
-            HomeScreen { card -> nav.navigate(detailRoute(card.url, card.kind.name)) }
+            HomeScreen { card ->
+                nav.navigate(detailRoute(card.url, card.kind.name, card.poster))
+            }
         }
         composable(SEARCH) {
-            SearchScreen { card -> nav.navigate(detailRoute(card.url, card.kind.name)) }
+            SearchScreen { card ->
+                nav.navigate(detailRoute(card.url, card.kind.name, card.poster))
+            }
         }
         composable(LIBRARY) {
             LibraryScreen(
@@ -151,11 +155,12 @@ private fun AppNavHost(
         composable(SETTINGS) {
             SettingsScreen(app.settings)
         }
-        composable("detail?url={url}&kind={kind}") { entry ->
+        composable("detail?url={url}&kind={kind}&poster={poster}") { entry ->
             DetailScreen(
                 url = entry.arguments?.getString("url").orEmpty(),
                 kindName = entry.arguments?.getString("kind").orEmpty(),
                 library = app.library,
+                posterFallback = entry.arguments?.getString("poster")?.takeIf { it.isNotBlank() },
                 onBack = { nav.popBackStack() },
                 onPlay = { details, episode -> nav.navigate(playerRoute(details, episode)) }
             )

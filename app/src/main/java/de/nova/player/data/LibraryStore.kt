@@ -187,10 +187,16 @@ class LibraryStore(
     }
 
     suspend fun toggleWatch(url: String, make: () -> WatchEntry) = withContext(Dispatchers.IO) {
-        if (_watchlist.value.containsKey(url)) {
+        // The map is updated at once, so the button shows the new state
+        // without waiting for the database.
+        val old = _watchlist.value
+        if (old.containsKey(url)) {
+            _watchlist.value = old - url
             dao.deleteWatch(profile, url)
         } else {
-            dao.upsertWatch(make().toEntity(profile))
+            val entry = make()
+            _watchlist.value = old + (url to entry)
+            dao.upsertWatch(entry.toEntity(profile))
         }
     }
 

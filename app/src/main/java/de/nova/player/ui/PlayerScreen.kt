@@ -8,10 +8,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,11 +34,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -73,11 +78,13 @@ fun PlayerScreen(
     val kind = runCatching { Kind.valueOf(kindName) }.getOrDefault(Kind.ANIME)
     var state by remember(pageUrl) { mutableStateOf<PlayState>(PlayState.Loading) }
     var attempt by remember(pageUrl) { mutableStateOf(0) }
-    // The small back button shows at the start and after a key press.
+    // The small back button and the title show at the start and after a key
+    // press, and they stay while the film is paused.
     var chrome by remember { mutableStateOf(true) }
+    var paused by remember { mutableStateOf(false) }
 
-    LaunchedEffect(chrome) {
-        if (chrome) {
+    LaunchedEffect(chrome, paused) {
+        if (chrome && !paused) {
             delay(4000)
             chrome = false
         }
@@ -152,6 +159,7 @@ fun PlayerScreen(
                 VideoSurface(
                     stream = current.stream,
                     startMs = resumeMs,
+                    onPlayingChanged = { playing -> paused = !playing },
                     onProgress = { position, duration ->
                         val entry = ProgressEntry(
                             key = pageUrl,
@@ -210,25 +218,51 @@ fun PlayerScreen(
             }
         }
 
-        // No title bar over the video. Only a small back button, and it hides
-        // itself after a few seconds.
+        // A small bar with the back button and the title. It hides itself after
+        // a few seconds of playback, and it stays when the user pauses or seeks.
         AnimatedVisibility(
             visible = chrome,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopStart)
         ) {
-            IconButton(
-                onClick = onBack,
+            Row(
                 modifier = Modifier
                     .padding(10.dp)
-                    .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(24.dp))
+                    .padding(end = 18.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    Icons.Default.ArrowBack,
-                    contentDescription = "Zurück",
-                    tint = Color.White
-                )
+                IconButton(onClick = onBack) {
+                    Icon(
+                        Icons.Default.ArrowBack,
+                        contentDescription = "Zurück",
+                        tint = Color.White
+                    )
+                }
+                val headline = showTitle.ifBlank { title }
+                val second = title.takeIf { it.isNotBlank() && it != headline }
+                if (headline.isNotBlank()) {
+                    Column(Modifier.padding(start = 2.dp)) {
+                        Text(
+                            text = headline,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (second != null) {
+                            Text(
+                                text = second,
+                                color = Color.White.copy(alpha = 0.8f),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -257,7 +291,8 @@ internal object ProgressSink {
 private fun VideoSurface(
     stream: Stream,
     startMs: Long,
-    onProgress: (Long, Long) -> Unit
+    onProgress: (Long, Long) -> Unit,
+    onPlayingChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val player = remember(stream) {
@@ -288,8 +323,15 @@ private fun VideoSurface(
     }
 
     DisposableEffect(stream) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                onPlayingChanged(isPlaying)
+            }
+        }
+        player.addListener(listener)
         onDispose {
             onProgress(player.currentPosition, player.duration.coerceAtLeast(0))
+            player.removeListener(listener)
             player.release()
         }
     }

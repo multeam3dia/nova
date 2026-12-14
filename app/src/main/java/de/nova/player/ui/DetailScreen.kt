@@ -55,6 +55,7 @@ fun DetailScreen(
     url: String,
     kindName: String,
     library: LibraryStore,
+    posterFallback: String? = null,
     onBack: () -> Unit,
     onPlay: (Details, Episode) -> Unit
 ) {
@@ -115,7 +116,7 @@ fun DetailScreen(
             is Load.Ok -> {
                 val d = s.value
                 LazyColumn(Modifier.fillMaxSize()) {
-                    item { Header(d, library, onPlay) }
+                    item { Header(d, posterFallback, library, onPlay) }
                     if (!d.single && d.seasons.isNotEmpty()) {
                         item {
                             ChipRow(
@@ -154,11 +155,16 @@ fun DetailScreen(
 @Composable
 private fun Header(
     d: Details,
+    posterFallback: String?,
     library: LibraryStore,
     onPlay: (Details, Episode) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    var saved by remember(d.url) { mutableStateOf(library.isWatched(d.url)) }
+    // The watchlist is a flow, so the button changes colour right away.
+    val watchlist by library.watchlist.collectAsState()
+    val saved = watchlist.containsKey(d.url)
+    val poster = d.poster?.takeIf { it.isNotBlank() }
+        ?: posterFallback?.takeIf { it.isNotBlank() }
 
     Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
         Row {
@@ -169,9 +175,9 @@ private fun Header(
                     .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
-                if (!d.poster.isNullOrBlank()) {
+                if (poster != null) {
                     AsyncImage(
-                        model = d.poster,
+                        model = poster,
                         contentDescription = d.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -236,7 +242,6 @@ private fun Header(
                                         addedAt = System.currentTimeMillis()
                                     )
                                 }
-                                saved = library.isWatched(d.url)
                             }
                         }
                     ) {

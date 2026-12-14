@@ -92,6 +92,8 @@ class SourceParsingTest {
         val details = source.details("https://aniworld.to/anime/solo-leveling")
         assertEquals("Solo Leveling", details.title.trim())
         assertTrue("no seasons", details.seasons.isNotEmpty())
+        // Season 0 is the film list and comes first under the name "Filme".
+        assertEquals("Filme", details.seasons.first().label)
 
         val season = details.seasons.first { it.number == 1 }
         val episodes = source.episodes(season.url)

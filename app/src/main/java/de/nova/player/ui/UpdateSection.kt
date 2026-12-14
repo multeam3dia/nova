@@ -125,9 +125,10 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
     ) {
+        // The button stays enabled while a check runs, so the remote keeps its
+        // focus here. A disabled button would drop the focus.
         Button(
-            onClick = { check() },
-            enabled = !busy,
+            onClick = { if (!busy) check() },
             modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
         ) {
             Text(if (state is UpdateUi.Checking) "Suche läuft…" else "Nach Update suchen")
@@ -150,7 +151,6 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
                     if (blocked != null) installFile(blocked.file, blocked.release)
                     else load(readyRelease)
                 },
-                enabled = !busy,
                 modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
             ) { Text(label) }
         }

@@ -79,7 +79,10 @@ class SerienstreamSource : ContentSource {
             if (!abs.contains("/serie/$slug/")) continue
             val num = Regex("""/staffel-(\d+)""").find(abs)?.groupValues?.get(1)?.toIntOrNull() ?: continue
             val key = "$base/serie/$slug/staffel-$num"
-            seasons.putIfAbsent(key, Season("Staffel $num", key, num))
+            // Season 0 holds the films of a series, so it gets that name.
+            val label = if (num == 0) "Filme" else "Staffel $num"
+            val number = if (num == 0) null else num
+            seasons.putIfAbsent(key, Season(label, key, number))
         }
 
         return Details(
