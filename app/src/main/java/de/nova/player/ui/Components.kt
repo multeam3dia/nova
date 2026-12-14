@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -68,7 +69,9 @@ fun PosterCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(2f / 3f)
+                // 7:10 is a little flatter than the 2:3 of most covers. The
+                // picture is cropped, never stretched, so it stays in shape.
+                .aspectRatio(7f / 10f)
                 .clip(RoundedCornerShape(10.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
@@ -82,20 +85,27 @@ fun PosterCard(
             }
         }
         // The title sits under the cover, not on it. Text over a picture is
-        // hard to read on a TV. One line keeps every card the same height, so
-        // a whole row fits the window of the grid.
-        Text(
-            text = card.title,
-            style = if (isTv) MaterialTheme.typography.bodyMedium
-            else MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        // hard to read on a TV. One line and a fixed height keep every card
+        // the same size, so no row is taller than the others.
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 4.dp, end = 4.dp, top = 6.dp)
-        )
+                .height(if (isTv) 28.dp else 24.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Text(
+                text = card.title,
+                style = if (isTv) MaterialTheme.typography.bodyMedium
+                else MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 4.dp, end = 4.dp, top = 4.dp)
+            )
+        }
     }
 }
 
@@ -131,7 +141,7 @@ fun PosterGrid(
             start = if (isTv) 8.dp else 10.dp,
             top = if (isTv) 20.dp else 12.dp,
             end = if (isTv) 8.dp else 10.dp,
-            bottom = if (isTv) 56.dp else 40.dp
+            bottom = if (isTv) 96.dp else 72.dp
         ),
         verticalArrangement = Arrangement.spacedBy(6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
