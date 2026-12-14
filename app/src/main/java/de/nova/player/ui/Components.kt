@@ -96,6 +96,9 @@ fun PosterCard(
             text = card.title,
             style = if (isTv) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onBackground,
+            // Two lines are always reserved, so every card is the same height
+            // and the last row is never cut off at the bottom edge.
+            minLines = 2,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp)
@@ -113,8 +116,11 @@ fun PosterGrid(
 ) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(if (LocalIsTv.current) 190.dp else 112.dp),
-        contentPadding = if (LocalIsTv.current) PaddingValues(horizontal = 8.dp, vertical = 12.dp)
-        else PaddingValues(10.dp),
+        // Extra room at the bottom, so the title of the last row stays clear of
+        // the screen edge and of the bottom bar on a phone.
+        contentPadding = if (LocalIsTv.current)
+            PaddingValues(start = 8.dp, top = 12.dp, end = 8.dp, bottom = 32.dp)
+        else PaddingValues(start = 10.dp, top = 10.dp, end = 10.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {

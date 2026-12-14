@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -171,7 +172,12 @@ private fun ContinueRow(entry: ProgressEntry, onClick: () -> Unit, onRemove: () 
             onClick = onRemove,
             modifier = Modifier.focusRing(CircleShape)
         ) {
-            Icon(Icons.Default.Delete, contentDescription = "Aus Weiterschauen entfernen")
+            Icon(
+                Icons.Default.Delete,
+                contentDescription = "Aus Weiterschauen entfernen",
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(28.dp)
+            )
         }
     }
 }
@@ -209,7 +215,12 @@ private fun WatchRow(entry: WatchEntry, onClick: () -> Unit, onRemove: () -> Uni
             onClick = onRemove,
             modifier = Modifier.focusRing(CircleShape)
         ) {
-            Icon(Icons.Default.Delete, contentDescription = "Aus der Merkliste entfernen")
+            Icon(
+                Icons.Default.Delete,
+                contentDescription = "Aus der Merkliste entfernen",
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(28.dp)
+            )
         }
     }
 }

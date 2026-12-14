@@ -14,13 +14,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import de.nova.player.data.Settings
@@ -52,6 +57,22 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
     var repo by remember(settings.updateRepo) { mutableStateOf(settings.updateRepo) }
     var state by remember { mutableStateOf<UpdateUi>(UpdateUi.Idle) }
     val busy = state is UpdateUi.Checking || state is UpdateUi.Downloading
+
+    // The button texts change while a check runs. A remote can lose the focus
+    // when that happens, so the focus comes back here when the check is done.
+    val checkFocus = remember { FocusRequester() }
+    var hadFocus by remember { mutableStateOf(false) }
+    var restoreFocus by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state) {
+        if (restoreFocus && !busy) {
+            restoreFocus = false
+            if (hadFocus) {
+                withFrameNanos { }
+                runCatching { checkFocus.requestFocus() }
+            }
+        }
+    }
 
     fun installFile(file: File, release: UpdateRelease) {
         if (!Updater.signaturesMatch(context, file)) {
@@ -87,6 +108,7 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
     fun check() {
         scope.launch {
             state = UpdateUi.Checking
+            restoreFocus = true
             val clean = repo.trim()
             runCatching { store.setUpdateRepo(clean) }
             try {
@@ -133,7 +155,10 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
         // focus here. A disabled button would drop the focus.
         Button(
             onClick = { if (!busy) check() },
-            modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+            modifier = Modifier
+                .focusRequester(checkFocus)
+                .onFocusChanged { if (it.isFocused) hadFocus = true }
+                .focusRing(RoundedCornerShape(24.dp))
         ) {
             Text(
                 text = if (state is UpdateUi.Checking) "Suche läuft…" else "Nach Update suchen",

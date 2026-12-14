@@ -19,6 +19,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import de.nova.player.core.Card
 import de.nova.player.core.Genre
@@ -48,12 +50,22 @@ fun HomeScreen(settings: SettingsStore, onOpen: (Card) -> Unit) {
     var results by remember { mutableStateOf<Load<List<Card>>>(Load.Idle) }
     var searchedKind by remember { mutableStateOf<Kind?>(null) }
 
+    // On a phone the keyboard covers the lower part of the results. It closes
+    // when a search starts, so the whole grid is visible.
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val isTv = LocalIsTv.current
+
     fun runSearch(text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
         query = clean
         searchedKind = kind
         results = Load.Loading
+        if (!isTv) {
+            keyboard?.hide()
+            focusManager.clearFocus()
+        }
         scope.launch {
             try {
                 val found = Sources.of(kind).search(clean)

@@ -65,15 +65,14 @@ fun SearchSection(
                 }
             }
         }
-        if (query.isBlank() && history.isNotEmpty()) {
+        // The history stays visible after a search too, so the user always
+        // sees the last terms and can pick one with the remote.
+        if (history.isNotEmpty()) {
             HistoryRow(history, onSearch, onClearHistory)
         }
         Box(Modifier.weight(1f)) {
             when (results) {
-                Load.Idle -> EmptyBox(
-                    if (history.isEmpty()) "Tippe einen Titel ein."
-                    else "Tippe einen Titel ein oder wähle einen alten Suchbegriff."
-                )
+                Load.Idle -> EmptyBox("Tippe einen Titel ein.")
                 is Load.Loading -> LoadingBox()
                 is Load.Fail -> ErrorBox(results.message) { onSearch(query) }
                 is Load.Ok -> if (results.value.isEmpty()) {
