@@ -1,5 +1,6 @@
 package de.nova.player.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,10 +19,12 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,12 +35,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -47,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import de.nova.player.core.Card
+import kotlinx.coroutines.launch
 
 /** Result of one network call, shown by every screen. */
 sealed interface Load<out T> {
@@ -56,6 +62,7 @@ sealed interface Load<out T> {
     data class Fail(val message: String) : Load<Nothing>
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PosterCard(
     card: Card,
@@ -63,8 +70,17 @@ fun PosterCard(
     progress: Float? = null
 ) {
     val isTv = LocalIsTv.current
+    // A remote scrolls the grid only while the focus moves. A cover that is
+    // only half visible at the top edge gets scrolled fully into view when it
+    // takes the focus, so the top row can never stay cut off.
+    val bring = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
     Column(
         modifier = Modifier
+            .bringIntoViewRequester(bring)
+            .onFocusChanged {
+                if (isTv && it.isFocused) scope.launch { bring.bringIntoView() }
+            }
             .focusRing(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(if (isTv) 4.dp else 2.dp)
@@ -137,7 +153,7 @@ fun PosterGrid(
         // Extra room at the bottom, so the title of the last row stays clear of
         // the screen edge and of the bottom bar on a phone.
         contentPadding = if (LocalIsTv.current)
-            PaddingValues(start = 8.dp, top = 12.dp, end = 8.dp, bottom = 48.dp)
+            PaddingValues(start = 8.dp, top = 20.dp, end = 8.dp, bottom = 48.dp)
         else PaddingValues(start = 10.dp, top = 10.dp, end = 10.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -145,7 +161,9 @@ fun PosterGrid(
         if (header != null) {
             item(span = { GridItemSpan(maxLineSpan) }) { header() }
         }
-        items(cards, key = { it.url + it.title }) { card ->
+        // The position is part of the key: a card that shows up in two groups
+        // must not make two items with the same key.
+        gridItemsIndexed(cards, key = { index, card -> "$index|${card.url}" }) { _, card ->
             PosterCard(card, { onOpen(card) }, progressOf(card))
         }
         if (footer != null) {

@@ -1,5 +1,6 @@
 package de.nova.player
 
+import de.nova.player.core.Card
 import de.nova.player.core.Kind
 import de.nova.player.core.SourceId
 import de.nova.player.source.Cards
@@ -36,6 +37,15 @@ class PopularRowsTest {
         assertEquals("https://a.org/x", Cards.withPage("https://a.org/x", 1))
         assertEquals("https://a.org/x?page=2", Cards.withPage("https://a.org/x", 2))
         assertEquals("https://a.org/x?y=1&page=3", Cards.withPage("https://a.org/x?y=1", 3))
+    }
+
+    @Test
+    fun `more pages drop the cards that are already shown`() {
+        fun card(n: Int) = Card("T$n", "https://a.org/movie/$n", null, SourceId.FILMO, Kind.MOVIE)
+        val shown = listOf(card(1), card(2))
+        val next = listOf(card(1), card(2), card(3), card(3))
+        assertEquals(listOf("T3"), Cards.newOnly(shown, next).map { it.title })
+        assertEquals(emptyList<String>(), Cards.newOnly(shown, shown).map { it.title })
     }
 
     @Test

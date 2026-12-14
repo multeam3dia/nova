@@ -200,6 +200,13 @@ internal object Cards {
         return out.values.toList()
     }
 
+    /** The cards of [next] that [shown] does not hold yet. */
+    fun newOnly(shown: List<Card>, next: List<Card>): List<Card> {
+        if (shown.isEmpty()) return next.distinctBy { it.url }
+        val seen = shown.mapTo(HashSet()) { it.url }
+        return next.distinctBy { it.url }.filter { it.url !in seen }
+    }
+
     /** Adds the page number to a list link, e.g. "/genre/action?page=2". */
     fun withPage(url: String, page: Int): String {
         if (page <= 1) return url

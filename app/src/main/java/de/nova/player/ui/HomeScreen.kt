@@ -28,6 +28,7 @@ import de.nova.player.core.Kind
 import de.nova.player.core.PopularRow
 import de.nova.player.data.Settings
 import de.nova.player.data.SettingsStore
+import de.nova.player.source.Cards
 import de.nova.player.source.Letters
 import de.nova.player.source.Sources
 import kotlinx.coroutines.launch
@@ -142,7 +143,9 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
     var selected by rememberSaveable(kind) { mutableStateOf(0) }
     // The pages behind the first one, group by group.
     var extra by remember(kind, selected) { mutableStateOf<List<Card>>(emptyList()) }
-    var page by remember(kind, selected) { mutableStateOf(1) }
+    // 0 means: no page of the full list is shown yet. The first press of
+    // "Mehr laden" loads page 1, not page 2, so no titles are skipped.
+    var page by remember(kind, selected) { mutableStateOf(0) }
     var loadingMore by remember(kind, selected) { mutableStateOf(false) }
     var moreDone by remember(kind, selected) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -189,14 +192,29 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
                                         LoadMoreButton("Mehr laden") {
                                             loadingMore = true
                                             scope.launch {
-                                                val next = runCatching {
-                                                    source.popularPage(group, page + 1)
-                                                }.getOrDefault(emptyList())
-                                                if (next.isEmpty()) {
+                                                // The block shows only the first few covers of
+                                                // the full list. Page 1 holds the rest of that
+                                                // first batch, so it comes first. When page 1
+                                                // is known already, the next page follows in
+                                                // the same press.
+                                                var next = page
+                                                var added = emptyList<Card>()
+                                                while (added.isEmpty() && next < page + 3) {
+                                                    next += 1
+                                                    val fetched = runCatching {
+                                                        source.popularPage(group, next)
+                                                    }.getOrDefault(emptyList())
+                                                    if (fetched.isEmpty()) break
+                                                    added = Cards.newOnly(
+                                                        group.cards + extra,
+                                                        fetched
+                                                    )
+                                                }
+                                                if (added.isEmpty()) {
                                                     moreDone = true
                                                 } else {
-                                                    page += 1
-                                                    extra = (extra + next)
+                                                    page = next
+                                                    extra = (extra + added)
                                                         .distinctBy { it.url }
                                                 }
                                                 loadingMore = false
