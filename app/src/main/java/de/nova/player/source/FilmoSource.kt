@@ -9,9 +9,11 @@ import de.nova.player.core.Kind
 import de.nova.player.core.Net
 import de.nova.player.core.Season
 import de.nova.player.core.SourceId
+import de.nova.player.core.PopularRow
 import de.nova.player.core.Stream
 import de.nova.player.stream.Extractors
 import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 
 /** Movies. */
 class FilmoSource : ContentSource {
@@ -24,9 +26,20 @@ class FilmoSource : ContentSource {
         return "$base/movies/$slug"
     }
 
-    private fun cards(doc: Document) = Cards.parse(doc, base, "/movies/", id, kind, ::trim)
+    private fun cards(doc: Element) = Cards.parse(doc, base, "/movies/", id, kind, ::trim)
 
     override suspend fun popular(): List<Card> = cards(Net.doc("$base/popular"))
+
+    // The popular page groups its covers under headings like "Top Kinofilme".
+    override suspend fun popularRows(): List<PopularRow> =
+        Cards.rows(Net.doc("$base/popular"), "div.video-row", "h3", ::cards)
+            .map { it.copy(name = neutral(it.name)) }
+
+    // One heading of the site names its own brands. The app shows no site name.
+    private fun neutral(name: String): String = when {
+        name.contains("Filmo", true) || name.contains("Netflix", true) -> "Neu bei uns"
+        else -> name
+    }
 
     override suspend fun catalog(page: Int): List<Card> =
         cards(Net.doc("$base/movies?page=${page.coerceAtLeast(1)}"))

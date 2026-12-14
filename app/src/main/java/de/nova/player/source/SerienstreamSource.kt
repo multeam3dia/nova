@@ -7,11 +7,13 @@ import de.nova.player.core.Genre
 import de.nova.player.core.Hoster
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
+import de.nova.player.core.PopularRow
 import de.nova.player.core.Season
 import de.nova.player.core.SourceId
 import de.nova.player.core.Stream
 import de.nova.player.stream.Extractors
 import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 
 /** Series. */
 class SerienstreamSource : ContentSource {
@@ -24,9 +26,14 @@ class SerienstreamSource : ContentSource {
         return "$base/serie/$slug"
     }
 
-    private fun cards(doc: Document) = Cards.parse(doc, base, "/serie/", id, kind, ::trim)
+    private fun cards(doc: Element) = Cards.parse(doc, base, "/serie/", id, kind, ::trim)
 
     override suspend fun popular(): List<Card> = cards(Net.doc("$base/beliebte-serien"))
+
+    // The popular page groups its covers under headings like
+    // "Neue Staffeln diese Woche" and "Meistgesehen gerade".
+    override suspend fun popularRows(): List<PopularRow> =
+        Cards.rows(Net.doc("$base/beliebte-serien"), "div.mb-5", "h2", ::cards)
 
     override suspend fun catalog(page: Int): List<Card> {
         if (page > 1) return emptyList()

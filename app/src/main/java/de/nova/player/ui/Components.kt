@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -82,6 +84,19 @@ fun PosterCard(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+            // The title sits inside the cover. Nothing hangs below the picture,
+            // so no row can cut it off, whatever the screen edge does.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.5f)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f))
+                        )
+                    )
+            )
             if (progress != null && progress > 0f) {
                 Box(
                     modifier = Modifier
@@ -91,18 +106,19 @@ fun PosterCard(
                         .background(MaterialTheme.colorScheme.primary)
                 )
             }
+            Text(
+                text = card.title,
+                style = if (isTv) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = Color.White,
+                maxLines = 2,
+                minLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 8.dp, end = 8.dp, bottom = 10.dp)
+            )
         }
-        Text(
-            text = card.title,
-            style = if (isTv) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onBackground,
-            // Two lines are always reserved, so every card is the same height
-            // and the last row is never cut off at the bottom edge.
-            minLines = 2,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp)
-        )
     }
 }
 
@@ -119,7 +135,7 @@ fun PosterGrid(
         // Extra room at the bottom, so the title of the last row stays clear of
         // the screen edge and of the bottom bar on a phone.
         contentPadding = if (LocalIsTv.current)
-            PaddingValues(start = 8.dp, top = 12.dp, end = 8.dp, bottom = 32.dp)
+            PaddingValues(start = 8.dp, top = 12.dp, end = 8.dp, bottom = 48.dp)
         else PaddingValues(start = 10.dp, top = 10.dp, end = 10.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)

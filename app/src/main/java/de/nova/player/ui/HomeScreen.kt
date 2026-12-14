@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import de.nova.player.core.Card
 import de.nova.player.core.Genre
 import de.nova.player.core.Kind
+import de.nova.player.core.PopularRow
 import de.nova.player.data.Settings
 import de.nova.player.data.SettingsStore
 import de.nova.player.source.Letters
@@ -130,25 +131,54 @@ fun HomeScreen(settings: SettingsStore, onOpen: (Card) -> Unit) {
     }
 }
 
+/**
+ * Popular. The page itself puts its covers under several headings. Each
+ * heading gets a chip, like the letter bar of A–Z, so one group is shown at a
+ * time instead of the whole page.
+ */
 @Composable
 private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
-    var state by remember(kind) { mutableStateOf<Load<List<Card>>>(Load.Loading) }
+    val source = Sources.of(kind)
+    var rows by remember(kind) { mutableStateOf<Load<List<PopularRow>>>(Load.Loading) }
     var attempt by remember(kind) { mutableStateOf(0) }
+    var selected by rememberSaveable(kind) { mutableStateOf(0) }
+
     LaunchedEffect(kind, attempt) {
-        state = Load.Loading
-        state = try {
-            Load.Ok(Sources.of(kind).popular())
+        rows = Load.Loading
+        selected = 0
+        rows = try {
+            val found = source.popularRows()
+            // Without groups the whole page is one list.
+            Load.Ok(if (found.isEmpty()) listOf(PopularRow("Beliebt", source.popular())) else found)
         } catch (t: Throwable) {
             Load.Fail(t.message ?: "Unbekannter Fehler")
         }
     }
-    when (val s = state) {
+
+    when (val s = rows) {
         is Load.Loading, Load.Idle -> LoadingBox()
         is Load.Fail -> ErrorBox(s.message) { attempt++ }
-        is Load.Ok -> if (s.value.isEmpty()) {
-            EmptyBox("Keine Inhalte gefunden.")
-        } else {
-            PosterGrid(s.value, onOpen)
+        is Load.Ok -> {
+            val groups = s.value.filter { it.cards.isNotEmpty() }
+            if (groups.isEmpty()) {
+                EmptyBox("Keine Inhalte gefunden.")
+            } else {
+                Column(Modifier.fillMaxSize()) {
+                    if (groups.size > 1) {
+                        ChipRow(
+                            labels = groups.map { it.name },
+                            selected = selected.coerceIn(0, groups.lastIndex),
+                            onSelect = { selected = it }
+                        )
+                    }
+                    Box(Modifier.weight(1f)) {
+                        PosterGrid(
+                            groups[selected.coerceIn(0, groups.lastIndex)].cards,
+                            onOpen
+                        )
+                    }
+                }
+            }
         }
     }
 }

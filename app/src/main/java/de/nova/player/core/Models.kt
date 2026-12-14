@@ -21,6 +21,9 @@ data class Card(
 
 data class Genre(val name: String, val slug: String)
 
+/** One named group of the popular page, e.g. "Top Kinofilme". */
+data class PopularRow(val name: String, val cards: List<Card>)
+
 data class Season(
     val label: String,
     val url: String,

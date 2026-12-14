@@ -25,11 +25,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -129,48 +133,64 @@ fun LibraryScreen(
 
 @Composable
 private fun ContinueRow(entry: ProgressEntry, onClick: () -> Unit, onRemove: () -> Unit) {
+    // The row and the bin are two separate focus targets. On a TV the remote
+    // can move right onto the bin, so the bin is reachable.
+    val rowFocus = remember { FocusRequester() }
+    val binFocus = remember { FocusRequester() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .focusRing(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(end = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Poster(entry.poster)
-        Column(
-            Modifier
+        Row(
+            modifier = Modifier
                 .weight(1f)
-                .padding(start = 12.dp)
+                .focusRing(RoundedCornerShape(8.dp))
+                .focusRequester(rowFocus)
+                .focusProperties { right = binFocus }
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = entry.showTitle.ifBlank { entry.title },
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = if (entry.number > 0) "S${entry.season} · E${entry.number} · ${entry.title}"
-                else entry.title,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            LinearProgressIndicator(
-                progress = { entry.percent },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp)
-                    .height(3.dp),
-                color = MaterialTheme.colorScheme.primary
-            )
+            Poster(entry.poster)
+            Column(
+                Modifier
+                    .weight(1f)
+                    .padding(start = 12.dp)
+            ) {
+                Text(
+                    text = entry.showTitle.ifBlank { entry.title },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (entry.number > 0) "S${entry.season} · E${entry.number} · ${entry.title}"
+                    else entry.title,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                LinearProgressIndicator(
+                    progress = { entry.percent },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .height(3.dp),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
         }
         IconButton(
             onClick = onRemove,
-            modifier = Modifier.focusRing(CircleShape)
+            modifier = Modifier
+                .focusRing(CircleShape)
+                .focusRequester(binFocus)
+                .focusProperties { left = rowFocus }
         ) {
             Icon(
                 Icons.Default.Delete,
@@ -184,36 +204,50 @@ private fun ContinueRow(entry: ProgressEntry, onClick: () -> Unit, onRemove: () 
 
 @Composable
 private fun WatchRow(entry: WatchEntry, onClick: () -> Unit, onRemove: () -> Unit) {
+    val rowFocus = remember { FocusRequester() }
+    val binFocus = remember { FocusRequester() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .focusRing(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(end = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Poster(entry.poster)
-        Column(
-            Modifier
+        Row(
+            modifier = Modifier
                 .weight(1f)
-                .padding(start = 12.dp)
+                .focusRing(RoundedCornerShape(8.dp))
+                .focusRequester(rowFocus)
+                .focusProperties { right = binFocus }
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = entry.title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = LibraryStore.kindOf(entry.kind).label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
+            Poster(entry.poster)
+            Column(
+                Modifier
+                    .weight(1f)
+                    .padding(start = 12.dp)
+            ) {
+                Text(
+                    text = entry.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = LibraryStore.kindOf(entry.kind).label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
         }
         IconButton(
             onClick = onRemove,
-            modifier = Modifier.focusRing(CircleShape)
+            modifier = Modifier
+                .focusRing(CircleShape)
+                .focusRequester(binFocus)
+                .focusProperties { left = rowFocus }
         ) {
             Icon(
                 Icons.Default.Delete,

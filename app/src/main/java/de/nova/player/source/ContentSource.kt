@@ -7,6 +7,7 @@ import de.nova.player.core.Genre
 import de.nova.player.core.Hoster
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
+import de.nova.player.core.PopularRow
 import de.nova.player.core.SourceId
 import de.nova.player.core.Stream
 import org.jsoup.nodes.Document
@@ -22,6 +23,9 @@ interface ContentSource {
     val base: String
 
     suspend fun popular(): List<Card>
+
+    /** The named groups of the popular page, in page order. */
+    suspend fun popularRows(): List<PopularRow> = emptyList()
 
     /** The complete list, or one page of it. Page 1 is the start. */
     suspend fun catalog(page: Int): List<Card>
@@ -41,6 +45,7 @@ interface ContentSource {
     /** Turns a hoster entry into a direct stream the player can open. */
     suspend fun resolve(hoster: Hoster, pageUrl: String): Stream
 }
+
 
 /** The A–Z bar: "0-9" first (shown as "#"), then A to Z. */
 object Letters {
@@ -83,7 +88,7 @@ internal object Cards {
      * produce a second entry.
      */
     fun parse(
-        doc: Document,
+        doc: Element,
         base: String,
         prefix: String,
         source: SourceId,
@@ -157,8 +162,35 @@ internal object Cards {
         return row.selectFirst("a[href*=/episode-]")?.attr("href")
     }
 
-    fun genres(doc: Document, base: String, pattern: String): List<Genre> {
-        val seen = LinkedHashMap<String, Genre>()
+    /**
+     * Splits a page into its named blocks. Each block has one heading and its
+     * own cards, e.g. "Top Kinofilme" or "Neue Staffeln diese Woche".
+     */
+    fun rows(
+        root: Element,
+        blockSelector: String,
+        headingSelector: String,
+        cards: (Element) -> List<Card>
+    ): List<PopularRow> {
+        val out = LinkedHashMap<String, PopularRow>()
+        for (block in root.select(blockSelector)) {
+            val heading = block.selectFirst(headingSelector) ?: continue
+            // The heading holds a "Mehr anzeigen" link and an icon. Both go.
+            val clean = heading.clone().also { it.select("a, svg, span").remove() }
+            val name = clean.text()
+                .replace(Regex("^[^\\p{L}\\p{N}]+"), "")
+                .trim()
+            if (name.isBlank()) continue
+            val list = runCatching { cards(block) }.getOrDefault(emptyList())
+            if (list.isEmpty()) continue
+            val known = out[name]
+            out[name] = if (known == null) PopularRow(name, list)
+            else PopularRow(name, (known.cards + list).distinctBy { it.url })
+        }
+        return out.values.toList()
+    }
+
+    fun genres(doc: Document, base: String, pattern: String): List<Genre> {        val seen = LinkedHashMap<String, Genre>()
         for (a in doc.select("a[href*=$pattern]")) {
             val href = a.attr("href")
             val slug = href.substringAfterLast("/").substringBefore("?").trim()

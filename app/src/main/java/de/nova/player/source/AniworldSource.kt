@@ -7,11 +7,13 @@ import de.nova.player.core.Genre
 import de.nova.player.core.Hoster
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
+import de.nova.player.core.PopularRow
 import de.nova.player.core.Season
 import de.nova.player.core.SourceId
 import de.nova.player.core.Stream
 import de.nova.player.stream.Extractors
 import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 
 /** Anime and anime movies. */
 class AniworldSource : ContentSource {
@@ -25,10 +27,15 @@ class AniworldSource : ContentSource {
         return "$base/anime/$slug"
     }
 
-    private fun cards(doc: Document) =
+    private fun cards(doc: Element) =
         Cards.parse(doc, base, "/anime/", id, kind, ::trim)
 
     override suspend fun popular(): List<Card> = cards(Net.doc("$base/beliebte-animes"))
+
+    // The popular page groups its covers under headings like
+    // "Neue Staffeln diese Woche" and "Meistgesehen gerade".
+    override suspend fun popularRows(): List<PopularRow> =
+        Cards.rows(Net.doc("$base/beliebte-animes"), "div.mb-5", "h2", ::cards)
 
     override suspend fun catalog(page: Int): List<Card> {
         if (page > 1) return emptyList()
