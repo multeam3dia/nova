@@ -34,8 +34,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +55,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import de.nova.player.core.Card
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Result of one network call, shown by every screen. */
@@ -67,7 +72,8 @@ sealed interface Load<out T> {
 fun PosterCard(
     card: Card,
     onClick: () -> Unit,
-    progress: Float? = null
+    progress: Float? = null,
+    focusRequester: FocusRequester? = null
 ) {
     val isTv = LocalIsTv.current
     // A remote scrolls the grid only while the focus moves. A cover that is
@@ -75,12 +81,31 @@ fun PosterCard(
     // takes the focus, so the top row can never stay cut off.
     val bring = remember { BringIntoViewRequester() }
     val scope = rememberCoroutineScope()
+    var scrollJob by remember { mutableStateOf<Job?>(null) }
     Column(
         modifier = Modifier
             .bringIntoViewRequester(bring)
-            .onFocusChanged {
-                if (isTv && it.isFocused) scope.launch { bring.bringIntoView() }
+            .onFocusChanged { state ->
+                if (!isTv) return@onFocusChanged
+                if (state.hasFocus) {
+                    scrollJob?.cancel()
+                    scrollJob = scope.launch {
+                        // Ask more than once. A fast press moves the focus on
+                        // while the grid still scrolls, and that one scroll
+                        // stops halfway. Once the cover is fully visible the
+                        // extra requests do nothing.
+                        repeat(3) {
+                            withFrameNanos { }
+                            bring.bringIntoView()
+                            delay(100)
+                        }
+                    }
+                } else {
+                    scrollJob?.cancel()
+                    scrollJob = null
+                }
             }
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .focusRing(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(if (isTv) 4.dp else 2.dp)
@@ -146,8 +171,18 @@ fun PosterGrid(
     onOpen: (Card) -> Unit,
     header: (@Composable () -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
-    progressOf: (Card) -> Float? = { null }
+    progressOf: (Card) -> Float? = { null },
+    /** New results take the focus, so a remote never loses it. */
+    focusFirst: Boolean = false
 ) {
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(focusFirst, cards.firstOrNull()?.url) {
+        if (focusFirst && cards.isNotEmpty()) {
+            // One frame, so the first cover exists before it takes the focus.
+            withFrameNanos { }
+            runCatching { firstFocus.requestFocus() }
+        }
+    }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(if (LocalIsTv.current) 190.dp else 112.dp),
         // Extra room at the bottom, so the title of the last row stays clear of
@@ -159,15 +194,22 @@ fun PosterGrid(
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         if (header != null) {
-            item(span = { GridItemSpan(maxLineSpan) }) { header() }
+            item(key = "header", span = { GridItemSpan(maxLineSpan) }) { header() }
         }
         // The position is part of the key: a card that shows up in two groups
         // must not make two items with the same key.
-        gridItemsIndexed(cards, key = { index, card -> "$index|${card.url}" }) { _, card ->
-            PosterCard(card, { onOpen(card) }, progressOf(card))
+        gridItemsIndexed(cards, key = { index, card -> "$index|${card.url}" }) { index, card ->
+            PosterCard(
+                card = card,
+                onClick = { onOpen(card) },
+                progress = progressOf(card),
+                focusRequester = if (focusFirst && index == 0) firstFocus else null
+            )
         }
         if (footer != null) {
-            item(span = { GridItemSpan(maxLineSpan) }) { footer() }
+            // A fixed key keeps the button alive while covers arrive above it.
+            // Without it the remote loses the focus on "Mehr laden".
+            item(key = "footer", span = { GridItemSpan(maxLineSpan) }) { footer() }
         }
     }
 }

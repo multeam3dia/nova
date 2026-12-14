@@ -19,7 +19,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import de.nova.player.core.Card
@@ -53,9 +52,9 @@ fun HomeScreen(settings: SettingsStore, onOpen: (Card) -> Unit) {
     var searchedKind by remember { mutableStateOf<Kind?>(null) }
 
     // On a phone the keyboard covers the lower part of the results. It closes
-    // when a search starts, so the whole grid is visible.
+    // when a search starts, so the whole grid is visible. The focus stays
+    // where it is: the results take it on a TV (see SearchSection).
     val keyboard = LocalSoftwareKeyboardController.current
-    val focusManager = LocalFocusManager.current
 
     fun runSearch(text: String) {
         val clean = text.trim()
@@ -63,9 +62,7 @@ fun HomeScreen(settings: SettingsStore, onOpen: (Card) -> Unit) {
         query = clean
         searchedKind = kind
         results = Load.Loading
-        // The keyboard covers the lower part of the results, on a TV too.
         keyboard?.hide()
-        focusManager.clearFocus()
         scope.launch {
             try {
                 val found = Sources.of(kind).search(clean)
@@ -186,39 +183,41 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
                             onOpen = onOpen,
                             footer = {
                                 if (group.moreUrl != null && !moreDone) {
-                                    if (loadingMore) {
-                                        InlineSpinner()
-                                    } else {
-                                        LoadMoreButton("Mehr laden") {
-                                            loadingMore = true
-                                            scope.launch {
-                                                // The block shows only the first few covers of
-                                                // the full list. Page 1 holds the rest of that
-                                                // first batch, so it comes first. When page 1
-                                                // is known already, the next page follows in
-                                                // the same press.
-                                                var next = page
-                                                var added = emptyList<Card>()
-                                                while (added.isEmpty() && next < page + 3) {
-                                                    next += 1
-                                                    val fetched = runCatching {
-                                                        source.popularPage(group, next)
-                                                    }.getOrDefault(emptyList())
-                                                    if (fetched.isEmpty()) break
-                                                    added = Cards.newOnly(
-                                                        group.cards + extra,
-                                                        fetched
-                                                    )
-                                                }
-                                                if (added.isEmpty()) {
-                                                    moreDone = true
-                                                } else {
-                                                    page = next
-                                                    extra = (extra + added)
-                                                        .distinctBy { it.url }
-                                                }
-                                                loadingMore = false
+                                    // The button stays in place while it loads.
+                                    // A replaced button throws the focus away,
+                                    // and a remote cannot click again.
+                                    LoadMoreButton(
+                                        if (loadingMore) "Wird geladen …" else "Mehr laden"
+                                    ) {
+                                        if (loadingMore) return@LoadMoreButton
+                                        loadingMore = true
+                                        scope.launch {
+                                            // The block shows only the first few covers of
+                                            // the full list. Page 1 holds the rest of that
+                                            // first batch, so it comes first. When page 1
+                                            // is known already, the next page follows in
+                                            // the same press.
+                                            var next = page
+                                            var added = emptyList<Card>()
+                                            while (added.isEmpty() && next < page + 3) {
+                                                next += 1
+                                                val fetched = runCatching {
+                                                    source.popularPage(group, next)
+                                                }.getOrDefault(emptyList())
+                                                if (fetched.isEmpty()) break
+                                                added = Cards.newOnly(
+                                                    group.cards + extra,
+                                                    fetched
+                                                )
                                             }
+                                            if (added.isEmpty()) {
+                                                moreDone = true
+                                            } else {
+                                                page = next
+                                                extra = (extra + added)
+                                                    .distinctBy { it.url }
+                                            }
+                                            loadingMore = false
                                         }
                                     }
                                 }
@@ -297,8 +296,11 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
                         cards = shown,
                         onOpen = onOpen,
                         footer = {
-                            if (more) InlineSpinner()
-                            else LoadMoreButton("Mehr laden (${shown.size})") {
+                            LoadMoreButton(
+                                if (more) "Wird geladen …"
+                                else "Mehr laden (${shown.size})"
+                            ) {
+                                if (more) return@LoadMoreButton
                                 scope.launch { load(page + 1) }
                             }
                         }
@@ -317,6 +319,7 @@ private fun GenreSection(kind: Kind, onOpen: (Card) -> Unit) {
     var cards by remember(kind) { mutableStateOf<Load<List<Card>>>(Load.Idle) }
     var page by remember(kind) { mutableStateOf(1) }
     var more by remember(kind) { mutableStateOf<List<Card>>(emptyList()) }
+    var loadingMore by remember(kind) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(kind) {
@@ -359,8 +362,10 @@ private fun GenreSection(kind: Kind, onOpen: (Card) -> Unit) {
                 cards = c.value + more,
                 onOpen = onOpen,
                 footer = {
-                    LoadMoreButton("Mehr laden") {
+                    LoadMoreButton(if (loadingMore) "Wird geladen …" else "Mehr laden") {
                         val genre = selected ?: return@LoadMoreButton
+                        if (loadingMore) return@LoadMoreButton
+                        loadingMore = true
                         scope.launch {
                             val next = runCatching { source.byGenre(genre.slug, page + 1) }
                                 .getOrDefault(emptyList())
@@ -368,6 +373,7 @@ private fun GenreSection(kind: Kind, onOpen: (Card) -> Unit) {
                                 page += 1
                                 more = more + next
                             }
+                            loadingMore = false
                         }
                     }
                 }

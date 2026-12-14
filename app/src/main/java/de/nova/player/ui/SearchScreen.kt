@@ -78,7 +78,10 @@ fun SearchSection(
                 is Load.Ok -> if (results.value.isEmpty()) {
                     EmptyBox("Kein Treffer für „$query“ in ${kind.label}.")
                 } else {
-                    PosterGrid(results.value, onOpen)
+                    // On a TV the first hit takes the focus. The history chip
+                    // that started the search would leave the remote without
+                    // a target otherwise.
+                    PosterGrid(results.value, onOpen, focusFirst = isTv)
                 }
             }
         }
