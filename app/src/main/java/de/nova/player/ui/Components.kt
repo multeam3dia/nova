@@ -142,7 +142,7 @@ fun PosterGrid(
         // Compose then scrolls a row in by itself. No scroll code is needed.
         contentPadding = PaddingValues(
             start = if (isTv) 8.dp else 10.dp,
-            top = if (isTv) 32.dp else 16.dp,
+            top = if (isTv) 64.dp else 28.dp,
             end = if (isTv) 8.dp else 10.dp,
             bottom = if (isTv) 56.dp else 40.dp
         ),

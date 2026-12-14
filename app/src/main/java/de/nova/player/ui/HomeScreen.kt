@@ -286,7 +286,7 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
                 .fillMaxWidth()
                 // Room between the field and the first row of covers, so the
                 // title on top of a cover stays clear of the field.
-                .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp)
+                .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp)
         )
         val shown = if (filter.isBlank()) items
         else items.filter { it.title.contains(filter, ignoreCase = true) }
