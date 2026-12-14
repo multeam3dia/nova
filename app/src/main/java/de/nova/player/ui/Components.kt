@@ -64,7 +64,16 @@ fun PosterCard(
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .focusRing(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(if (isTv) 4.dp else 2.dp)
+            // The room under the title is part of the card. When the focus
+            // scroll puts the last row at the lower edge of the grid, the
+            // title still sits well above that edge. A TV that cuts the
+            // border of the picture then cuts nothing of the title.
+            .padding(
+                start = if (isTv) 4.dp else 2.dp,
+                top = if (isTv) 4.dp else 2.dp,
+                end = if (isTv) 4.dp else 2.dp,
+                bottom = if (isTv) 16.dp else 10.dp
+            )
     ) {
         Box(
             modifier = Modifier
@@ -90,7 +99,7 @@ fun PosterCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (isTv) 28.dp else 24.dp),
+                .height(if (isTv) 26.dp else 22.dp),
             contentAlignment = Alignment.CenterStart
         ) {
             Text(
@@ -133,7 +142,7 @@ fun PosterGrid(
     LazyVerticalGrid(
         // A smaller cover on a TV leaves room for the title under it, so one
         // whole row fits the window and the focus scroll cuts nothing off.
-        columns = GridCells.Adaptive(if (isTv) 170.dp else 112.dp),
+        columns = GridCells.Adaptive(if (isTv) 160.dp else 108.dp),
         // Room at the bottom, so the last row and its title stay clear of the
         // screen edge and of the bottom bar on a phone. The focus system of
         // Compose then scrolls a row in by itself. No scroll code is needed.
