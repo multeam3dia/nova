@@ -2,7 +2,6 @@ package de.nova.player.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,15 +11,12 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -33,18 +29,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -54,9 +45,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import de.nova.player.core.Card
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /** Result of one network call, shown by every screen. */
 sealed interface Load<out T> {
@@ -70,15 +58,11 @@ sealed interface Load<out T> {
 fun PosterCard(
     card: Card,
     onClick: () -> Unit,
-    progress: Float? = null,
-    focusRequester: FocusRequester? = null,
-    /** Tells the grid that this cover has the focus, so the grid can scroll. */
-    onFocused: (() -> Unit)? = null
+    focusRequester: FocusRequester? = null
 ) {
     val isTv = LocalIsTv.current
     Column(
         modifier = Modifier
-            .onFocusChanged { state -> if (state.hasFocus) onFocused?.invoke() }
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .focusRing(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
@@ -114,15 +98,6 @@ fun PosterCard(
                         )
                     )
             )
-            if (progress != null && progress > 0f) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth(progress)
-                        .height(4.dp)
-                        .background(MaterialTheme.colorScheme.primary)
-                )
-            }
             Text(
                 text = card.title,
                 style = if (isTv) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall,
@@ -143,103 +118,52 @@ fun PosterCard(
 fun PosterGrid(
     cards: List<Card>,
     onOpen: (Card) -> Unit,
-    header: (@Composable () -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
-    progressOf: (Card) -> Float? = { null },
     /** New results take the focus, so a remote never loses it. */
     focusFirst: Boolean = false
 ) {
     val isTv = LocalIsTv.current
-    val gridState = rememberLazyGridState()
-    val scope = rememberCoroutineScope()
     val firstFocus = remember { FocusRequester() }
-    // The same title twice in one list would break the keys of the items.
-    val uniqueUrls = remember(cards) { cards.map { it.url }.toSet().size == cards.size }
-    val headerCount = if (header != null) 1 else 0
-    var revealJob by remember { mutableStateOf<Job?>(null) }
+    // A title twice in one list would break the keys of the items.
+    val items = remember(cards) { cards.distinctBy { it.url } }
 
-    LaunchedEffect(focusFirst, cards.firstOrNull()?.url) {
-        if (focusFirst && cards.isNotEmpty()) {
+    LaunchedEffect(focusFirst, items.isEmpty()) {
+        if (focusFirst && items.isNotEmpty()) {
             // One frame, so the first cover exists before it takes the focus.
             withFrameNanos { }
             runCatching { firstFocus.requestFocus() }
         }
     }
 
-    // The grid is moved by hand instead of by an animation. A fast press of
-    // the remote jumps from cover to cover, and an animation would stop in
-    // the middle: the row stayed half out of the picture and its title was
-    // gone. This scroll asks again a few times and never stops halfway.
-    fun reveal(itemIndex: Int) {
-        if (!isTv) return
-        revealJob?.cancel()
-        revealJob = scope.launch {
-            repeat(3) {
-                withFrameNanos { }
-                val info = gridState.layoutInfo
-                val item = info.visibleItemsInfo.firstOrNull { it.index == itemIndex }
-                if (item == null) {
-                    gridState.scrollToItem(itemIndex)
-                } else {
-                    val top = info.viewportStartOffset + info.beforeContentPadding
-                    val bottom = info.viewportEndOffset - info.afterContentPadding
-                    val start = item.offset.y
-                    val end = start + item.size.height
-                    if (start < top) {
-                        gridState.scrollBy((start - top).toFloat())
-                    } else if (end > bottom) {
-                        gridState.scrollBy((end - bottom).toFloat())
-                    }
-                }
-                delay(60)
-            }
-        }
-    }
-
     LazyVerticalGrid(
-        state = gridState,
-        columns = GridCells.Adaptive(if (LocalIsTv.current) 190.dp else 112.dp),
-        // Extra room at the bottom, so the title of the last row stays clear of
-        // the screen edge and of the bottom bar on a phone.
-        contentPadding = if (LocalIsTv.current)
-            PaddingValues(start = 8.dp, top = 20.dp, end = 8.dp, bottom = 48.dp)
-        else PaddingValues(start = 10.dp, top = 10.dp, end = 10.dp, bottom = 32.dp),
+        columns = GridCells.Adaptive(if (isTv) 190.dp else 112.dp),
+        // Room at the bottom, so the last row and its title stay clear of the
+        // screen edge and of the bottom bar on a phone. The focus system of
+        // Compose then scrolls a row in by itself. No scroll code is needed.
+        contentPadding = PaddingValues(
+            start = if (isTv) 8.dp else 10.dp,
+            top = if (isTv) 20.dp else 10.dp,
+            end = if (isTv) 8.dp else 10.dp,
+            bottom = if (isTv) 56.dp else 40.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        if (header != null) {
-            item(key = "header", span = { GridItemSpan(maxLineSpan) }) { header() }
-        }
         // A cover keeps its key when the list around it changes, so a filter
-        // or a new page never throws the focus away. Only a list with the same
-        // title twice needs the position in the key.
-        gridItemsIndexed(cards, key = { index, card ->
-            if (uniqueUrls) card.url else "$index|${card.url}"
-        }) { index, card ->
+        // or a new page never throws the focus away.
+        gridItemsIndexed(items, key = { _, card -> card.url }) { index, card ->
             PosterCard(
                 card = card,
                 onClick = { onOpen(card) },
-                progress = progressOf(card),
-                focusRequester = if (focusFirst && index == 0) firstFocus else null,
-                onFocused = { reveal(index + headerCount) }
+                focusRequester = if (focusFirst && index == 0) firstFocus else null
             )
         }
         if (footer != null) {
             // A fixed key keeps the button alive while covers arrive above it.
             // Without it the remote loses the focus on "Mehr laden".
-            item(key = "footer", span = { GridItemSpan(maxLineSpan) }) {
-                Box(
-                    Modifier.onFocusChanged {
-                        if (it.hasFocus) reveal(cards.size + headerCount)
-                    }
-                ) { footer() }
-            }
+            item(key = "footer", span = { GridItemSpan(maxLineSpan) }) { footer() }
         }
     }
-}
-
-fun LazyGridScope.fullWidth(content: @Composable () -> Unit) {
-    item(span = { GridItemSpan(maxLineSpan) }) { content() }
 }
 
 @Composable
@@ -390,5 +314,3 @@ fun InlineSpinner() {
         )
     }
 }
-
-val Transparent = Color.Transparent
