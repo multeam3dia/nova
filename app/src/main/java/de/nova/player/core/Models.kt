@@ -1,15 +1,20 @@
 package de.nova.player.core
 
+import kotlinx.serialization.Serializable
+
 /** The three catalogs the app shows. The source behind them stays hidden in the UI. */
+@Serializable
 enum class Kind(val label: String) {
     MOVIE("Filme"),
     SERIES("Serien"),
     ANIME("Anime")
 }
 
+@Serializable
 enum class SourceId { ANIWORLD, SERIENSTREAM, FILMO }
 
 /** One entry of a list page. */
+@Serializable
 data class Card(
     val title: String,
     val url: String,
@@ -19,24 +24,28 @@ data class Card(
     val note: String? = null
 )
 
+@Serializable
 data class Genre(val name: String, val slug: String)
 
 /**
  * One named group of the popular page, e.g. "Top Kinofilme".
  * [moreUrl] is the page with the full list of the group, when the site has one.
  */
+@Serializable
 data class PopularRow(
     val name: String,
     val cards: List<Card>,
     val moreUrl: String? = null
 )
 
+@Serializable
 data class Season(
     val label: String,
     val url: String,
     val number: Int? = null
 )
 
+@Serializable
 data class Details(
     val title: String,
     val url: String,
@@ -53,6 +62,7 @@ data class Details(
     val single: Boolean = false
 )
 
+@Serializable
 data class Episode(
     val title: String,
     val url: String,
@@ -62,9 +72,11 @@ data class Episode(
 )
 
 /** One language track of a play page, e.g. "Deutsch · Synchron". */
+@Serializable
 data class Track(val label: String, val id: String)
 
 /** One hoster link of a play page. */
+@Serializable
 data class Hoster(
     val name: String,
     val trackLabel: String,
@@ -72,6 +84,7 @@ data class Hoster(
 )
 
 /** A resolved, directly playable stream. */
+@Serializable
 data class Stream(
     val url: String,
     val referer: String? = null,

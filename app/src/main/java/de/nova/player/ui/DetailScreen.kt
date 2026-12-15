@@ -49,6 +49,7 @@ import coil.compose.AsyncImage
 import de.nova.player.core.Details
 import de.nova.player.core.Episode
 import de.nova.player.core.Kind
+import de.nova.player.data.ContentCache
 import de.nova.player.data.LibraryLogic
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.ProgressEntry
@@ -64,6 +65,7 @@ fun DetailScreen(
     kindName: String,
     library: LibraryStore,
     settingsStore: SettingsStore,
+    cache: ContentCache,
     posterFallback: String? = null,
     onBack: () -> Unit,
     onPlay: (Details, Episode) -> Unit
@@ -80,9 +82,16 @@ fun DetailScreen(
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(url, attempt) {
+        val cached = cache.details(url)
+        if (cached != null) {
+            details = Load.Ok(cached)
+            return@LaunchedEffect
+        }
         details = Load.Loading
         details = try {
-            Load.Ok(source.details(url))
+            val fetched = source.details(url)
+            cache.putDetails(url, fetched)
+            Load.Ok(fetched)
         } catch (t: Throwable) {
             Load.Fail(t.message ?: "Unbekannter Fehler")
         }
@@ -105,9 +114,16 @@ fun DetailScreen(
         val d = loaded ?: return@LaunchedEffect
         val index = seasonIndex ?: return@LaunchedEffect
         val season = d.seasons.getOrNull(index) ?: return@LaunchedEffect
+        val cached = cache.episodes(season.url)
+        if (cached != null) {
+            episodes = Load.Ok(cached)
+            return@LaunchedEffect
+        }
         episodes = Load.Loading
         episodes = try {
-            Load.Ok(source.episodes(season.url))
+            val fetched = source.episodes(season.url)
+            cache.putEpisodes(season.url, fetched)
+            Load.Ok(fetched)
         } catch (t: Throwable) {
             Load.Fail(t.message ?: "Unbekannter Fehler")
         }

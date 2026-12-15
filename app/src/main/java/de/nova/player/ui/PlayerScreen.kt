@@ -1,5 +1,7 @@
 package de.nova.player.ui
 
+import android.graphics.Color as AndroidColor
+import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
@@ -30,6 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,13 +57,17 @@ import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import de.nova.player.NovaApp
 import de.nova.player.core.Episode
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
 import de.nova.player.core.Stream
+import de.nova.player.data.LibraryStore
 import de.nova.player.data.ProgressEntry
+import de.nova.player.data.Settings
+import de.nova.player.data.SubtitleOptions
 import de.nova.player.source.ContentSource
 import de.nova.player.source.Sources
 import kotlinx.coroutines.delay
@@ -93,10 +100,12 @@ fun PlayerScreen(
     poster: String?,
     season: Int,
     number: Int,
+    library: LibraryStore,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as NovaApp
+    val prefs by app.settings.flow.collectAsState(initial = Settings())
     val kind = runCatching { Kind.valueOf(kindName) }.getOrDefault(Kind.ANIME)
     val scope = rememberCoroutineScope()
     var now by remember(pageUrl) { mutableStateOf(NowPlaying(pageUrl, title, season, number)) }
@@ -168,7 +177,7 @@ fun PlayerScreen(
 
     // Remember where the user stopped. A finished episode starts again from zero.
     val resumeMs = remember(now.url) {
-        app.library.progress.value[now.url]
+        library.progress.value[now.url]
             ?.takeIf { it.positionMs > 5000 && !it.finished }
             ?.positionMs ?: 0L
     }
@@ -188,7 +197,7 @@ fun PlayerScreen(
             durationMs = duration,
             updatedAt = System.currentTimeMillis()
         )
-        ProgressSink.save(app, entry, force)
+        ProgressSink.save(library, entry, force)
     }
 
     // The next episode starts by itself after the countdown. A cancel clears
@@ -232,6 +241,8 @@ fun PlayerScreen(
                     // The player view owns the keys of the remote, so it reports
                     // every key press, seek and shown controller to Compose.
                     onUserInteraction = { chrome = true },
+                    subtitleSizeSp = SubtitleOptions.sizeSp(prefs.subtitleSize),
+                    subtitleBackground = prefs.subtitleBackground,
                     onProgress = { position, duration ->
                         saveProgress(position, duration, false)
                     },
@@ -447,11 +458,11 @@ internal object ProgressSink {
 
     private var lastSave = 0L
 
-    fun save(app: NovaApp, entry: ProgressEntry, force: Boolean = false) {
+    fun save(library: LibraryStore, entry: ProgressEntry, force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!force && now - lastSave < 4000L) return
         lastSave = now
-        scope.launch { app.library.saveProgress(entry) }
+        scope.launch { library.saveProgress(entry) }
     }
 }
 
@@ -489,6 +500,10 @@ private fun VideoSurface(
     onPlayingChanged: (Boolean) -> Unit = {},
     onUserInteraction: () -> Unit = {},
     onEnded: (Long, Long) -> Unit = { _, _ -> },
+    /** Size of the subtitles in sp. */
+    subtitleSizeSp: Float = 24f,
+    /** A dark box behind the subtitles makes them easier to read. */
+    subtitleBackground: Boolean = true,
     /** A new value takes the focus back to the player, e.g. after a cancel. */
     focusRequest: Int = 0
 ) {
@@ -584,7 +599,24 @@ private fun VideoSurface(
                 )
             }
         },
-        update = { view -> view.player = player },
+        update = { view ->
+            view.player = player
+            view.subtitleView?.apply {
+                setApplyEmbeddedFontSizes(false)
+                setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp)
+                setStyle(
+                    CaptionStyleCompat(
+                        AndroidColor.WHITE,
+                        if (subtitleBackground) AndroidColor.argb(150, 0, 0, 0)
+                        else AndroidColor.TRANSPARENT,
+                        AndroidColor.TRANSPARENT,
+                        CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                        AndroidColor.BLACK,
+                        null
+                    )
+                )
+            }
+        },
         modifier = Modifier.fillMaxSize()
     )
 }

@@ -1,30 +1,51 @@
 package de.nova.player.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Divider
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import de.nova.player.data.BackupLogic
+import de.nova.player.data.LibraryStore
+import de.nova.player.data.Profiles
 import de.nova.player.data.Settings
 import de.nova.player.data.SettingsStore
+import de.nova.player.data.SubtitleOptions
 import de.nova.player.update.Updater
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(store: SettingsStore) {
+fun SettingsScreen(store: SettingsStore, library: LibraryStore) {
     val settings by store.flow.collectAsState(initial = Settings())
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     Column(
         Modifier
@@ -44,6 +65,34 @@ fun SettingsScreen(store: SettingsStore) {
         ChipRow(tracks, trackIndex, onSelect = {
             scope.launch { store.setTrack(tracks[it]) }
         })
+
+        Divider(Modifier.padding(vertical = 8.dp))
+
+        SectionTitle("Untertitel")
+        Text(
+            text = "Größe und Hintergrund der Untertitel im Player. " +
+                "Welche Untertitel es gibt, hängt vom Video ab.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+        val sizeIndex = SubtitleOptions.sizes
+            .indexOfFirst { it.equals(settings.subtitleSize, true) }
+            .coerceAtLeast(0)
+        ChipRow(SubtitleOptions.sizes, sizeIndex, onSelect = {
+            scope.launch { store.setSubtitleSize(SubtitleOptions.sizes[it]) }
+        })
+        Text(
+            text = "Hintergrund: Ein dunkler Kasten hinter dem Text macht ihn besser lesbar.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+        ChipRow(
+            SubtitleOptions.backgrounds,
+            if (settings.subtitleBackground) 0 else 1,
+            onSelect = { scope.launch { store.setSubtitleBackground(it == 0) } }
+        )
 
         Divider(Modifier.padding(vertical = 8.dp))
 
@@ -84,6 +133,158 @@ fun SettingsScreen(store: SettingsStore) {
         ChipRow(autoplay, if (settings.autoplayNextSeason) 0 else 1, onSelect = {
             scope.launch { store.setAutoplayNextSeason(it == 0) }
         })
+
+        Divider(Modifier.padding(vertical = 8.dp))
+
+        SectionTitle("Profile")
+        Text(
+            text = "Jedes Profil hat eine eigene Merkliste und einen eigenen Fortschritt. " +
+                "Der Umschalter gilt sofort für die ganze App.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+        val profileIds = settings.profiles
+        val profileIndex = profileIds.indexOf(settings.profile).coerceAtLeast(0)
+        ChipRow(
+            labels = profileIds.map { Profiles.label(it) },
+            selected = profileIndex,
+            onSelect = { index ->
+                val id = profileIds.getOrNull(index) ?: return@ChipRow
+                scope.launch { store.setProfile(id) }
+            },
+            markSelected = true
+        )
+        var newProfile by rememberSaveable { mutableStateOf("") }
+        var profileNote by remember { mutableStateOf<String?>(null) }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TvTextField(
+                value = newProfile,
+                onValueChange = { newProfile = it },
+                label = "Neues Profil (Name)",
+                modifier = Modifier.weight(1f)
+            )
+            FilledTonalButton(
+                onClick = {
+                    scope.launch {
+                        val ok = store.addProfile(newProfile)
+                        if (ok) {
+                            newProfile = ""
+                            profileNote = null
+                        } else {
+                            profileNote = "Name fehlt, ist zu lang, schon vergeben oder die Liste ist voll."
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .padding(start = 10.dp)
+                    .focusRing(RoundedCornerShape(24.dp))
+            ) {
+                Text("Anlegen", maxLines = 1, softWrap = false)
+            }
+        }
+        profileNote?.let { note ->
+            Text(
+                text = note,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+            )
+        }
+
+        Divider(Modifier.padding(vertical = 8.dp))
+
+        SectionTitle("Sicherung")
+        Text(
+            text = "Erstellt eine Datei mit Merkliste und Fortschritt des Profils " +
+                "„${Profiles.label(settings.profile)}“. Beim Einlesen werden die " +
+                "Einträge der Datei zu diesem Profil hinzugefügt.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+        val pendingExport = remember { mutableStateOf<String?>(null) }
+        var backupNote by remember { mutableStateOf<String?>(null) }
+        val exportLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.CreateDocument(BackupLogic.MIME)
+        ) { uri ->
+            val text = pendingExport.value
+            pendingExport.value = null
+            if (uri != null && text != null) {
+                val ok = runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(text.toByteArray(Charsets.UTF_8))
+                    } ?: error("Kein Schreibkanal")
+                }.isSuccess
+                backupNote = if (ok) "Sicherung gespeichert."
+                else "Die Sicherung konnte nicht geschrieben werden."
+            }
+        }
+        val importLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.OpenDocument()
+        ) { uri ->
+            if (uri != null) {
+                scope.launch {
+                    val text = withContext(Dispatchers.IO) {
+                        runCatching {
+                            context.contentResolver.openInputStream(uri)
+                                ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        }.getOrNull()
+                    }
+                    val backup = text?.let { BackupLogic.parse(it) }
+                    if (backup == null) {
+                        backupNote = "Die Datei ist keine gültige Sicherung."
+                    } else {
+                        val (progress, watchlist) = library.importBackup(backup)
+                        backupNote = "Übernommen: $progress Fortschritte und $watchlist gemerkte Titel."
+                    }
+                }
+            }
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+        ) {
+            FilledTonalButton(
+                onClick = {
+                    val now = System.currentTimeMillis()
+                    pendingExport.value = library.exportBackup(now)
+                    backupNote = null
+                    runCatching { exportLauncher.launch(BackupLogic.fileName(now)) }
+                        .onFailure {
+                            pendingExport.value = null
+                            backupNote = "Dieses Gerät hat keine Dateiauswahl."
+                        }
+                },
+                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+            ) {
+                Text("Sicherung erstellen", maxLines = 1, softWrap = false)
+            }
+            FilledTonalButton(
+                onClick = {
+                    backupNote = null
+                    runCatching { importLauncher.launch(arrayOf("*/*")) }
+                        .onFailure { backupNote = "Dieses Gerät hat keine Dateiauswahl." }
+                },
+                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+            ) {
+                Text("Sicherung einlesen", maxLines = 1, softWrap = false)
+            }
+        }
+        backupNote?.let { note ->
+            Text(
+                text = note,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+            )
+        }
 
         Divider(Modifier.padding(vertical = 8.dp))
 

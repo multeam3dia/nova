@@ -41,6 +41,7 @@ import de.nova.player.core.PopularRow
 import de.nova.player.data.LibraryLogic
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.ProgressEntry
+import de.nova.player.data.SearchLogic
 import de.nova.player.data.Settings
 import de.nova.player.data.SettingsStore
 import de.nova.player.source.Cards
@@ -71,7 +72,9 @@ fun HomeScreen(
     // another section and comes back.
     var query by rememberSaveable { mutableStateOf("") }
     var results by remember { mutableStateOf<Load<List<Card>>>(Load.Idle) }
-    var searchedKind by remember { mutableStateOf<Kind?>(null) }
+    // The "Alle" chip is the default, so a search finds titles in every catalog.
+    var searchAll by rememberSaveable { mutableStateOf(true) }
+    var searchedKey by remember { mutableStateOf<String?>(null) }
 
     // On a phone the keyboard covers the lower part of the results. It closes
     // when a search starts, so the whole grid is visible. The focus stays
@@ -83,12 +86,14 @@ fun HomeScreen(
         // the trimmed text.
         val clean = text.trim()
         if (clean.isEmpty()) return
-        searchedKind = kind
+        val all = searchAll
+        val chosen = kind
+        searchedKey = if (all) "ALL" else chosen.name
         results = Load.Loading
         keyboard?.hide()
         scope.launch {
             try {
-                val found = Sources.of(kind).search(clean)
+                val found = if (all) SearchLogic.all(clean) else Sources.of(chosen).search(clean)
                 results = Load.Ok(found)
                 settings.addSearch(clean)
             } catch (t: Throwable) {
@@ -97,10 +102,32 @@ fun HomeScreen(
         }
     }
 
-    // A new category needs a new search, otherwise the old results stay.
-    LaunchedEffect(kind, section) {
-        if (section == SEARCH && query.isNotBlank() && searchedKind != kind) {
+    // A new search scope needs a new search, otherwise the old results stay.
+    val scopeKey = if (searchAll) "ALL" else kind.name
+    LaunchedEffect(scopeKey, section) {
+        if (section == SEARCH && query.isNotBlank() && searchedKey != scopeKey) {
             runSearch(query)
+        }
+    }
+
+    // In the search section the top row picks the scope. "Alle" searches all
+    // three catalogs.
+    val inSearch = section == SEARCH
+    val categoryLabels = if (inSearch) listOf("Alle") + Kind.entries.map { it.label }
+    else Kind.entries.map { it.label }
+    val categoryIndex = if (inSearch) {
+        if (searchAll) 0 else 1 + Kind.entries.indexOf(kind)
+    } else Kind.entries.indexOf(kind)
+    fun pickCategory(index: Int) {
+        if (inSearch) {
+            if (index == 0) {
+                searchAll = true
+            } else {
+                searchAll = false
+                kindName = Kind.entries.getOrNull(index - 1)?.name ?: return
+            }
+        } else {
+            kindName = Kind.entries.getOrNull(index)?.name ?: return
         }
     }
 
@@ -108,21 +135,21 @@ fun HomeScreen(
         if (LocalIsTv.current) {
             // Tabs are hard to reach with a remote, so the TV gets chips.
             ChipRow(
-                labels = Kind.entries.map { it.label },
-                selected = Kind.entries.indexOf(kind),
-                onSelect = { kindName = Kind.entries[it].name }
+                labels = categoryLabels,
+                selected = categoryIndex,
+                onSelect = { pickCategory(it) }
             )
         } else {
             TabRow(
-                selectedTabIndex = Kind.entries.indexOf(kind),
+                selectedTabIndex = categoryIndex,
                 containerColor = MaterialTheme.colorScheme.background,
                 contentColor = MaterialTheme.colorScheme.primary
             ) {
-                Kind.entries.forEach { entry ->
+                categoryLabels.forEachIndexed { index, label ->
                     Tab(
-                        selected = entry == kind,
-                        onClick = { kindName = entry.name },
-                        text = { Text(entry.label) }
+                        selected = index == categoryIndex,
+                        onClick = { pickCategory(index) },
+                        text = { Text(label) }
                     )
                 }
             }
@@ -147,7 +174,8 @@ fun HomeScreen(
                 history = prefs.searches,
                 onSearch = { runSearch(it) },
                 onClearHistory = { scope.launch { settings.clearSearches() } },
-                onOpen = onOpen
+                onOpen = onOpen,
+                allScopes = searchAll
             )
         }
     }

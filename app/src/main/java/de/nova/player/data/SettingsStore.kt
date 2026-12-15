@@ -16,6 +16,10 @@ data class Settings(
     val autoplayNext: Boolean = true,
     val autoplayNextSeason: Boolean = true,
     val hideWatched: Boolean = false,
+    val subtitleSize: String = SubtitleOptions.DEFAULT,
+    val subtitleBackground: Boolean = true,
+    val profile: String = LibraryStore.DEFAULT_PROFILE,
+    val profiles: List<String> = listOf(LibraryStore.DEFAULT_PROFILE),
     val updateRepo: String = "multeam3dia/nova",
     val searches: List<String> = emptyList()
 )
@@ -27,16 +31,27 @@ class SettingsStore(private val context: Context) {
     private val keyAutoplay = booleanPreferencesKey("autoplay_next")
     private val keyAutoplaySeason = booleanPreferencesKey("autoplay_next_season")
     private val keyHideWatched = booleanPreferencesKey("hide_watched")
+    private val keySubtitleSize = stringPreferencesKey("subtitle_size")
+    private val keySubtitleBackground = booleanPreferencesKey("subtitle_background")
+    private val keyProfile = stringPreferencesKey("profile")
+    private val keyProfiles = stringPreferencesKey("profiles")
     private val keyRepo = stringPreferencesKey("update_repo")
     private val keySearches = stringPreferencesKey("searches")
 
     val flow: Flow<Settings> = context.dataStore.data.map { prefs ->
+        val profiles = Profiles.decode(prefs[keyProfiles])
         Settings(
             track = prefs[keyTrack] ?: "Deutsch",
             hoster = prefs[keyHoster] ?: "VOE",
             autoplayNext = prefs[keyAutoplay] ?: true,
             autoplayNextSeason = prefs[keyAutoplaySeason] ?: true,
             hideWatched = prefs[keyHideWatched] ?: false,
+            subtitleSize = prefs[keySubtitleSize]
+                ?.takeIf { it in SubtitleOptions.sizes } ?: SubtitleOptions.DEFAULT,
+            subtitleBackground = prefs[keySubtitleBackground] ?: true,
+            profile = prefs[keyProfile]?.takeIf { it in profiles }
+                ?: LibraryStore.DEFAULT_PROFILE,
+            profiles = profiles,
             updateRepo = prefs[keyRepo] ?: "multeam3dia/nova",
             searches = SearchHistory.decode(prefs[keySearches])
         )
@@ -60,6 +75,37 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setHideWatched(value: Boolean) {
         context.dataStore.edit { it[keyHideWatched] = value }
+    }
+
+    suspend fun setSubtitleSize(value: String) {
+        context.dataStore.edit { it[keySubtitleSize] = value }
+    }
+
+    suspend fun setSubtitleBackground(value: Boolean) {
+        context.dataStore.edit { it[keySubtitleBackground] = value }
+    }
+
+    /** Switches to an existing profile. An unknown name is ignored. */
+    suspend fun setProfile(id: String) {
+        context.dataStore.edit { prefs ->
+            val list = Profiles.decode(prefs[keyProfiles])
+            if (id in list) prefs[keyProfile] = id
+        }
+    }
+
+    /** Adds a profile and switches to it. Returns false when the name is not usable. */
+    suspend fun addProfile(raw: String): Boolean {
+        var added = false
+        context.dataStore.edit { prefs ->
+            val list = Profiles.decode(prefs[keyProfiles])
+            val name = Profiles.newName(list, raw)
+            if (name != null) {
+                prefs[keyProfiles] = Profiles.encode(list + name)
+                prefs[keyProfile] = name
+                added = true
+            }
+        }
+        return added
     }
 
     suspend fun setUpdateRepo(value: String) {

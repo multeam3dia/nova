@@ -48,7 +48,9 @@ fun SearchSection(
     history: List<String>,
     onSearch: (String) -> Unit,
     onClearHistory: () -> Unit,
-    onOpen: (Card) -> Unit
+    onOpen: (Card) -> Unit,
+    /** True when the search runs in all three categories. */
+    allScopes: Boolean = false
 ) {
     val isTv = LocalIsTv.current
     // The history shows while the search field or a chip of the history has
@@ -116,7 +118,10 @@ fun SearchSection(
                 is Load.Loading -> LoadingBox()
                 is Load.Fail -> ErrorBox(results.message) { onSearch(query) }
                 is Load.Ok -> if (results.value.isEmpty()) {
-                    EmptyBox("Kein Treffer für „$query“ in ${kind.label}.")
+                    EmptyBox(
+                        if (allScopes) "Kein Treffer für „$query“."
+                        else "Kein Treffer für „$query“ in ${kind.label}."
+                    )
                 } else {
                     // On a TV the first hit takes the focus. The history chip
                     // that started the search would leave the remote without

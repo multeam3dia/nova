@@ -21,7 +21,9 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -36,6 +38,7 @@ import de.nova.player.core.Details
 import de.nova.player.core.Episode
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.ProgressEntry
+import de.nova.player.data.Settings
 
 private const val HOME = "home"
 private const val LIBRARY = "library"
@@ -70,6 +73,9 @@ private fun playerRoute(
 fun NovaRoot() {
     val context = LocalContext.current
     val app = context.applicationContext as NovaApp
+    // The profile switch gives the app another store with its own data.
+    val settings by app.settings.flow.collectAsState(initial = Settings())
+    val library = remember(settings.profile) { app.libraryFor(settings.profile) }
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
@@ -111,7 +117,7 @@ fun NovaRoot() {
                         bottom = if (inPlayer) 0.dp else 32.dp
                     )
             ) {
-                AppNavHost(nav, app)
+                AppNavHost(nav, app, library)
             }
         }
     } else {
@@ -126,7 +132,7 @@ fun NovaRoot() {
                 }
             }
         ) { padding ->
-            AppNavHost(nav, app, Modifier.padding(padding))
+            AppNavHost(nav, app, library, Modifier.padding(padding))
         }
     }
 }
@@ -135,13 +141,14 @@ fun NovaRoot() {
 private fun AppNavHost(
     nav: NavHostController,
     app: NovaApp,
+    library: LibraryStore,
     modifier: Modifier = Modifier
 ) {
     NavHost(navController = nav, startDestination = HOME, modifier = modifier) {
         composable(HOME) {
             HomeScreen(
                 settings = app.settings,
-                library = app.library,
+                library = library,
                 onOpen = { card ->
                     nav.navigate(detailRoute(card.url, card.kind.name, card.poster))
                 },
@@ -150,20 +157,21 @@ private fun AppNavHost(
         }
         composable(LIBRARY) {
             LibraryScreen(
-                library = app.library,
+                library = library,
                 onOpenTitle = { url, kind -> nav.navigate(detailRoute(url, kind.name)) },
                 onPlayEpisode = { entry -> nav.navigate(playerRouteFrom(entry)) }
             )
         }
         composable(SETTINGS) {
-            SettingsScreen(app.settings)
+            SettingsScreen(app.settings, library)
         }
         composable("detail?url={url}&kind={kind}&poster={poster}") { entry ->
             DetailScreen(
                 url = entry.arguments?.getString("url").orEmpty(),
                 kindName = entry.arguments?.getString("kind").orEmpty(),
-                library = app.library,
+                library = library,
                 settingsStore = app.settings,
+                cache = app.cache,
                 posterFallback = entry.arguments?.getString("poster")?.takeIf { it.isNotBlank() },
                 onBack = { nav.popBackStack() },
                 onPlay = { details, episode -> nav.navigate(playerRoute(details, episode)) }
@@ -182,6 +190,7 @@ private fun AppNavHost(
                 poster = args?.getString("poster"),
                 season = args?.getString("season")?.toIntOrNull() ?: 0,
                 number = args?.getString("number")?.toIntOrNull() ?: 0,
+                library = library,
                 onBack = { nav.popBackStack() }
             )
         }

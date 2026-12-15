@@ -213,6 +213,29 @@ class LibraryStore(
 
     fun isWatched(url: String): Boolean = _watchlist.value.containsKey(url)
 
+    /** The entries of this profile as backup file text. */
+    fun exportBackup(now: Long): String =
+        BackupLogic.encode(_progress.value.values, _watchlist.value.values, now)
+
+    /**
+     * Adds the entries of a backup to this profile. Existing entries with the
+     * same key are replaced. Returns the number of progress and watchlist entries.
+     */
+    suspend fun importBackup(backup: LibraryBackup): Pair<Int, Int> =
+        withContext(Dispatchers.IO) {
+            val progress = backup.progress.filter { it.key.isNotBlank() && it.url.isNotBlank() }
+            val watchlist = backup.watchlist.filter { it.url.isNotBlank() && it.title.isNotBlank() }
+            if (progress.isNotEmpty()) {
+                dao.upsertProgress(progress.map { it.toEntity(profile) })
+                _progress.value = _progress.value + progress.associateBy { it.key }
+            }
+            if (watchlist.isNotEmpty()) {
+                dao.upsertWatch(watchlist.map { it.toEntity(profile) })
+                _watchlist.value = _watchlist.value + watchlist.associateBy { it.url }
+            }
+            progress.size to watchlist.size
+        }
+
     companion object {
         const val DEFAULT_PROFILE = "standard"
 

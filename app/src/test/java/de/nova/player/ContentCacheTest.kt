@@ -1,0 +1,94 @@
+package de.nova.player
+
+import de.nova.player.core.Details
+import de.nova.player.core.Episode
+import de.nova.player.core.Kind
+import de.nova.player.core.SourceId
+import de.nova.player.data.ContentCache
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ContentCacheTest {
+
+    private var file: String? = null
+    private var clock = 1_000_000L
+
+    private fun cache() = ContentCache(
+        read = { file },
+        write = { file = it },
+        now = { clock }
+    )
+
+    private fun details(title: String) = Details(
+        title = title,
+        url = "https://example.test/title",
+        source = SourceId.ANIWORLD,
+        kind = Kind.ANIME
+    )
+
+    private fun episode(n: Int) = Episode("Folge $n", "ep$n", n, 1)
+
+    @Test
+    fun detailsStayForSixHours() {
+        val cache = cache()
+        cache.putDetails("u", details("Titel"))
+        assertEquals("Titel", cache.details("u")?.title)
+        clock += ContentCache.TTL_MS
+        assertNotNull(cache.details("u"))
+        clock += 1
+        assertNull(cache.details("u"))
+    }
+
+    @Test
+    fun oldDetailsAreStillThereForChecks() {
+        val cache = cache()
+        cache.putDetails("u", details("Titel"))
+        clock += ContentCache.TTL_MS * 10
+        assertNull(cache.details("u"))
+        assertEquals("Titel", cache.savedDetails("u")?.title)
+    }
+
+    @Test
+    fun episodesStayForSixHours() {
+        val cache = cache()
+        val list = listOf(episode(1), episode(2))
+        cache.putEpisodes("s1", list)
+        assertEquals(list, cache.episodes("s1"))
+        clock += ContentCache.TTL_MS + 1
+        assertNull(cache.episodes("s1"))
+        assertEquals(list, cache.savedEpisodes("s1"))
+    }
+
+    @Test
+    fun newCacheReadsTheStoredFile() {
+        cache().putDetails("u", details("Titel"))
+        cache().putEpisodes("s1", listOf(episode(1)))
+        assertNotNull(file)
+        val again = cache()
+        assertEquals("Titel", again.details("u")?.title)
+        assertEquals(1, again.episodes("s1")?.size)
+    }
+
+    @Test
+    fun brokenFileGivesAnEmptyCache() {
+        file = "{ kaputt"
+        val cache = cache()
+        assertNull(cache.details("u"))
+        cache.putDetails("u", details("Titel"))
+        assertEquals("Titel", cache.details("u")?.title)
+    }
+
+    @Test
+    fun clearRemovesAllEntries() {
+        val cache = cache()
+        cache.putDetails("u", details("Titel"))
+        cache.putEpisodes("s1", listOf(episode(1)))
+        cache.clear()
+        assertNull(cache.details("u"))
+        assertNull(cache.episodes("s1"))
+        assertTrue(cache().savedDetails("u") == null)
+    }
+}
