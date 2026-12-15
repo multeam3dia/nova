@@ -80,6 +80,10 @@ fun DetailScreen(
     }
 
     val loaded = (details as? Load.Ok)?.value
+    // The last started episode or film of this title, if it is not finished.
+    val resume = loaded?.let { d ->
+        lastProgressFor(d, progress)?.takeIf { it.positionMs > 10_000 && !it.finished }
+    }
 
     // Start on the season of the last episode, else on season 1.
     LaunchedEffect(loaded?.url, progress) {
@@ -127,7 +131,7 @@ fun DetailScreen(
             is Load.Ok -> {
                 val d = s.value
                 LazyColumn(Modifier.fillMaxSize()) {
-                    item(key = "header") { Header(d, posterFallback, library, onPlay) }
+                    item(key = "header") { Header(d, posterFallback, library, resume, onPlay) }
                     if (!d.single && d.seasons.isNotEmpty()) {
                         item(key = "seasons") {
                             ChipRow(
@@ -169,6 +173,7 @@ private fun Header(
     d: Details,
     posterFallback: String?,
     library: LibraryStore,
+    resume: ProgressEntry?,
     onPlay: (Details, Episode) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -226,8 +231,31 @@ private fun Header(
                         modifier = Modifier.padding(top = 6.dp)
                     )
                 }
+                if (resume != null) {
+                    Row(modifier = Modifier.padding(top = 10.dp)) {
+                        FilledTonalButton(
+                            modifier = Modifier.focusRing(RoundedCornerShape(24.dp)),
+                            onClick = {
+                                onPlay(
+                                    d,
+                                    Episode(
+                                        title = resume.title,
+                                        url = resume.url,
+                                        number = resume.number,
+                                        season = resume.season,
+                                        isMovie = d.single
+                                    )
+                                )
+                            }
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(resumeLabel(d, resume))
+                        }
+                    }
+                }
                 Row(
-                    modifier = Modifier.padding(top = 10.dp),
+                    modifier = Modifier.padding(top = if (resume != null) 8.dp else 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (d.single) {
@@ -343,14 +371,27 @@ private fun EpisodeRow(episode: Episode, progress: Float?, onClick: () -> Unit) 
  * The season of the last watched episode, else season 1. "Filme" never wins:
  * the user picks the films by hand.
  */
+/** The newest progress entry that belongs to this title. */
+private fun lastProgressFor(d: Details, progress: Map<String, ProgressEntry>): ProgressEntry? {
+    val prefix = d.url.trimEnd('/') + "/"
+    return progress.values
+        .filter { it.kind == d.kind.name }
+        .filter { it.showTitle == d.title || it.url == d.url || it.url.startsWith(prefix) }
+        .maxByOrNull { it.updatedAt }
+}
+
+private fun resumeLabel(d: Details, entry: ProgressEntry): String {
+    if (d.single) return "Weiterspielen"
+    val parts = listOfNotNull(
+        entry.season.takeIf { it > 0 }?.let { "S$it" },
+        entry.number.takeIf { it > 0 }?.let { "E$it" }
+    )
+    return if (parts.isEmpty()) "Weiterspielen" else "Weiterspielen (${parts.joinToString(" · ")})"
+}
+
 private fun startSeasonIndex(d: Details, progress: Map<String, ProgressEntry>): Int {
     if (d.seasons.isEmpty()) return 0
-    val prefix = d.url.trimEnd('/') + "/"
-    val last = progress.values
-        .filter { it.kind == d.kind.name }
-        .filter { it.showTitle == d.title || it.url.startsWith(prefix) }
-        .maxByOrNull { it.updatedAt }
-    val watched = last?.season
+    val watched = lastProgressFor(d, progress)?.season
     if (watched != null && watched > 0) {
         val index = d.seasons.indexOfFirst { it.number == watched }
         if (index >= 0) return index
