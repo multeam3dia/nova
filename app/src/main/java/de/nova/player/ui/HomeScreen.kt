@@ -58,9 +58,10 @@ fun HomeScreen(settings: SettingsStore, onOpen: (Card) -> Unit) {
     val keyboard = LocalSoftwareKeyboardController.current
 
     fun runSearch(text: String) {
+        // The field keeps exactly what the user typed. Only the request uses
+        // the trimmed text.
         val clean = text.trim()
         if (clean.isEmpty()) return
-        query = clean
         searchedKind = kind
         results = Load.Loading
         keyboard?.hide()
@@ -285,9 +286,9 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
             label = "Im Verzeichnis filtern",
             modifier = Modifier
                 .fillMaxWidth()
-                // A flat field leaves more height for the covers. The title
-                // under a cover then stays clear of the field.
-                .height(if (LocalIsTv.current) 52.dp else 56.dp)
+                // 56 dp for the field and 12 dp gap below it. A smaller height
+                // cuts the text of the field off at the bottom.
+                .height(68.dp)
                 .padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 12.dp)
         )
         val shown = if (filter.isBlank()) items

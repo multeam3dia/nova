@@ -42,7 +42,7 @@ private sealed interface UpdateUi {
     data class Available(val release: UpdateRelease) : UpdateUi
     data object UpToDate : UpdateUi
     data class Downloading(val percent: Int) : UpdateUi
-    data class Ready(val release: UpdateRelease) : UpdateUi
+    data class Ready(val release: UpdateRelease, val file: File) : UpdateUi
     data class Blocked(val release: UpdateRelease, val file: File) : UpdateUi
     data class Failed(val message: String) : UpdateUi
 }
@@ -87,7 +87,7 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
             return
         }
         runCatching { Updater.install(context, file) }
-            .onSuccess { state = UpdateUi.Ready(release) }
+            .onSuccess { state = UpdateUi.Ready(release, file) }
             .onFailure { state = UpdateUi.Failed(it.message ?: "Installer nicht gestartet") }
     }
 
@@ -166,26 +166,24 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
                 softWrap = false
             )
         }
-        val readyRelease = when (val s = state) {
-            is UpdateUi.Available -> s.release
-            is UpdateUi.Ready -> s.release
-            is UpdateUi.Blocked -> s.release
+        // One grey button for all states, at the same place and from the same
+        // call site. Only the text and the action change. So the button never
+        // disappears under the remote and the focus stays on it.
+        val action: Pair<String, () -> Unit>? = when (val s = state) {
+            is UpdateUi.Available -> "Laden und installieren" to { load(s.release) }
+            // A click during the download does nothing, but the button stays
+            // enabled so the remote keeps its focus.
+            is UpdateUi.Downloading -> "Lädt … ${s.percent} %" to {}
+            is UpdateUi.Blocked -> "Installieren" to { installFile(s.file, s.release) }
+            is UpdateUi.Ready -> "Installieren" to { installFile(s.file, s.release) }
+            is UpdateUi.Failed -> "Erneut versuchen" to { check() }
             else -> null
         }
-        if (readyRelease != null) {
-            val label = when (state) {
-                is UpdateUi.Available -> "Laden und installieren"
-                is UpdateUi.Blocked -> "Installieren"
-                else -> "Installieren"
-            }
+        if (action != null) {
             FilledTonalButton(
-                onClick = {
-                    val blocked = state as? UpdateUi.Blocked
-                    if (blocked != null) installFile(blocked.file, blocked.release)
-                    else load(readyRelease)
-                },
+                onClick = action.second,
                 modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
-            ) { Text(label, maxLines = 1, softWrap = false) }
+            ) { Text(action.first, maxLines = 1, softWrap = false) }
         }
         if (state is UpdateUi.Blocked) {
             FilledTonalButton(

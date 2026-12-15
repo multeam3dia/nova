@@ -94,38 +94,27 @@ fun PosterCard(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            // The title sits on the cover. A strip under the cover was cut
-            // off by the focus scroll at the lower edge of the grid. Now the
-            // title is part of the picture and keeps a fixed gap to the lower
-            // edge of the card.
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color(0xE6000000))
-                        )
-                    )
-                    .padding(
-                        start = 8.dp,
-                        end = 8.dp,
-                        top = if (isTv) 24.dp else 18.dp,
-                        bottom = if (isTv) 14.dp else 10.dp
-                    )
-            ) {
-                Text(
-                    text = card.title,
-                    style = if (isTv) MaterialTheme.typography.bodyMedium
-                    else MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
         }
+        // The title sits under the cover again. With the smaller covers and
+        // the own focus scroll the whole card fits the window, so nothing is
+        // cut off at the lower edge.
+        Text(
+            text = card.title,
+            style = if (isTv) MaterialTheme.typography.bodyMedium
+            else MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = 4.dp,
+                    end = 4.dp,
+                    top = if (isTv) 6.dp else 4.dp,
+                    bottom = if (isTv) 2.dp else 0.dp
+                )
+        )
     }
 }
 

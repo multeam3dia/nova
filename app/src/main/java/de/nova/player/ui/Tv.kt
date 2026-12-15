@@ -116,7 +116,8 @@ fun TvTextField(
         keyboardActions = KeyboardActions(
             onDone = {
                 keyboard?.hide()
-                if (isTv) editing = false
+                // The field stays active for now, so the text of the keyboard
+                // is kept. Leaving the field closes it again.
                 onDone()
             }
         ),

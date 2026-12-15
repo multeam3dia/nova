@@ -51,15 +51,19 @@ fun SearchSection(
     onOpen: (Card) -> Unit
 ) {
     val isTv = LocalIsTv.current
-    // The history shows only for a few seconds while the search field has the
-    // focus. When a cover takes the focus it goes away at once and the
-    // results get the room.
+    // The history shows while the search field or a chip of the history has
+    // the focus. After the focus leaves, it stays about five seconds, so the
+    // user has time to move to a chip and pick a term.
     var fieldFocused by remember { mutableStateOf(false) }
+    var historyFocused by remember { mutableStateOf(false) }
     var historyVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(fieldFocused, history.size) {
-        historyVisible = fieldFocused && history.isNotEmpty()
-        if (historyVisible) {
-            delay(4000)
+    LaunchedEffect(fieldFocused || historyFocused, history) {
+        if (history.isEmpty()) {
+            historyVisible = false
+        } else if (fieldFocused || historyFocused) {
+            historyVisible = true
+        } else {
+            delay(5000)
             historyVisible = false
         }
     }
@@ -77,10 +81,10 @@ fun SearchSection(
                 onDone = { onSearch(query) },
                 modifier = Modifier
                     .weight(1f)
-                    // A flat field leaves more height for the covers. The
-                    // title under a cover then stays clear of the field.
+                    // 56 dp for the field and 12 dp gap below it. A smaller
+                    // height cuts the text of the field off at the bottom.
                     .onFocusChanged { fieldFocused = it.isFocused || it.hasFocus }
-                    .height(if (isTv) 52.dp else 56.dp)
+                    .height(68.dp)
                     .padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 12.dp)
             )
             if (!isTv) {
@@ -92,7 +96,11 @@ fun SearchSection(
         // The history stays visible after a search too, so the user always
         // sees the last terms and can pick one with the remote.
         if (history.isNotEmpty() && historyVisible) {
-            HistoryRow(history, onSearch, onClearHistory)
+            // hasFocus also reports the focus of the chips inside, so the
+            // history stays while the user picks a term.
+            Box(Modifier.onFocusChanged { historyFocused = it.hasFocus }) {
+                HistoryRow(history, onSearch, onClearHistory)
+            }
         }
         Box(Modifier.weight(1f)) {
             when (results) {
