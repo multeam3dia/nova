@@ -24,9 +24,27 @@ object LibraryLogic {
     fun homeRow(progress: Map<String, ProgressEntry>): List<ProgressEntry> =
         started(progress).take(HOME_CONTINUE_LIMIT)
 
-    /** Watchlist entries of one category, or all when [kind] is null. */
-    fun watchlist(list: Map<String, WatchEntry>, kind: Kind?): List<WatchEntry> =
-        list.values
+    /**
+     * Watchlist entries of one category, or all when [kind] is null.
+     * [query] filters by title, [byTitle] sorts A–Z, else newest first.
+     */
+    fun watchlist(
+        list: Map<String, WatchEntry>,
+        kind: Kind?,
+        query: String = "",
+        byTitle: Boolean = false
+    ): List<WatchEntry> {
+        val needle = query.trim()
+        val filtered = list.values
             .filter { kind == null || LibraryStore.kindOf(it.kind) == kind }
-            .sortedByDescending { it.addedAt }
+            .filter { needle.isEmpty() || it.title.contains(needle, ignoreCase = true) }
+        return if (byTitle) {
+            filtered.sortedWith(
+                compareBy<WatchEntry, String>(String.CASE_INSENSITIVE_ORDER) { it.title }
+                    .thenByDescending { it.addedAt }
+            )
+        } else {
+            filtered.sortedByDescending { it.addedAt }
+        }
+    }
 }

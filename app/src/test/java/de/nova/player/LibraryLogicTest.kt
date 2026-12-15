@@ -54,6 +54,40 @@ class LibraryLogicTest {
     }
 
     @Test
+    fun watchlistSearchAndSort() {
+        fun watch(url: String, title: String, kind: Kind, addedAt: Long) = WatchEntry(
+            url = url,
+            title = title,
+            source = "FILMO",
+            kind = kind.name,
+            addedAt = addedAt
+        )
+        val map = mapOf(
+            "1" to watch("1", "Zebra", Kind.MOVIE, 100),
+            "2" to watch("2", "alpha", Kind.MOVIE, 300),
+            "3" to watch("3", "Beta", Kind.MOVIE, 200),
+            "4" to watch("4", "Alphateam", Kind.SERIES, 400)
+        )
+        assertEquals(
+            listOf("2", "3", "1"),
+            LibraryLogic.watchlist(map, Kind.MOVIE, byTitle = true).map { it.url }
+        )
+        assertEquals(
+            listOf("2", "3", "1"),
+            LibraryLogic.watchlist(map, Kind.MOVIE).map { it.url }
+        )
+        assertEquals(
+            listOf("4", "2"),
+            LibraryLogic.watchlist(map, null, query = "al").map { it.url }
+        )
+        assertEquals(
+            listOf("4"),
+            LibraryLogic.watchlist(map, Kind.SERIES, query = "  alpha ").map { it.url }
+        )
+        assertTrue(LibraryLogic.watchlist(map, null, query = "xyz").isEmpty())
+    }
+
+    @Test
     fun homeRowStaysShort() {
         val map = (1..9).associate { n ->
             "e$n" to progress("e$n", 60_000, 1_440_000, n.toLong())

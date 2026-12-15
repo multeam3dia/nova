@@ -59,11 +59,14 @@ fun LibraryScreen(
     // 0 means all categories, 1..3 are the three kinds.
     var filter by rememberSaveable { mutableStateOf(0) }
     var showAllContinue by rememberSaveable { mutableStateOf(false) }
+    // Search and sort of the watchlist. The default is newest first.
+    var query by rememberSaveable { mutableStateOf("") }
+    var byTitle by rememberSaveable { mutableStateOf(false) }
     val kind = Kind.entries.getOrNull(filter - 1)
 
     val allContinue = LibraryLogic.started(progress)
     val continueList = LibraryLogic.visible(progress, showAllContinue)
-    val list = LibraryLogic.watchlist(watchlist, kind)
+    val list = LibraryLogic.watchlist(watchlist, kind, query, byTitle)
     val counts = Kind.entries.map { entry ->
         watchlist.values.count { LibraryStore.kindOf(it.kind) == entry }
     }
@@ -107,6 +110,17 @@ fun LibraryScreen(
         }
 
         item(key = "watch-title") { SectionTitle("Merkliste") }
+        item(key = "watch-search") {
+            // On a TV the field stays read only until OK opens the keyboard.
+            TvTextField(
+                value = query,
+                onValueChange = { query = it },
+                label = "In der Merkliste suchen",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
+            )
+        }
         item(key = "watch-filter") {
             ChipRow(
                 labels = listOf("Alle") +
@@ -116,12 +130,22 @@ fun LibraryScreen(
                 focusSelected = LocalIsTv.current
             )
         }
+        item(key = "watch-sort") {
+            ChipRow(
+                labels = listOf("Zuletzt gemerkt", "Titel A–Z"),
+                selected = if (byTitle) 1 else 0,
+                onSelect = { byTitle = it == 1 }
+            )
+        }
         if (list.isEmpty()) {
             item(key = "watch-empty") {
                 Text(
-                    text = if (watchlist.isEmpty())
-                        "Noch nichts gemerkt. Nutze das Lesezeichen auf einer Detailseite."
-                    else "In dieser Kategorie ist nichts gemerkt.",
+                    text = when {
+                        watchlist.isEmpty() ->
+                            "Noch nichts gemerkt. Nutze das Lesezeichen auf einer Detailseite."
+                        query.isNotBlank() -> "Kein Treffer für „$query“."
+                        else -> "In dieser Kategorie ist nichts gemerkt."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
