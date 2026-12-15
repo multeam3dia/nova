@@ -163,6 +163,7 @@ private fun AppNavHost(
                 url = entry.arguments?.getString("url").orEmpty(),
                 kindName = entry.arguments?.getString("kind").orEmpty(),
                 library = app.library,
+                settingsStore = app.settings,
                 posterFallback = entry.arguments?.getString("poster")?.takeIf { it.isNotBlank() },
                 onBack = { nav.popBackStack() },
                 onPlay = { details, episode -> nav.navigate(playerRoute(details, episode)) }

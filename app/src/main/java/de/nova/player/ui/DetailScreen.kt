@@ -14,14 +14,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -46,8 +49,11 @@ import coil.compose.AsyncImage
 import de.nova.player.core.Details
 import de.nova.player.core.Episode
 import de.nova.player.core.Kind
+import de.nova.player.data.LibraryLogic
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.ProgressEntry
+import de.nova.player.data.Settings
+import de.nova.player.data.SettingsStore
 import de.nova.player.data.WatchEntry
 import de.nova.player.source.Sources
 import kotlinx.coroutines.launch
@@ -57,6 +63,7 @@ fun DetailScreen(
     url: String,
     kindName: String,
     library: LibraryStore,
+    settingsStore: SettingsStore,
     posterFallback: String? = null,
     onBack: () -> Unit,
     onPlay: (Details, Episode) -> Unit
@@ -69,6 +76,8 @@ fun DetailScreen(
     var seasonIndex by remember(url) { mutableStateOf<Int?>(null) }
     var attempt by remember(url) { mutableStateOf(0) }
     val progress by library.progress.collectAsState()
+    val settings by settingsStore.flow.collectAsState(initial = Settings())
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(url, attempt) {
         details = Load.Loading
@@ -152,13 +161,51 @@ fun DetailScreen(
                                 modifier = Modifier.padding(16.dp)
                             )
                         }
-                        is Load.Ok -> items(e.value, key = { it.url }) { episode ->
-                            val entry = progress[episode.url]
-                            EpisodeRow(
-                                episode = episode,
-                                progress = entry?.percent?.takeIf { it > 0f },
-                                onClick = { onPlay(d, episode) }
-                            )
+                        is Load.Ok -> {
+                            val list = e.value
+                            if (!d.single && list.isNotEmpty()) {
+                                val watched = LibraryLogic.watchedCount(list, progress)
+                                val next = LibraryLogic.nextUnwatched(list, progress)
+                                item(key = "episode-controls") {
+                                    EpisodeControls(
+                                        watched = watched,
+                                        total = list.size,
+                                        next = next,
+                                        hideWatched = settings.hideWatched,
+                                        onToggleHide = {
+                                            scope.launch {
+                                                settingsStore.setHideWatched(!settings.hideWatched)
+                                            }
+                                        },
+                                        onPlay = { onPlay(d, it) }
+                                    )
+                                }
+                            }
+                            val shown = when {
+                                d.single -> list
+                                settings.hideWatched -> LibraryLogic.unwatched(list, progress)
+                                else -> list
+                            }
+                            if (!d.single && list.isNotEmpty() && shown.isEmpty()) {
+                                item(key = "all-watched") {
+                                    Text(
+                                        text = "Alle Folgen gesehen.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                    )
+                                }
+                            }
+                            items(shown, key = { it.url }) { episode ->
+                                val entry = progress[episode.url]
+                                EpisodeRow(
+                                    episode = episode,
+                                    progress = entry?.takeIf { !it.finished }
+                                        ?.percent?.takeIf { it > 0f },
+                                    watched = entry?.finished == true,
+                                    onClick = { onPlay(d, episode) }
+                                )
+                            }
                         }
                     }
                     item(key = "bottom-space") { Spacer(Modifier.height(24.dp)) }
@@ -324,7 +371,68 @@ private fun Header(
 }
 
 @Composable
-private fun EpisodeRow(episode: Episode, progress: Float?, onClick: () -> Unit) {
+private fun EpisodeControls(
+    watched: Int,
+    total: Int,
+    next: Episode?,
+    hideWatched: Boolean,
+    onToggleHide: () -> Unit,
+    onPlay: (Episode) -> Unit
+) {
+    Column(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "$watched von $total gesehen",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            FilterChip(
+                selected = hideWatched,
+                onClick = onToggleHide,
+                label = { Text("Gesehene ausblenden") },
+                leadingIcon = if (hideWatched) {
+                    {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                } else null,
+                modifier = Modifier.focusRing(CircleShape)
+            )
+        }
+        if (next != null) {
+            val label = if (next.number > 0) "Nächste Folge (E${next.number})"
+            else "Nächste Folge"
+            Row(modifier = Modifier.padding(top = 6.dp)) {
+                FilledTonalButton(
+                    onClick = { onPlay(next) },
+                    modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(label)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeRow(
+    episode: Episode,
+    progress: Float?,
+    watched: Boolean = false,
+    onClick: () -> Unit
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -347,12 +455,21 @@ private fun EpisodeRow(episode: Episode, progress: Float?, onClick: () -> Unit) 
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            Icon(
-                Icons.Default.PlayArrow,
-                contentDescription = "Abspielen",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp)
-            )
+            if (watched) {
+                Icon(
+                    Icons.Filled.Check,
+                    contentDescription = "Gesehen",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            } else {
+                Icon(
+                    Icons.Default.PlayArrow,
+                    contentDescription = "Abspielen",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
         if (progress != null) {
             LinearProgressIndicator(

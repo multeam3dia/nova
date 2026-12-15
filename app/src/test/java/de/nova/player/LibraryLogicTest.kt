@@ -1,5 +1,6 @@
 package de.nova.player
 
+import de.nova.player.core.Episode
 import de.nova.player.core.Kind
 import de.nova.player.data.LibraryLogic
 import de.nova.player.data.ProgressEntry
@@ -187,6 +188,43 @@ class LibraryLogicTest {
         assertEquals("e9", row.first().key)
         assertTrue(row.none { it.key == "e1" })
         assertTrue(LibraryLogic.homeRow(emptyMap()).isEmpty())
+    }
+
+    private fun episode(n: Int) = Episode(
+        title = "Folge $n",
+        url = "ep$n",
+        number = n,
+        season = 1
+    )
+
+    @Test
+    fun watchedEpisodesAndNextUnwatched() {
+        val episodes = listOf(episode(1), episode(2), episode(3), episode(4))
+        val map = mapOf(
+            "ep1" to progress("ep1", 1_400_000, 1_440_000, 100),
+            "ep2" to progress("ep2", 60_000, 1_440_000, 200)
+        )
+        assertEquals(1, LibraryLogic.watchedCount(episodes, map))
+        assertEquals("Folge 2", LibraryLogic.nextUnwatched(episodes, map)?.title)
+        assertEquals(
+            listOf("ep2", "ep3", "ep4"),
+            LibraryLogic.unwatched(episodes, map).map { it.url }
+        )
+    }
+
+    @Test
+    fun nextUnwatchedStartsAtFirstEpisodeAndEndsWhenAllAreDone() {
+        val episodes = listOf(episode(1), episode(2))
+        assertEquals(0, LibraryLogic.watchedCount(episodes, emptyMap()))
+        assertEquals("ep1", LibraryLogic.nextUnwatched(episodes, emptyMap())?.url)
+        val done = mapOf(
+            "ep1" to progress("ep1", 1_400_000, 1_440_000, 100),
+            "ep2" to progress("ep2", 1_400_000, 1_440_000, 200)
+        )
+        assertEquals(2, LibraryLogic.watchedCount(episodes, done))
+        assertTrue(LibraryLogic.unwatched(episodes, done).isEmpty())
+        assertEquals(null, LibraryLogic.nextUnwatched(episodes, done))
+        assertEquals(null, LibraryLogic.nextUnwatched(emptyList(), done))
     }
 
     @Test

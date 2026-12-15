@@ -1,5 +1,6 @@
 package de.nova.player.data
 
+import de.nova.player.core.Episode
 import de.nova.player.core.Kind
 import java.text.Collator
 import java.util.Locale
@@ -62,6 +63,18 @@ object LibraryLogic {
             .groupingBy { LibraryStore.kindOf(it.kind) }
             .eachCount()
     }
+
+    /** Episodes of a season that are not finished, in the order of the source. */
+    fun unwatched(episodes: List<Episode>, progress: Map<String, ProgressEntry>): List<Episode> =
+        episodes.filter { progress[it.url]?.finished != true }
+
+    /** How many episodes of a season are fully watched. */
+    fun watchedCount(episodes: List<Episode>, progress: Map<String, ProgressEntry>): Int =
+        episodes.count { progress[it.url]?.finished == true }
+
+    /** The first episode of a season that is not finished, or null when all are done. */
+    fun nextUnwatched(episodes: List<Episode>, progress: Map<String, ProgressEntry>): Episode? =
+        episodes.firstOrNull { progress[it.url]?.finished != true }
 
     /** Lower case and plain vowels, so "uber" finds "Über" and "strasse" finds "Straße". */
     private fun fold(text: String): String =

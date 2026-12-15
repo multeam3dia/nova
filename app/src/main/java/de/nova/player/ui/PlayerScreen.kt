@@ -10,14 +10,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -31,8 +35,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
@@ -68,6 +75,9 @@ private data class NowPlaying(
     val number: Int
 )
 
+/** The seconds the user has to stop the next episode. */
+internal const val AUTOPLAY_COUNTDOWN_SECONDS = 10
+
 private sealed interface PlayState {
     data object Loading : PlayState
     data class Ready(val stream: Stream, val hoster: String) : PlayState
@@ -97,6 +107,10 @@ fun PlayerScreen(
     // press, and they stay while the film is paused.
     var chrome by remember { mutableStateOf(true) }
     var paused by remember { mutableStateOf(false) }
+    // The next episode waits here during the countdown. Cancel keeps the end screen.
+    var nextUp by remember { mutableStateOf<NowPlaying?>(null) }
+    var remaining by remember { mutableStateOf(0) }
+    var playerFocusRequest by remember { mutableStateOf(0) }
 
     // A pause always brings the title back, and it stays while the film is paused.
     LaunchedEffect(paused) {
@@ -177,6 +191,21 @@ fun PlayerScreen(
         ProgressSink.save(app, entry, force)
     }
 
+    // The next episode starts by itself after the countdown. A cancel clears
+    // nextUp, and the key change stops this effect.
+    LaunchedEffect(nextUp?.url) {
+        val target = nextUp ?: return@LaunchedEffect
+        for (seconds in AUTOPLAY_COUNTDOWN_SECONDS downTo 1) {
+            remaining = seconds
+            delay(1000)
+        }
+        if (nextUp?.url == target.url) {
+            now = NowPlaying(target.url, target.title, target.season, target.number)
+            nextUp = null
+            chrome = true
+        }
+    }
+
     // The remote back key leaves the player.
     BackHandler { onBack() }
 
@@ -208,7 +237,7 @@ fun PlayerScreen(
                     },
                     onEnded = { position, duration ->
                         saveProgress(position, duration, true)
-                        // Autoplay starts the next episode of the same season.
+                        // Autoplay offers the next episode of the same season.
                         if (!advancing) {
                             advancing = true
                             scope.launch {
@@ -225,13 +254,16 @@ fun PlayerScreen(
                                     null
                                 }
                                 if (next != null) {
-                                    now = NowPlaying(next.url, next.title, next.season, next.number)
-                                    chrome = true
+                                    nextUp = NowPlaying(
+                                        next.url, next.title, next.season, next.number
+                                    )
+                                    remaining = AUTOPLAY_COUNTDOWN_SECONDS
                                 }
                                 advancing = false
                             }
                         }
-                    }
+                    },
+                    focusRequest = playerFocusRequest
                 )
             }
         } else {
@@ -271,6 +303,27 @@ fun PlayerScreen(
                     else -> Unit
                 }
             }
+        }
+
+        // The countdown for the next episode. It stays above the end screen.
+        val target = nextUp
+        if (target != null) {
+            NextEpisodePanel(
+                title = target.title,
+                seconds = remaining,
+                onStart = {
+                    now = NowPlaying(target.url, target.title, target.season, target.number)
+                    nextUp = null
+                    chrome = true
+                },
+                onCancel = {
+                    nextUp = null
+                    remaining = 0
+                    // The player had the focus before the panel took it.
+                    playerFocusRequest += 1
+                },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
         }
 
         // A small bar with the back button and the title. It hides itself after
@@ -318,6 +371,66 @@ fun PlayerScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NextEpisodePanel(
+    title: String,
+    seconds: Int,
+    onStart: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isTv = LocalIsTv.current
+    val startFocus = remember { FocusRequester() }
+    LaunchedEffect(isTv) {
+        if (isTv) {
+            withFrameNanos { }
+            runCatching { startFocus.requestFocus() }
+        }
+    }
+    Column(
+        modifier = modifier
+            .padding(20.dp)
+            .background(Color.Black.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = "Nächste Folge in $seconds s",
+            color = Color.White.copy(alpha = 0.8f),
+            style = MaterialTheme.typography.labelLarge
+        )
+        Text(
+            text = title,
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 4.dp)
+        )
+        Row(modifier = Modifier.padding(top = 10.dp)) {
+            FilledTonalButton(
+                onClick = onStart,
+                modifier = Modifier
+                    .focusRequester(startFocus)
+                    .focusRing(RoundedCornerShape(24.dp))
+            ) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Jetzt starten")
+            }
+            Spacer(Modifier.width(12.dp))
+            FilledTonalButton(
+                onClick = onCancel,
+                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+            ) {
+                Text("Abbrechen")
             }
         }
     }
@@ -375,9 +488,12 @@ private fun VideoSurface(
     onProgress: (Long, Long) -> Unit,
     onPlayingChanged: (Boolean) -> Unit = {},
     onUserInteraction: () -> Unit = {},
-    onEnded: (Long, Long) -> Unit = { _, _ -> }
+    onEnded: (Long, Long) -> Unit = { _, _ -> },
+    /** A new value takes the focus back to the player, e.g. after a cancel. */
+    focusRequest: Int = 0
 ) {
     val context = LocalContext.current
+    var playerView by remember { mutableStateOf<PlayerView?>(null) }
     val player = remember(stream) {
         val headers = buildMap {
             put("User-Agent", Net.UA)
@@ -433,9 +549,17 @@ private fun VideoSurface(
         }
     }
 
+    LaunchedEffect(focusRequest) {
+        if (focusRequest > 0) {
+            withFrameNanos { }
+            runCatching { playerView?.requestFocus() }
+        }
+    }
+
     AndroidView(
         factory = { ctx ->
             PlayerView(ctx).apply {
+                playerView = this
                 setPlayer(null)
                 useController = true
                 controllerShowTimeoutMs = 5000
