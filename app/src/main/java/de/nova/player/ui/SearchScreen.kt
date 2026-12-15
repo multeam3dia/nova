@@ -81,11 +81,11 @@ fun SearchSection(
                 onDone = { onSearch(query) },
                 modifier = Modifier
                     .weight(1f)
-                    // 56 dp for the field and 12 dp gap below it. A smaller
-                    // height cuts the text of the field off at the bottom.
+                    // No fixed height: the field takes the height it needs for
+                    // the label and the text. A fixed height cut the text off
+                    // at the bottom.
                     .onFocusChanged { fieldFocused = it.isFocused || it.hasFocus }
-                    .height(68.dp)
-                    .padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 12.dp)
+                    .padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 8.dp)
             )
             if (!isTv) {
                 IconButton(onClick = { onSearch(query) }) {
@@ -99,7 +99,15 @@ fun SearchSection(
             // hasFocus also reports the focus of the chips inside, so the
             // history stays while the user picks a term.
             Box(Modifier.onFocusChanged { historyFocused = it.hasFocus }) {
-                HistoryRow(history, onSearch, onClearHistory)
+                HistoryRow(
+                    history,
+                    onSelect = { text ->
+                        // The chosen term also goes into the field.
+                        onQueryChange(text)
+                        onSearch(text)
+                    },
+                    onClear = onClearHistory
+                )
             }
         }
         Box(Modifier.weight(1f)) {

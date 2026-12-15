@@ -108,12 +108,7 @@ fun PosterCard(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(
-                    start = 4.dp,
-                    end = 4.dp,
-                    top = if (isTv) 6.dp else 4.dp,
-                    bottom = if (isTv) 2.dp else 0.dp
-                )
+                .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 0.dp)
         )
     }
 }
@@ -174,10 +169,11 @@ fun PosterGrid(
     LazyVerticalGrid(
         state = gridState,
         modifier = Modifier.fillMaxSize(),
-        // A smaller cover on a TV fits the window whole: the cover is about
-        // 183 dp tall, a row of the window is about 380 dp. The whole title
-        // is then always inside the window.
-        columns = GridCells.Adaptive(if (isTv) 120.dp else 108.dp),
+        // On a TV 5 columns per row: the card is about 257 dp tall with the
+        // title. The smallest window (search with the history row) has about
+        // 296 dp, so the card fits whole with the gap above and below. 4
+        // columns would be too tall and cut the title again.
+        columns = GridCells.Adaptive(if (isTv) 150.dp else 108.dp),
         // Room at the bottom, so the last row stays clear of the screen edge
         // and of the bottom bar on a phone.
         contentPadding = PaddingValues(

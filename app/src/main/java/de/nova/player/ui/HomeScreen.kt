@@ -286,10 +286,10 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
             label = "Im Verzeichnis filtern",
             modifier = Modifier
                 .fillMaxWidth()
-                // 56 dp for the field and 12 dp gap below it. A smaller height
-                // cuts the text of the field off at the bottom.
-                .height(68.dp)
-                .padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 12.dp)
+                // No fixed height: the field takes the height it needs for
+                // the label and the text. A fixed height cut the text off at
+                // the bottom.
+                .padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 8.dp)
         )
         val shown = if (filter.isBlank()) items
         else items.filter { it.title.contains(filter, ignoreCase = true) }
