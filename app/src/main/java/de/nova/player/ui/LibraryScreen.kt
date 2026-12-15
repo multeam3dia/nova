@@ -91,6 +91,7 @@ fun LibraryScreen(
                 ContinueRow(
                     entry = entry,
                     restoreFocus = restoreKey == entry.key,
+                    onRestored = { restoreKey = null },
                     onClick = { onPlayEpisode(entry) },
                     onRemove = {
                         restoreKey = continueList.getOrNull(index + 1)?.key
@@ -110,16 +111,18 @@ fun LibraryScreen(
         }
 
         item(key = "watch-title") { SectionTitle("Merkliste") }
-        item(key = "watch-search") {
-            // On a TV the field stays read only until OK opens the keyboard.
-            TvTextField(
-                value = query,
-                onValueChange = { query = it },
-                label = "In der Merkliste suchen",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
-            )
+        if (watchlist.isNotEmpty()) {
+            item(key = "watch-search") {
+                // On a TV the field stays read only until OK opens the keyboard.
+                TvTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = "In der Merkliste suchen",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
+                )
+            }
         }
         item(key = "watch-filter") {
             ChipRow(
@@ -130,12 +133,14 @@ fun LibraryScreen(
                 focusSelected = LocalIsTv.current
             )
         }
-        item(key = "watch-sort") {
-            ChipRow(
-                labels = listOf("Zuletzt gemerkt", "Titel A–Z"),
-                selected = if (byTitle) 1 else 0,
-                onSelect = { byTitle = it == 1 }
-            )
+        if (watchlist.isNotEmpty()) {
+            item(key = "watch-sort") {
+                ChipRow(
+                    labels = listOf("Zuletzt gemerkt", "Titel A–Z"),
+                    selected = if (byTitle) 1 else 0,
+                    onSelect = { byTitle = it == 1 }
+                )
+            }
         }
         if (list.isEmpty()) {
             item(key = "watch-empty") {
@@ -143,7 +148,7 @@ fun LibraryScreen(
                     text = when {
                         watchlist.isEmpty() ->
                             "Noch nichts gemerkt. Nutze das Lesezeichen auf einer Detailseite."
-                        query.isNotBlank() -> "Kein Treffer für „$query“."
+                        query.isNotBlank() -> "Kein Treffer für „${query.trim()}“."
                         else -> "In dieser Kategorie ist nichts gemerkt."
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -156,6 +161,7 @@ fun LibraryScreen(
                 WatchRow(
                     entry = entry,
                     restoreFocus = restoreKey == entry.url,
+                    onRestored = { restoreKey = null },
                     onClick = {
                         val entryKind = LibraryStore.kindOf(entry.kind)
                         onOpenTitle(entry.url, entryKind)
@@ -175,6 +181,7 @@ fun LibraryScreen(
 private fun ContinueRow(
     entry: ProgressEntry,
     restoreFocus: Boolean = false,
+    onRestored: () -> Unit = {},
     onClick: () -> Unit,
     onRemove: () -> Unit
 ) {
@@ -186,6 +193,7 @@ private fun ContinueRow(
         if (restoreFocus) {
             withFrameNanos { }
             runCatching { rowFocus.requestFocus() }
+            onRestored()
         }
     }
     Row(
@@ -257,6 +265,7 @@ private fun ContinueRow(
 private fun WatchRow(
     entry: WatchEntry,
     restoreFocus: Boolean = false,
+    onRestored: () -> Unit = {},
     onClick: () -> Unit,
     onRemove: () -> Unit
 ) {
@@ -266,6 +275,7 @@ private fun WatchRow(
         if (restoreFocus) {
             withFrameNanos { }
             runCatching { rowFocus.requestFocus() }
+            onRestored()
         }
     }
     Row(

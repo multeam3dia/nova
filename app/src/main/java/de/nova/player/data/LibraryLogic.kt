@@ -1,6 +1,8 @@
 package de.nova.player.data
 
 import de.nova.player.core.Kind
+import java.text.Collator
+import java.util.Locale
 
 /** Pure list helpers for the library screen. A unit test can check them. */
 object LibraryLogic {
@@ -39,8 +41,12 @@ object LibraryLogic {
             .filter { kind == null || LibraryStore.kindOf(it.kind) == kind }
             .filter { needle.isEmpty() || it.title.contains(needle, ignoreCase = true) }
         return if (byTitle) {
+            // A German collator ignores case and puts umlauts next to A, O, U.
+            val order = Collator.getInstance(Locale.GERMAN).apply {
+                strength = Collator.SECONDARY
+            }
             filtered.sortedWith(
-                compareBy<WatchEntry, String>(String.CASE_INSENSITIVE_ORDER) { it.title }
+                compareBy<WatchEntry, String>(order) { it.title }
                     .thenByDescending { it.addedAt }
             )
         } else {

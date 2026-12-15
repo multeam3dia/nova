@@ -62,9 +62,10 @@ class LibraryLogicTest {
             kind = kind.name,
             addedAt = addedAt
         )
+        // Newest order (1, 3, 2) and A–Z order (2, 3, 1) differ on purpose.
         val map = mapOf(
-            "1" to watch("1", "Zebra", Kind.MOVIE, 100),
-            "2" to watch("2", "alpha", Kind.MOVIE, 300),
+            "1" to watch("1", "Zebra", Kind.MOVIE, 300),
+            "2" to watch("2", "alpha", Kind.MOVIE, 100),
             "3" to watch("3", "Beta", Kind.MOVIE, 200),
             "4" to watch("4", "Alphateam", Kind.SERIES, 400)
         )
@@ -73,7 +74,7 @@ class LibraryLogicTest {
             LibraryLogic.watchlist(map, Kind.MOVIE, byTitle = true).map { it.url }
         )
         assertEquals(
-            listOf("2", "3", "1"),
+            listOf("1", "3", "2"),
             LibraryLogic.watchlist(map, Kind.MOVIE).map { it.url }
         )
         assertEquals(
@@ -85,6 +86,27 @@ class LibraryLogicTest {
             LibraryLogic.watchlist(map, Kind.SERIES, query = "  alpha ").map { it.url }
         )
         assertTrue(LibraryLogic.watchlist(map, null, query = "xyz").isEmpty())
+    }
+
+    @Test
+    fun watchlistSortsUmlautsLikeGerman() {
+        fun watch(url: String, title: String) = WatchEntry(
+            url = url,
+            title = title,
+            source = "FILMO",
+            kind = Kind.MOVIE.name,
+            addedAt = 100
+        )
+        val map = mapOf(
+            "z" to watch("z", "Zebra"),
+            "u" to watch("u", "Über"),
+            "a" to watch("a", "Ärger"),
+            "o" to watch("o", "Öl")
+        )
+        assertEquals(
+            listOf("a", "o", "u", "z"),
+            LibraryLogic.watchlist(map, null, byTitle = true).map { it.url }
+        )
     }
 
     @Test
