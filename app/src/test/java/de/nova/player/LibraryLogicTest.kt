@@ -89,6 +89,43 @@ class LibraryLogicTest {
     }
 
     @Test
+    fun watchlistSearchIgnoresCaseAndUmlauts() {
+        fun watch(url: String, title: String) = WatchEntry(
+            url = url,
+            title = title,
+            source = "FILMO",
+            kind = Kind.MOVIE.name,
+            addedAt = 100
+        )
+        val map = mapOf(
+            "u" to watch("u", "Über"),
+            "s" to watch("s", "Straße"),
+            "a" to watch("a", "Ärger"),
+            "z" to watch("z", "Zebra")
+        )
+        assertEquals(
+            listOf("u"),
+            LibraryLogic.watchlist(map, null, query = "uber").map { it.url }
+        )
+        assertEquals(
+            listOf("u"),
+            LibraryLogic.watchlist(map, null, query = " ÜBER ").map { it.url }
+        )
+        assertEquals(
+            listOf("a"),
+            LibraryLogic.watchlist(map, null, query = "arger").map { it.url }
+        )
+        assertEquals(
+            listOf("s"),
+            LibraryLogic.watchlist(map, null, query = "STRASSE").map { it.url }
+        )
+        assertEquals(
+            listOf("z"),
+            LibraryLogic.watchlist(map, null, query = "ZEBRA").map { it.url }
+        )
+    }
+
+    @Test
     fun watchlistSortsUmlautsLikeGerman() {
         fun watch(url: String, title: String) = WatchEntry(
             url = url,

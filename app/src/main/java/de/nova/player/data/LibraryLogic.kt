@@ -36,10 +36,10 @@ object LibraryLogic {
         query: String = "",
         byTitle: Boolean = false
     ): List<WatchEntry> {
-        val needle = query.trim()
+        val needle = fold(query.trim())
         val filtered = list.values
             .filter { kind == null || LibraryStore.kindOf(it.kind) == kind }
-            .filter { needle.isEmpty() || it.title.contains(needle, ignoreCase = true) }
+            .filter { needle.isEmpty() || fold(it.title).contains(needle) }
         return if (byTitle) {
             // A German collator ignores case and puts umlauts next to A, O, U.
             val order = Collator.getInstance(Locale.GERMAN).apply {
@@ -53,4 +53,12 @@ object LibraryLogic {
             filtered.sortedByDescending { it.addedAt }
         }
     }
+
+    /** Lower case and plain vowels, so "uber" finds "Über" and "strasse" finds "Straße". */
+    private fun fold(text: String): String =
+        text.lowercase(Locale.ROOT)
+            .replace("ä", "a")
+            .replace("ö", "o")
+            .replace("ü", "u")
+            .replace("ß", "ss")
 }
