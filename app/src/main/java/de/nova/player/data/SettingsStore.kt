@@ -14,6 +14,7 @@ data class Settings(
     val track: String = "Deutsch",
     val hoster: String = "VOE",
     val autoplayNext: Boolean = true,
+    val autoplayNextSeason: Boolean = true,
     val updateRepo: String = "multeam3dia/nova",
     val searches: List<String> = emptyList()
 )
@@ -23,6 +24,7 @@ class SettingsStore(private val context: Context) {
     private val keyTrack = stringPreferencesKey("track")
     private val keyHoster = stringPreferencesKey("hoster")
     private val keyAutoplay = booleanPreferencesKey("autoplay_next")
+    private val keyAutoplaySeason = booleanPreferencesKey("autoplay_next_season")
     private val keyRepo = stringPreferencesKey("update_repo")
     private val keySearches = stringPreferencesKey("searches")
 
@@ -31,6 +33,7 @@ class SettingsStore(private val context: Context) {
             track = prefs[keyTrack] ?: "Deutsch",
             hoster = prefs[keyHoster] ?: "VOE",
             autoplayNext = prefs[keyAutoplay] ?: true,
+            autoplayNextSeason = prefs[keyAutoplaySeason] ?: true,
             updateRepo = prefs[keyRepo] ?: "multeam3dia/nova",
             searches = SearchHistory.decode(prefs[keySearches])
         )
@@ -46,6 +49,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setAutoplayNext(value: Boolean) {
         context.dataStore.edit { it[keyAutoplay] = value }
+    }
+
+    suspend fun setAutoplayNextSeason(value: Boolean) {
+        context.dataStore.edit { it[keyAutoplaySeason] = value }
     }
 
     suspend fun setUpdateRepo(value: String) {

@@ -215,7 +215,11 @@ fun PlayerScreen(
                                 val next = try {
                                     val settings = app.settings.flow.first()
                                     if (settings.autoplayNext) {
-                                        nextEpisode(Sources.of(kind), now.url, now.number)
+                                        val source = Sources.of(kind)
+                                        nextEpisode(source, now.url, now.number)
+                                            ?: if (settings.autoplayNextSeason) {
+                                                nextSeasonEpisode(source, now.url, now.season)
+                                            } else null
                                     } else null
                                 } catch (t: Throwable) {
                                     null
@@ -346,6 +350,21 @@ internal suspend fun nextEpisode(source: ContentSource, pageUrl: String, number:
     return source.episodes(seasonUrl)
         .filter { season == null || it.season == season }
         .filter { it.number > number }
+        .minByOrNull { it.number }
+}
+
+/** The first episode of the next season, or null when there is no next season. */
+internal suspend fun nextSeasonEpisode(source: ContentSource, pageUrl: String, season: Int): Episode? {
+    if (season <= 0) return null
+    val seasonUrl = pageUrl.substringBeforeLast("/episode-", "")
+    val showUrl = seasonUrl.substringBeforeLast("/staffel-", "")
+    if (showUrl.isBlank() || showUrl == seasonUrl) return null
+    val nextSeason = source.details(showUrl).seasons
+        .mapNotNull { s -> s.number?.takeIf { it > season }?.let { it to s } }
+        .minByOrNull { it.first }
+        ?.second ?: return null
+    return source.episodes(nextSeason.url)
+        .filter { it.season == nextSeason.number }
         .minByOrNull { it.number }
 }
 

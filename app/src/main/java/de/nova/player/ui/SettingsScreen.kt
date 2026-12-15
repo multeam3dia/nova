@@ -74,6 +74,17 @@ fun SettingsScreen(store: SettingsStore) {
             scope.launch { store.setAutoplayNext(it == 0) }
         })
 
+        Text(
+            text = "Nächste Staffel: Startet am Ende der letzten Folge einer Staffel " +
+                "die nächste Staffel. Bei Aus passiert nichts.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+        ChipRow(autoplay, if (settings.autoplayNextSeason) 0 else 1, onSelect = {
+            scope.launch { store.setAutoplayNextSeason(it == 0) }
+        })
+
         Divider(Modifier.padding(vertical = 8.dp))
 
         UpdateSection(
