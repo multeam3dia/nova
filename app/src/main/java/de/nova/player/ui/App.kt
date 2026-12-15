@@ -102,8 +102,14 @@ fun NovaRoot() {
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    // 4K TVs overscan a little, so keep the edges free.
-                    .padding(if (inPlayer) 0.dp else 32.dp)
+                    // 4K TVs overscan a little, so keep the edges free. The
+                    // top needs less room than the bottom.
+                    .padding(
+                        start = if (inPlayer) 0.dp else 28.dp,
+                        top = if (inPlayer) 0.dp else 20.dp,
+                        end = if (inPlayer) 0.dp else 28.dp,
+                        bottom = if (inPlayer) 0.dp else 32.dp
+                    )
             ) {
                 AppNavHost(nav, app)
             }

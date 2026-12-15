@@ -21,12 +21,19 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.nova.player.core.Card
 import de.nova.player.core.Kind
+import kotlinx.coroutines.delay
 
 /**
  * The search part of the start screen. The state lives in [HomeScreen], so the
@@ -44,6 +51,18 @@ fun SearchSection(
     onOpen: (Card) -> Unit
 ) {
     val isTv = LocalIsTv.current
+    // The history shows only for a few seconds while the search field has the
+    // focus. When a cover takes the focus it goes away at once and the
+    // results get the room.
+    var fieldFocused by remember { mutableStateOf(false) }
+    var historyVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(fieldFocused, history.size) {
+        historyVisible = fieldFocused && history.isNotEmpty()
+        if (historyVisible) {
+            delay(4000)
+            historyVisible = false
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -60,6 +79,7 @@ fun SearchSection(
                     .weight(1f)
                     // A flat field leaves more height for the covers. The
                     // title under a cover then stays clear of the field.
+                    .onFocusChanged { fieldFocused = it.isFocused || it.hasFocus }
                     .height(if (isTv) 52.dp else 56.dp)
                     .padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 12.dp)
             )
@@ -71,7 +91,7 @@ fun SearchSection(
         }
         // The history stays visible after a search too, so the user always
         // sees the last terms and can pick one with the remote.
-        if (history.isNotEmpty()) {
+        if (history.isNotEmpty() && historyVisible) {
             HistoryRow(history, onSearch, onClearHistory)
         }
         Box(Modifier.weight(1f)) {
