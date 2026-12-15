@@ -133,11 +133,21 @@ fun LibraryScreen(
         }
         if (watchlist.isNotEmpty()) {
             item(key = "watch-sort") {
-                ChipRow(
-                    labels = listOf("Zuletzt gemerkt", "Titel A–Z"),
-                    selected = if (byTitle) 1 else 0,
-                    onSelect = { byTitle = it == 1 }
-                )
+                Column {
+                    Text(
+                        text = "Sortierung",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 14.dp, top = 4.dp, bottom = 2.dp)
+                    )
+                    ChipRow(
+                        labels = listOf("Zuletzt gemerkt", "Titel A–Z"),
+                        selected = if (byTitle) 1 else 0,
+                        onSelect = { byTitle = it == 1 },
+                        markSelected = true
+                    )
+                }
             }
         }
         if (list.isEmpty()) {

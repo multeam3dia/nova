@@ -23,8 +23,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -294,7 +297,9 @@ fun ChipRow(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
     /** With a remote the chosen chip takes the focus right away. */
-    focusSelected: Boolean = false
+    focusSelected: Boolean = false,
+    /** The chosen chip gets a check mark and bold text, so the choice is clear. */
+    markSelected: Boolean = false
 ) {
     val listState = rememberLazyListState()
     val requester = remember { FocusRequester() }
@@ -313,10 +318,26 @@ fun ChipRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         itemsIndexed(labels) { index, label ->
+            val chosen = index == selected
             FilterChip(
-                selected = index == selected,
+                selected = chosen,
                 onClick = { onSelect(index) },
-                label = { Text(label) },
+                label = {
+                    Text(
+                        text = label,
+                        fontWeight = if (markSelected && chosen) FontWeight.Bold
+                        else FontWeight.Normal
+                    )
+                },
+                leadingIcon = if (markSelected && chosen) {
+                    {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                } else null,
                 modifier = Modifier
                     .focusRing(CircleShape)
                     .then(
