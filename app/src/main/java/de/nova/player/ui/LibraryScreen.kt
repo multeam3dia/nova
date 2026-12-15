@@ -67,9 +67,7 @@ fun LibraryScreen(
     val allContinue = LibraryLogic.started(progress)
     val continueList = LibraryLogic.visible(progress, showAllContinue)
     val list = LibraryLogic.watchlist(watchlist, kind, query, byTitle)
-    val counts = Kind.entries.map { entry ->
-        watchlist.values.count { LibraryStore.kindOf(it.kind) == entry }
-    }
+    val counts = LibraryLogic.watchCounts(watchlist, query)
 
     // A deleted row takes the focus with it. This key says which row takes
     // the focus instead, so the remote never ends up on nothing.
@@ -127,7 +125,7 @@ fun LibraryScreen(
         item(key = "watch-filter") {
             ChipRow(
                 labels = listOf("Alle") +
-                    Kind.entries.mapIndexed { index, entry -> "${entry.label} (${counts[index]})" },
+                    Kind.entries.map { entry -> "${entry.label} (${counts[entry] ?: 0})" },
                 selected = filter,
                 onSelect = { filter = it },
                 focusSelected = LocalIsTv.current

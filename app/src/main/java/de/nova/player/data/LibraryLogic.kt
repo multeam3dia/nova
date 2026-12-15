@@ -54,6 +54,15 @@ object LibraryLogic {
         }
     }
 
+    /** Watchlist entries per category. [query] narrows the count like the search does. */
+    fun watchCounts(list: Map<String, WatchEntry>, query: String = ""): Map<Kind, Int> {
+        val needle = fold(query.trim())
+        return list.values
+            .filter { needle.isEmpty() || fold(it.title).contains(needle) }
+            .groupingBy { LibraryStore.kindOf(it.kind) }
+            .eachCount()
+    }
+
     /** Lower case and plain vowels, so "uber" finds "Über" and "strasse" finds "Straße". */
     private fun fold(text: String): String =
         text.lowercase(Locale.ROOT)

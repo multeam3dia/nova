@@ -126,6 +126,37 @@ class LibraryLogicTest {
     }
 
     @Test
+    fun watchlistCountsFollowSearch() {
+        fun watch(url: String, title: String, kind: Kind) = WatchEntry(
+            url = url,
+            title = title,
+            source = "FILMO",
+            kind = kind.name,
+            addedAt = 100
+        )
+        val map = mapOf(
+            "1" to watch("1", "Zebra", Kind.MOVIE),
+            "2" to watch("2", "alpha", Kind.MOVIE),
+            "3" to watch("3", "Beta", Kind.MOVIE),
+            "4" to watch("4", "Alphateam", Kind.SERIES),
+            "5" to watch("5", "Über", Kind.ANIME)
+        )
+        assertEquals(
+            mapOf(Kind.MOVIE to 3, Kind.SERIES to 1, Kind.ANIME to 1),
+            LibraryLogic.watchCounts(map)
+        )
+        assertEquals(
+            mapOf(Kind.MOVIE to 1, Kind.SERIES to 1),
+            LibraryLogic.watchCounts(map, "al")
+        )
+        assertEquals(
+            mapOf(Kind.ANIME to 1),
+            LibraryLogic.watchCounts(map, " UBER ")
+        )
+        assertTrue(LibraryLogic.watchCounts(map, "xyz").isEmpty())
+    }
+
+    @Test
     fun watchlistSortsUmlautsLikeGerman() {
         fun watch(url: String, title: String) = WatchEntry(
             url = url,
