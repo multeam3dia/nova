@@ -1,6 +1,7 @@
 package de.nova.player.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -21,6 +22,7 @@ class SettingsStore(private val context: Context) {
 
     private val keyTrack = stringPreferencesKey("track")
     private val keyHoster = stringPreferencesKey("hoster")
+    private val keyAutoplay = booleanPreferencesKey("autoplay_next")
     private val keyRepo = stringPreferencesKey("update_repo")
     private val keySearches = stringPreferencesKey("searches")
 
@@ -28,6 +30,7 @@ class SettingsStore(private val context: Context) {
         Settings(
             track = prefs[keyTrack] ?: "Deutsch",
             hoster = prefs[keyHoster] ?: "VOE",
+            autoplayNext = prefs[keyAutoplay] ?: true,
             updateRepo = prefs[keyRepo] ?: "multeam3dia/nova",
             searches = SearchHistory.decode(prefs[keySearches])
         )
@@ -39,6 +42,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setHoster(value: String) {
         context.dataStore.edit { it[keyHoster] = value }
+    }
+
+    suspend fun setAutoplayNext(value: Boolean) {
+        context.dataStore.edit { it[keyAutoplay] = value }
     }
 
     suspend fun setUpdateRepo(value: String) {

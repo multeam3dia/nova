@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,14 +49,24 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import de.nova.player.NovaApp
+import de.nova.player.core.Episode
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
 import de.nova.player.core.Stream
 import de.nova.player.data.ProgressEntry
+import de.nova.player.source.ContentSource
 import de.nova.player.source.Sources
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+
+/** The episode that plays now. Autoplay changes it without a new screen. */
+private data class NowPlaying(
+    val url: String,
+    val title: String,
+    val season: Int,
+    val number: Int
+)
 
 private sealed interface PlayState {
     data object Loading : PlayState
@@ -77,6 +88,9 @@ fun PlayerScreen(
     val context = LocalContext.current
     val app = context.applicationContext as NovaApp
     val kind = runCatching { Kind.valueOf(kindName) }.getOrDefault(Kind.ANIME)
+    val scope = rememberCoroutineScope()
+    var now by remember(pageUrl) { mutableStateOf(NowPlaying(pageUrl, title, season, number)) }
+    var advancing by remember { mutableStateOf(false) }
     var state by remember(pageUrl) { mutableStateOf<PlayState>(PlayState.Loading) }
     var attempt by remember(pageUrl) { mutableStateOf(0) }
     // The small back button and the title show at the start and after a key
@@ -105,12 +119,12 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(pageUrl, attempt) {
+    LaunchedEffect(now.url, attempt) {
         state = PlayState.Loading
         val source = Sources.of(kind)
         val settings = app.settings.flow.first()
         state = try {
-            val hosters = source.hosters(pageUrl)
+            val hosters = source.hosters(now.url)
             if (hosters.isEmpty()) {
                 PlayState.Fail("Kein Anbieter auf dieser Seite.")
             } else {
@@ -124,7 +138,7 @@ fun PlayerScreen(
                 var ready: PlayState? = null
                 for (hoster in ordered) {
                     try {
-                        val stream = source.resolve(hoster, pageUrl)
+                        val stream = source.resolve(hoster, now.url)
                         ready = PlayState.Ready(stream, hoster.name)
                         break
                     } catch (t: Throwable) {
@@ -138,9 +152,29 @@ fun PlayerScreen(
         }
     }
 
-    // Remember where the user stopped.
-    val resumeMs = remember(pageUrl) {
-        app.library.progress.value[pageUrl]?.positionMs ?: 0L
+    // Remember where the user stopped. A finished episode starts again from zero.
+    val resumeMs = remember(now.url) {
+        app.library.progress.value[now.url]
+            ?.takeIf { it.positionMs > 5000 && !it.finished }
+            ?.positionMs ?: 0L
+    }
+
+    val saveProgress = { position: Long, duration: Long, force: Boolean ->
+        val entry = ProgressEntry(
+            key = now.url,
+            title = now.title,
+            showTitle = showTitle,
+            url = now.url,
+            source = "",
+            kind = kind.name,
+            poster = poster,
+            season = now.season,
+            number = now.number,
+            positionMs = position,
+            durationMs = duration,
+            updatedAt = System.currentTimeMillis()
+        )
+        ProgressSink.save(app, entry, force)
     }
 
     // The remote back key leaves the player.
@@ -170,21 +204,29 @@ fun PlayerScreen(
                     // every key press, seek and shown controller to Compose.
                     onUserInteraction = { chrome = true },
                     onProgress = { position, duration ->
-                        val entry = ProgressEntry(
-                            key = pageUrl,
-                            title = title,
-                            showTitle = showTitle,
-                            url = pageUrl,
-                            source = "",
-                            kind = kind.name,
-                            poster = poster,
-                            season = season,
-                            number = number,
-                            positionMs = position,
-                            durationMs = duration,
-                            updatedAt = System.currentTimeMillis()
-                        )
-                        ProgressSink.save(app, entry)
+                        saveProgress(position, duration, false)
+                    },
+                    onEnded = { position, duration ->
+                        saveProgress(position, duration, true)
+                        // Autoplay starts the next episode of the same season.
+                        if (!advancing) {
+                            advancing = true
+                            scope.launch {
+                                val next = try {
+                                    val settings = app.settings.flow.first()
+                                    if (settings.autoplayNext) {
+                                        nextEpisode(Sources.of(kind), now.url, now.number)
+                                    } else null
+                                } catch (t: Throwable) {
+                                    null
+                                }
+                                if (next != null) {
+                                    now = NowPlaying(next.url, next.title, next.season, next.number)
+                                    chrome = true
+                                }
+                                advancing = false
+                            }
+                        }
                     }
                 )
             }
@@ -249,8 +291,8 @@ fun PlayerScreen(
                         tint = Color.White
                     )
                 }
-                val headline = showTitle.ifBlank { title }
-                val second = title.takeIf { it.isNotBlank() && it != headline }
+                val headline = showTitle.ifBlank { now.title }
+                val second = now.title.takeIf { it.isNotBlank() && it != headline }
                 if (headline.isNotBlank()) {
                     Column(Modifier.padding(start = 2.dp)) {
                         Text(
@@ -288,12 +330,23 @@ internal object ProgressSink {
 
     private var lastSave = 0L
 
-    fun save(app: NovaApp, entry: ProgressEntry) {
+    fun save(app: NovaApp, entry: ProgressEntry, force: Boolean = false) {
         val now = System.currentTimeMillis()
-        if (now - lastSave < 4000L) return
+        if (!force && now - lastSave < 4000L) return
         lastSave = now
         scope.launch { app.library.saveProgress(entry) }
     }
+}
+
+/** The next episode of the same season, or null at the end of the season. */
+internal suspend fun nextEpisode(source: ContentSource, pageUrl: String, number: Int): Episode? {
+    val seasonUrl = pageUrl.substringBeforeLast("/episode-", "")
+    if (seasonUrl.isBlank()) return null
+    val season = Regex("""/staffel-(\d+)""").find(seasonUrl)?.groupValues?.get(1)?.toIntOrNull()
+    return source.episodes(seasonUrl)
+        .filter { season == null || it.season == season }
+        .filter { it.number > number }
+        .minByOrNull { it.number }
 }
 
 @Composable
@@ -302,7 +355,8 @@ private fun VideoSurface(
     startMs: Long,
     onProgress: (Long, Long) -> Unit,
     onPlayingChanged: (Boolean) -> Unit = {},
-    onUserInteraction: () -> Unit = {}
+    onUserInteraction: () -> Unit = {},
+    onEnded: (Long, Long) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val player = remember(stream) {
@@ -336,6 +390,12 @@ private fun VideoSurface(
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 onPlayingChanged(isPlaying)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) {
+                    onEnded(player.currentPosition, player.duration.coerceAtLeast(0))
+                }
             }
         }
         player.addListener(listener)

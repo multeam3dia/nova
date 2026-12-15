@@ -62,6 +62,20 @@ fun SettingsScreen(store: SettingsStore) {
 
         Divider(Modifier.padding(vertical = 8.dp))
 
+        SectionTitle("Autoplay")
+        Text(
+            text = "Startet nach dem Ende einer Folge die nächste Folge der gleichen Staffel.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+        val autoplay = listOf("An", "Aus")
+        ChipRow(autoplay, if (settings.autoplayNext) 0 else 1, onSelect = {
+            scope.launch { store.setAutoplayNext(it == 0) }
+        })
+
+        Divider(Modifier.padding(vertical = 8.dp))
+
         UpdateSection(
             store = store,
             currentVersion = Updater.currentVersion(LocalContext.current)
