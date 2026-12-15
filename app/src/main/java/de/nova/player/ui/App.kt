@@ -139,9 +139,14 @@ private fun AppNavHost(
 ) {
     NavHost(navController = nav, startDestination = HOME, modifier = modifier) {
         composable(HOME) {
-            HomeScreen(app.settings) { card ->
-                nav.navigate(detailRoute(card.url, card.kind.name, card.poster))
-            }
+            HomeScreen(
+                settings = app.settings,
+                library = app.library,
+                onOpen = { card ->
+                    nav.navigate(detailRoute(card.url, card.kind.name, card.poster))
+                },
+                onPlayEpisode = { entry -> nav.navigate(playerRouteFrom(entry)) }
+            )
         }
         composable(LIBRARY) {
             LibraryScreen(

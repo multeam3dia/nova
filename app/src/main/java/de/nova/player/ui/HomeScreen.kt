@@ -1,11 +1,20 @@
 package de.nova.player.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -19,13 +28,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.nova.player.core.Card
 import de.nova.player.core.Genre
 import de.nova.player.core.Kind
 import de.nova.player.core.PopularRow
+import de.nova.player.data.LibraryLogic
+import de.nova.player.data.LibraryStore
+import de.nova.player.data.ProgressEntry
 import de.nova.player.data.Settings
 import de.nova.player.data.SettingsStore
 import de.nova.player.source.Cards
@@ -39,12 +54,18 @@ private const val GENRE = 2
 private const val SEARCH = 3
 
 @Composable
-fun HomeScreen(settings: SettingsStore, onOpen: (Card) -> Unit) {
+fun HomeScreen(
+    settings: SettingsStore,
+    library: LibraryStore,
+    onOpen: (Card) -> Unit,
+    onPlayEpisode: (ProgressEntry) -> Unit
+) {
     var kindName by rememberSaveable { mutableStateOf(Kind.MOVIE.name) }
     val kind = Kind.valueOf(kindName)
     var section by rememberSaveable { mutableStateOf(POPULAR) }
     val scope = rememberCoroutineScope()
     val prefs by settings.flow.collectAsState(initial = Settings())
+    val progress by library.progress.collectAsState()
 
     // The search state lives here, so the results stay when the user looks at
     // another section and comes back.
@@ -111,6 +132,9 @@ fun HomeScreen(settings: SettingsStore, onOpen: (Card) -> Unit) {
             selected = section,
             onSelect = { section = it }
         )
+        // The short "Weiterschauen" row sits on the landing view. So the user
+        // does not need to open "Meine Liste" to continue.
+        if (section == POPULAR) ContinueSection(progress, onPlayEpisode)
         when (section) {
             POPULAR -> PopularSection(kind, onOpen)
             ALPHABET -> AlphabetSection(kind, onOpen)
@@ -124,6 +148,84 @@ fun HomeScreen(settings: SettingsStore, onOpen: (Card) -> Unit) {
                 onSearch = { runSearch(it) },
                 onClearHistory = { scope.launch { settings.clearSearches() } },
                 onOpen = onOpen
+            )
+        }
+    }
+}
+
+/**
+ * A short horizontal row of started titles. A press on a card starts the
+ * episode or film right away. Without started titles the row takes no room.
+ */
+@Composable
+private fun ContinueSection(
+    progress: Map<String, ProgressEntry>,
+    onPlay: (ProgressEntry) -> Unit
+) {
+    val entries = remember(progress) { LibraryLogic.homeRow(progress) }
+    if (entries.isEmpty()) return
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            text = "Weiterschauen",
+            style = if (LocalIsTv.current) MaterialTheme.typography.titleMedium
+            else MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 2.dp)
+        )
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // A key keeps a card in place when a new entry comes on top, so
+            // the remote does not lose the focus on it.
+            items(entries, key = { it.key }) { entry ->
+                ContinueCard(entry = entry, onClick = { onPlay(entry) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContinueCard(entry: ProgressEntry, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .width(220.dp)
+            .focusRing(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Poster(entry.poster)
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(start = 10.dp)
+        ) {
+            Text(
+                text = entry.showTitle.ifBlank { entry.title },
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = if (entry.number > 0) "S${entry.season} · E${entry.number} · ${entry.title}"
+                else entry.title,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            LinearProgressIndicator(
+                progress = { entry.percent },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .height(3.dp),
+                color = MaterialTheme.colorScheme.primary
             )
         }
     }

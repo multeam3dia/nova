@@ -8,6 +8,9 @@ object LibraryLogic {
     /** The "Weiterschauen" section stays short, even with many started titles. */
     const val CONTINUE_LIMIT = 10
 
+    /** The home screen row is shorter than the full section in "Meine Liste". */
+    const val HOME_CONTINUE_LIMIT = 6
+
     /** Every started episode or film, newest first. */
     fun started(progress: Map<String, ProgressEntry>): List<ProgressEntry> =
         progress.values
@@ -16,6 +19,10 @@ object LibraryLogic {
 
     fun visible(progress: Map<String, ProgressEntry>, showAll: Boolean): List<ProgressEntry> =
         started(progress).let { if (showAll) it else it.take(CONTINUE_LIMIT) }
+
+    /** The short "Weiterschauen" row on the start screen, newest first. */
+    fun homeRow(progress: Map<String, ProgressEntry>): List<ProgressEntry> =
+        started(progress).take(HOME_CONTINUE_LIMIT)
 
     /** Watchlist entries of one category, or all when [kind] is null. */
     fun watchlist(list: Map<String, WatchEntry>, kind: Kind?): List<WatchEntry> =

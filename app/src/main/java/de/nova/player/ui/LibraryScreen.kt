@@ -298,7 +298,7 @@ private fun WatchRow(
 }
 
 @Composable
-private fun Poster(url: String?) {
+fun Poster(url: String?) {
     androidx.compose.foundation.layout.Box(
         modifier = Modifier
             .width(52.dp)

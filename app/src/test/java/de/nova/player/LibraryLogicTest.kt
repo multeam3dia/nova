@@ -54,6 +54,18 @@ class LibraryLogicTest {
     }
 
     @Test
+    fun homeRowStaysShort() {
+        val map = (1..9).associate { n ->
+            "e$n" to progress("e$n", 60_000, 1_440_000, n.toLong())
+        }
+        val row = LibraryLogic.homeRow(map)
+        assertEquals(LibraryLogic.HOME_CONTINUE_LIMIT, row.size)
+        assertEquals("e9", row.first().key)
+        assertTrue(row.none { it.key == "e1" })
+        assertTrue(LibraryLogic.homeRow(emptyMap()).isEmpty())
+    }
+
+    @Test
     fun watchlistSplitsByCategory() {
         fun watch(url: String, kind: Kind, addedAt: Long) = WatchEntry(
             url = url,
