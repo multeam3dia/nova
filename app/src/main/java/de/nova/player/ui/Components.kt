@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -34,6 +33,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
@@ -64,16 +65,7 @@ fun PosterCard(
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .focusRing(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            // The room under the title is part of the card. When the focus
-            // scroll puts the last row at the lower edge of the grid, the
-            // title still sits well above that edge. A TV that cuts the
-            // border of the picture then cuts nothing of the title.
-            .padding(
-                start = if (isTv) 4.dp else 2.dp,
-                top = if (isTv) 4.dp else 2.dp,
-                end = if (isTv) 4.dp else 2.dp,
-                bottom = if (isTv) 16.dp else 10.dp
-            )
+            .padding(if (isTv) 4.dp else 2.dp)
     ) {
         Box(
             modifier = Modifier
@@ -87,33 +79,42 @@ fun PosterCard(
             if (!card.poster.isNullOrBlank()) {
                 AsyncImage(
                     model = card.poster,
-                    contentDescription = card.title,
+                    contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
             }
-        }
-        // The title sits under the cover, not on it. Text over a picture is
-        // hard to read on a TV. One line and a fixed height keep every card
-        // the same size, so no row is taller than the others.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(if (isTv) 26.dp else 22.dp),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            Text(
-                text = card.title,
-                style = if (isTv) MaterialTheme.typography.bodyMedium
-                else MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            // The title sits on the cover. A strip under the cover was cut
+            // off by the focus scroll at the lower edge of the grid. Now the
+            // title is part of the picture and keeps a fixed gap to the lower
+            // edge of the card.
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 4.dp, end = 4.dp, top = 4.dp)
-            )
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color(0xE6000000))
+                        )
+                    )
+                    .padding(
+                        start = 8.dp,
+                        end = 8.dp,
+                        top = if (isTv) 24.dp else 18.dp,
+                        bottom = if (isTv) 14.dp else 10.dp
+                    )
+            ) {
+                Text(
+                    text = card.title,
+                    style = if (isTv) MaterialTheme.typography.bodyMedium
+                    else MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }
