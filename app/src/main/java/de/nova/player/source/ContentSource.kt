@@ -110,10 +110,14 @@ internal object Cards {
             if (title.isBlank()) title = a.attr("title").trim()
             if (title.isBlank()) {
                 title = a.selectFirst(
-                    ".movie-poster-grid-card__title, .v2-poster__title, .show-title, h6, h3"
+                    ".popular-spotlight-card__title, .movie-poster-grid-card__title, .v2-poster__title, .show-title, h6, h3"
                 )?.text()?.trim().orEmpty()
             }
-            if (title.isBlank()) title = a.text().trim()
+            if (title.isBlank()) {
+                // Drop genre badges first, so the fallback text is the title only.
+                val clean = a.clone().also { it.select(".swiper-card-badge, .label-container").remove() }
+                title = clean.text().trim()
+            }
             if (title.isBlank()) continue
             val poster = poster(img)?.let { Net.absolute(base, it) }
             val note = a.selectFirst(".v2-poster__sub, .show-genre")?.text()?.trim()

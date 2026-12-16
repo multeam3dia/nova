@@ -173,6 +173,19 @@ class SourceParsingTest {
     }
 
     @Test
+    fun filmoSearchTitlesHaveNoGenre() = runBlocking {
+        val titles = FilmoSource().search("heat").map { it.title }
+        assertEquals("Kokuho - Meister des Kabuki", titles.first())
+        assertTrue("Sheila missing: $titles", titles.contains("Sheila"))
+        assertTrue("film list missing: $titles", titles.contains("Mr. Bill Goes to Washington"))
+        val genres = listOf("Drama", "Komödie", "Krimi", "Animation", "Dokumentarfilm")
+        assertTrue(
+            "genre in title: $titles",
+            titles.none { title -> genres.any { g -> title.startsWith("$g ") } }
+        )
+    }
+
+    @Test
     fun filmoHostersReadChips() = runBlocking {
         val hosters = FilmoSource().hosters("https://filmo.to/movies/bad-day")
         assertTrue("no hosters", hosters.isNotEmpty())
