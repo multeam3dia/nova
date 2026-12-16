@@ -398,7 +398,7 @@ private fun Header(
                             contentDescription = null
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(if (saved) "Gemerkt" else "Merken")
+                        Text(if (saved) "In Favoriten" else "Favoriten")
                     }
                 }
             }

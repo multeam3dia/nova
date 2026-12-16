@@ -183,7 +183,7 @@ fun HomeScreen(
         )
         // The short "Weiterschauen" row sits on the landing view. So the user
         // does not need to open "Meine Liste" to continue.
-        if (section == POPULAR) ContinueSection(progress, onPlayEpisode)
+        if (section == POPULAR) ContinueSection(progress, kind, onPlayEpisode)
         when (section) {
             POPULAR -> PopularSection(kind, onOpen)
             ALPHABET -> AlphabetSection(kind, onOpen)
@@ -259,9 +259,10 @@ private fun UpdateBanner(
 @Composable
 private fun ContinueSection(
     progress: Map<String, ProgressEntry>,
+    kind: Kind,
     onPlay: (ProgressEntry) -> Unit
 ) {
-    val entries = remember(progress) { LibraryLogic.homeRow(progress) }
+    val entries = remember(progress, kind) { LibraryLogic.homeRow(progress, kind) }
     if (entries.isEmpty()) return
     Column(Modifier.fillMaxWidth()) {
         Text(
@@ -356,7 +357,19 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
         rows = try {
             val found = source.popularRows()
             // Without groups the whole page is one list.
-            Load.Ok(if (found.isEmpty()) listOf(PopularRow("Beliebt", source.popular())) else found)
+            val loaded = if (found.isEmpty()) {
+                listOf(PopularRow("Beliebt", source.popular()))
+            } else found
+            // Series and anime open on the current most watched group. Only
+            // the covers of one group load at once, so the focus lands there.
+            if (kind != Kind.MOVIE) {
+                val nonEmpty = loaded.filter { it.cards.isNotEmpty() }
+                val preferred = nonEmpty.indexOfFirst {
+                    it.name.contains("Meistgesehen", ignoreCase = true)
+                }
+                if (preferred >= 0) selected = preferred
+            }
+            Load.Ok(loaded)
         } catch (t: Throwable) {
             Diagnose.record("Beliebt", t)
             Load.Fail(Errors.message(t))
@@ -373,12 +386,15 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
             } else {
                 val index = selected.coerceIn(0, groups.lastIndex)
                 val group = groups[index]
+                val startOnMostWatched = LocalIsTv.current && kind != Kind.MOVIE &&
+                    groups.any { it.name.contains("Meistgesehen", ignoreCase = true) }
                 Column(Modifier.fillMaxSize()) {
                     if (groups.size > 1) {
                         ChipRow(
                             labels = groups.map { it.name },
                             selected = index,
-                            onSelect = { selected = it }
+                            onSelect = { selected = it },
+                            focusSelected = startOnMostWatched
                         )
                     }
                     Box(Modifier.weight(1f)) {
@@ -447,6 +463,8 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
     var page by remember(kind, letter) { mutableStateOf(1) }
     var state by remember(kind, letter) { mutableStateOf<Load<Unit>>(Load.Loading) }
     var more by remember(kind, letter) { mutableStateOf(false) }
+    var allLoaded by remember(kind, letter) { mutableStateOf(false) }
+    var loadingAll by remember(kind, letter) { mutableStateOf(false) }
     var filter by rememberSaveable(kind, letter) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
@@ -454,7 +472,14 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
         if (target == 1) state = Load.Loading else more = true
         try {
             val next = source.byLetter(letter, target)
-            items = if (target == 1) next else items + next
+            if (target == 1) {
+                items = next
+                allLoaded = next.isEmpty()
+            } else if (next.isEmpty()) {
+                allLoaded = true
+            } else {
+                items = (items + next).distinctBy { it.url }
+            }
             page = target
             state = Load.Ok(Unit)
         } catch (t: Throwable) {
@@ -473,6 +498,38 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
     LaunchedEffect(kind, letter) {
         filter = ""
         load(1)
+    }
+
+    // A typed filter looks at the whole letter, not only at the pages loaded
+    // so far. So the rest of the letter loads page by page while the user types.
+    LaunchedEffect(kind, letter, filter.isNotBlank(), state is Load.Ok) {
+        if (filter.isBlank() || state !is Load.Ok || allLoaded || loadingAll) {
+            return@LaunchedEffect
+        }
+        loadingAll = true
+        try {
+            val last = page + 200
+            var next = page + 1
+            while (!allLoaded && next <= last) {
+                val got = try {
+                    source.byLetter(letter, next)
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    Diagnose.record("A-Z", t)
+                    break
+                }
+                if (got.isEmpty()) {
+                    allLoaded = true
+                    break
+                }
+                items = (items + got).distinctBy { it.url }
+                page = next
+                next += 1
+            }
+        } finally {
+            loadingAll = false
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -496,25 +553,28 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
                 // the bottom.
                 .padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 8.dp)
         )
-        val shown = if (filter.isBlank()) items
-        else items.filter { it.title.contains(filter, ignoreCase = true) }
+        val needle = filter.trim()
+        val shown = if (needle.isEmpty()) items
+        else items.filter { it.title.contains(needle, ignoreCase = true) }
         Box(Modifier.weight(1f)) {
             when (val s = state) {
                 is Load.Loading, Load.Idle -> LoadingBox()
                 is Load.Fail -> ErrorBox(s.message) { scope.launch { load(1) } }
-                is Load.Ok -> if (shown.isEmpty()) {
-                    EmptyBox("Unter „${Letters.label(letter)}“ steht nichts.")
-                } else {
-                    PosterGrid(
+                is Load.Ok -> when {
+                    shown.isEmpty() && (loadingAll || more) -> LoadingBox()
+                    shown.isEmpty() -> EmptyBox("Unter „${Letters.label(letter)}“ steht nichts.")
+                    else -> PosterGrid(
                         cards = shown,
                         onOpen = onOpen,
                         footer = {
-                            LoadMoreButton(
-                                if (more) "Wird geladen …"
-                                else "Mehr laden (${shown.size})"
-                            ) {
-                                if (more) return@LoadMoreButton
-                                scope.launch { load(page + 1) }
+                            if (!allLoaded) {
+                                LoadMoreButton(
+                                    if (more || loadingAll) "Wird geladen …"
+                                    else "Mehr laden (${shown.size})"
+                                ) {
+                                    if (more || loadingAll) return@LoadMoreButton
+                                    scope.launch { load(page + 1) }
+                                }
                             }
                         }
                     )

@@ -175,7 +175,7 @@ fun SettingsScreen(
 
         SectionTitle("Neue Folgen")
         Text(
-            text = "Prüft die Merkliste auf neue Folgen. Beim App-Start wird immer " +
+            text = "Prüft die Favoritenliste auf neue Folgen. Beim App-Start wird immer " +
                 "einmal geprüft, unabhängig von dieser Einstellung.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -195,7 +195,7 @@ fun SettingsScreen(
             Text(
                 text = "Im Hintergrund prüft die App regelmäßig mit " +
                     "Internetverbindung. Das kann auf dem Handy etwas Akku kosten. " +
-                    "Mehr Titel in der Merkliste brauchen mehr Daten. " +
+                    "Mehr Titel in der Favoritenliste brauchen mehr Daten. " +
                     "Ein größerer Abstand spart Akku und Daten.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -264,7 +264,7 @@ fun SettingsScreen(
 
         SectionTitle("Profile")
         Text(
-            text = "Jedes Profil hat eine eigene Merkliste und einen eigenen Fortschritt. " +
+            text = "Jedes Profil hat eine eigene Favoritenliste und einen eigenen Fortschritt. " +
                 "Der Umschalter gilt sofort für die ganze App.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -327,7 +327,7 @@ fun SettingsScreen(
 
         SectionTitle("Sicherung")
         Text(
-            text = "Erstellt eine Datei mit Merkliste und Fortschritt des Profils " +
+            text = "Erstellt eine Datei mit Favoritenliste und Fortschritt des Profils " +
                 "„${Profiles.label(settings.profile)}“. Beim Einlesen werden die " +
                 "Einträge der Datei zu diesem Profil hinzugefügt.",
             style = MaterialTheme.typography.bodySmall,
@@ -367,7 +367,7 @@ fun SettingsScreen(
                         backupNote = "Die Datei ist keine gültige Sicherung."
                     } else {
                         val (progress, watchlist) = library.importBackup(backup)
-                        backupNote = "Übernommen: $progress Fortschritte und $watchlist gemerkte Titel."
+                        backupNote = "Übernommen: $progress Fortschritte und $watchlist Titel in der Favoritenliste."
                     }
                 }
             }
@@ -414,7 +414,7 @@ fun SettingsScreen(
 
         Divider(Modifier.padding(vertical = 8.dp))
 
-        Box(Modifier.bringIntoViewRequester(updateAnchor)) {
+        Column(Modifier.bringIntoViewRequester(updateAnchor)) {
             UpdateSection(
                 store = store,
                 currentVersion = Updater.currentVersion(LocalContext.current),
@@ -432,7 +432,7 @@ fun SettingsScreen(
         Text(
             text = "Nova zeigt drei Kataloge: Filme, Serien und Anime. " +
                 "Alle Angaben kommen aus öffentlich abrufbaren Seiten. " +
-                "Die App speichert nur Fortschritt und Merkliste auf diesem Gerät.",
+                "Die App speichert nur Fortschritt und Favoritenliste auf diesem Gerät.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier

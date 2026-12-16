@@ -26,9 +26,14 @@ object LibraryLogic {
     fun visible(progress: Map<String, ProgressEntry>, showAll: Boolean): List<ProgressEntry> =
         started(progress).let { if (showAll) it else it.take(CONTINUE_LIMIT) }
 
-    /** The short "Weiterschauen" row on the start screen, newest first. */
-    fun homeRow(progress: Map<String, ProgressEntry>): List<ProgressEntry> =
-        started(progress).take(HOME_CONTINUE_LIMIT)
+    /**
+     * The short "Weiterschauen" row on the start screen, newest first.
+     * With [kind] set, only titles of that category are shown.
+     */
+    fun homeRow(progress: Map<String, ProgressEntry>, kind: Kind? = null): List<ProgressEntry> =
+        started(progress)
+            .filter { kind == null || LibraryStore.kindOf(it.kind) == kind }
+            .take(HOME_CONTINUE_LIMIT)
 
     /**
      * Watchlist entries of one category, or all when [kind] is null.

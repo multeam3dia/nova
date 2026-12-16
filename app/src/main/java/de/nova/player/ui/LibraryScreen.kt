@@ -119,7 +119,7 @@ fun LibraryScreen(
         item(key = "watch-title") {
             ChipRow(
                 labels = listOf(
-                    "Merkliste",
+                    "Favoritenliste",
                     if (newRows.isNotEmpty()) "Neue Folgen (${newRows.size})"
                     else "Neue Folgen"
                 ),
@@ -156,7 +156,7 @@ fun LibraryScreen(
                 TvTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = "In der Merkliste suchen",
+                    label = "In der Favoritenliste suchen",
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
@@ -183,7 +183,7 @@ fun LibraryScreen(
                         modifier = Modifier.padding(start = 14.dp, top = 4.dp, bottom = 2.dp)
                     )
                     ChipRow(
-                        labels = listOf("Zuletzt gemerkt", "Titel A–Z"),
+                        labels = listOf("Zuletzt hinzugefügt", "Titel A–Z"),
                         selected = if (byTitle) 1 else 0,
                         onSelect = { byTitle = it == 1 },
                         markSelected = true
@@ -196,9 +196,9 @@ fun LibraryScreen(
                 Text(
                     text = when {
                         watchlist.isEmpty() ->
-                            "Noch nichts gemerkt. Nutze das Lesezeichen auf einer Detailseite."
+                            "Noch nichts in der Favoritenliste. Nutze den Favoriten-Knopf auf einer Detailseite."
                         query.isNotBlank() -> "Kein Treffer für „${query.trim()}“."
-                        else -> "In dieser Kategorie ist nichts gemerkt."
+                        else -> "In dieser Kategorie ist nichts in der Favoritenliste."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -410,7 +410,7 @@ private fun WatchRow(
         ) {
             Icon(
                 Icons.Default.Delete,
-                contentDescription = "Aus der Merkliste entfernen",
+                contentDescription = "Aus der Favoritenliste entfernen",
                 tint = MaterialTheme.colorScheme.error,
                 modifier = Modifier.size(28.dp)
             )
