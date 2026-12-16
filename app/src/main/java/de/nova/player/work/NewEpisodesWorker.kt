@@ -11,8 +11,8 @@ import androidx.work.WorkerParameters
 import de.nova.player.NovaApp
 import de.nova.player.data.CheckInterval
 import de.nova.player.data.CheckMode
+import de.nova.player.data.NewEpisodesLogic
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.TimeUnit
 
 /** The background service that checks the watchlist for new episodes. */
@@ -31,12 +31,18 @@ class NewEpisodesWorker(
         for (profile in settings.profiles) {
             runCatching {
                 val library = app.libraryFor(profile)
-                // The watchlist comes from the database. Wait for the first read.
-                withTimeoutOrNull(15_000) { library.loaded.first { it } }
-                app.runCheck(profile)
+                // The watchlist comes from the database. Skip the check when it
+                // is not loaded in time, because prune would drop all entries.
+                NewEpisodesLogic.afterLoaded(library.loaded, LOAD_TIMEOUT_MS) {
+                    app.runCheck(profile)
+                }
             }
         }
         return Result.success()
+    }
+
+    companion object {
+        const val LOAD_TIMEOUT_MS = 15_000L
     }
 }
 

@@ -1,9 +1,22 @@
 package de.nova.player.data
 
 import de.nova.player.core.Episode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Pure helpers for the check against new episodes. A unit test can check them. */
 object NewEpisodesLogic {
+
+    /**
+     * Runs [block] only after [loaded] reports true, within [timeoutMs].
+     * Returns null when the timeout passes first, so the caller skips the check
+     * and never works on an empty watchlist.
+     */
+    suspend fun <T> afterLoaded(loaded: Flow<Boolean>, timeoutMs: Long, block: suspend () -> T): T? {
+        val ready = withTimeoutOrNull(timeoutMs) { loaded.first { it } } == true
+        return if (ready) block() else null
+    }
 
     /**
      * Episodes of [fresh] that were not in the [saved] list yet.

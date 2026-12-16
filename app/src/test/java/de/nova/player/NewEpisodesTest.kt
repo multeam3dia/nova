@@ -13,6 +13,7 @@ import de.nova.player.data.NewEpisodesChecker
 import de.nova.player.data.NewEpisodesLogic
 import de.nova.player.data.NewEpisodesStore
 import de.nova.player.data.WatchEntry
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -67,6 +68,26 @@ class NewEpisodesTest {
         assertEquals(3, NewEpisodesLogic.seasonOf(listOf(episode(1, 3), episode(2, 2)), 1))
         assertEquals(2, NewEpisodesLogic.seasonOf(listOf(Episode("x", "x", 1, 0)), 2))
         assertNull(NewEpisodesLogic.seasonOf(listOf(Episode("x", "x", 1, 0)), null))
+    }
+
+    @Test
+    fun aCheckIsSkippedWhenTheWatchlistIsNotLoaded() = runBlocking {
+        var calls = 0
+        val notLoaded = MutableStateFlow(false)
+        val skipped = NewEpisodesLogic.afterLoaded(notLoaded, 50L) {
+            calls += 1
+            1
+        }
+        assertNull(skipped)
+        assertEquals(0, calls)
+
+        val loaded = MutableStateFlow(true)
+        val ran = NewEpisodesLogic.afterLoaded(loaded, 50L) {
+            calls += 1
+            7
+        }
+        assertEquals(7, ran)
+        assertEquals(1, calls)
     }
 
     @Test

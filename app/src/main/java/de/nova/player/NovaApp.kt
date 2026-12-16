@@ -93,7 +93,11 @@ class NovaApp : Application() {
      * at a time, because the background service and the app can both ask.
      */
     suspend fun runCheck(profile: String): Int = checkLock.withLock {
-        val watchlist = libraryFor(profile).watchlist.value.values
+        val library = libraryFor(profile)
+        // Without a loaded watchlist prune would delete all entries. Skip the
+        // check and do not set the time of the last check.
+        if (!library.loaded.value) return@withLock 0
+        val watchlist = library.watchlist.value.values
         val changed = NewEpisodesChecker.check(
             profile = profile,
             watchlist = watchlist,
