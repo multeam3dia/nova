@@ -43,7 +43,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,6 +61,18 @@ sealed interface Load<out T> {
     data class Ok<T>(val value: T) : Load<T>
     data class Fail(val message: String) : Load<Nothing>
 }
+
+// Shared by PosterCard and PosterGrid, so the measured title height matches
+// the real card and the reserve never drifts.
+private val GRID_TOP_PADDING = 12.dp
+private val CARD_PADDING_TV = 4.dp
+private val CARD_PADDING_PHONE = 2.dp
+private val TITLE_TOP_PADDING = 4.dp
+
+@Composable
+private fun posterTitleStyle(): TextStyle =
+    if (LocalIsTv.current) MaterialTheme.typography.bodyMedium
+    else MaterialTheme.typography.bodySmall
 
 @Composable
 fun PosterCard(
@@ -73,7 +89,7 @@ fun PosterCard(
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .focusRing(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(if (isTv) 4.dp else 2.dp)
+            .padding(if (isTv) CARD_PADDING_TV else CARD_PADDING_PHONE)
     ) {
         Box(
             modifier = Modifier
@@ -106,20 +122,18 @@ fun PosterCard(
                 )
             }
         }
-        // The title sits under the cover again. With the smaller covers and
-        // the own focus scroll the whole card fits the window, so nothing is
-        // cut off at the lower edge.
+        // The title sits under the cover. PosterGrid narrows the card when the
+        // window is short, so the title stays complete at the lower edge.
         Text(
             text = card.title,
-            style = if (isTv) MaterialTheme.typography.bodyMedium
-            else MaterialTheme.typography.bodySmall,
+            style = posterTitleStyle(),
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 0.dp)
+                .padding(start = 4.dp, end = 4.dp, top = TITLE_TOP_PADDING, bottom = 0.dp)
         )
     }
 }
@@ -135,6 +149,22 @@ fun PosterGrid(
     showKind: Boolean = false
 ) {
     val isTv = LocalIsTv.current
+    val textDensity = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val titleStyle = posterTitleStyle().copy(fontWeight = FontWeight.SemiBold)
+    // The title line grows with the Fire TV font size, so measure it instead of
+    // assuming a fixed height. TextMeasurer uses the current font scale.
+    val titleHeight = remember(titleStyle, textDensity) {
+        with(textDensity) {
+            textMeasurer.measure(
+                text = AnnotatedString("Ag"),
+                style = titleStyle,
+                maxLines = 1,
+                softWrap = false,
+                density = textDensity
+            ).size.height.toDp()
+        }
+    }
     val firstFocus = remember { FocusRequester() }
     // A title twice in one list would break the keys of the items.
     val items = remember(cards) { cards.distinctBy { it.url } }
@@ -153,22 +183,25 @@ fun PosterGrid(
         // A card must fit the window together with its title. On a TV the grid
         // gets shorter when the "Weiterschauen" row is above it. The columns
         // stay 5 and the poster keeps its 7:10 shape, but a card may get a
-        // little narrower when the height is small. 52 dp is the room above
-        // and below the poster: top padding, card padding and the title line.
-        val reserve = if (isTv) 52.dp else 46.dp
+        // little narrower when the height is small. The reserve is the room
+        // above and below the poster: grid top padding, card padding, title
+        // gap and the measured title line. 1 dp covers pixel rounding.
+        val cardPadding = if (isTv) CARD_PADDING_TV else CARD_PADDING_PHONE
+        val reserve = GRID_TOP_PADDING + cardPadding * 2 + TITLE_TOP_PADDING + titleHeight + 1.dp
         val fitWidth = if (isTv && constraints.hasBoundedHeight) {
             ((maxHeight - reserve) * 0.7f).coerceAtLeast(96.dp)
         } else null
         LazyVerticalGrid(
             modifier = Modifier.fillMaxSize(),
-            // On a TV 5 columns per row: the card is about 257 dp tall with
-            // the title. 4 columns would be too tall and cut the title again.
+            // On a TV 5 columns per row: the card is about 267 dp tall with
+            // the title at font scale 1.0. 4 columns would be too tall and cut
+            // the title again.
             columns = GridCells.Adaptive(if (isTv) 150.dp else 108.dp),
             // Room at the bottom, so the last row stays clear of the screen edge
             // and of the bottom bar on a phone.
             contentPadding = PaddingValues(
                 start = if (isTv) 8.dp else 10.dp,
-                top = 12.dp,
+                top = GRID_TOP_PADDING,
                 end = if (isTv) 8.dp else 10.dp,
                 bottom = if (isTv) 40.dp else 72.dp
             ),

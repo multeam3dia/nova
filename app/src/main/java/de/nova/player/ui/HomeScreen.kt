@@ -51,12 +51,17 @@ import de.nova.player.source.Letters
 import de.nova.player.source.Sources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 private const val POPULAR = 0
 private const val ALPHABET = 1
 private const val GENRE = 2
 private const val SEARCH = 3
+
+// Pages one press on "Mehr laden" fetches at most.
+private const val POPULAR_MORE_PAGES = 6
+private const val MORE_PAGES = 3
 
 @Composable
 fun HomeScreen(
@@ -298,6 +303,12 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
     var page by remember(kind, selected) { mutableStateOf(0) }
     var loadingMore by remember(kind, selected) { mutableStateOf(false) }
     var moreDone by remember(kind, selected) { mutableStateOf(false) }
+    // Not keyed by kind: a job of the old category must still be found and
+    // cancelled when the category changes.
+    var moreJob by remember { mutableStateOf<Job?>(null) }
+    // Also not keyed by kind: each run and each group or category change gets
+    // a new number. A run with an old number must not write state.
+    var runId by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(kind, attempt) {
@@ -319,10 +330,21 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
                 if (preferred >= 0) selected = preferred
             }
             Load.Ok(loaded)
+        } catch (c: CancellationException) {
+            throw c
         } catch (t: Throwable) {
+            ensureActive()
             Diagnose.record("Beliebt", t)
             Load.Fail(Errors.message(t))
         }
+    }
+
+    // A running "Mehr laden" belongs to the old group or category. It stops
+    // here, so it fetches no more pages in the background.
+    LaunchedEffect(kind, selected) {
+        moreJob?.cancel()
+        moreJob = null
+        runId++
     }
 
     when (val s = rows) {
@@ -342,7 +364,16 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
                         ChipRow(
                             labels = groups.map { it.name },
                             selected = index,
-                            onSelect = { selected = it },
+                            onSelect = { next ->
+                                if (next != selected) {
+                                    // Stop a running "Mehr laden" right away. The
+                                    // effect below stays as a backup.
+                                    moreJob?.cancel()
+                                    moreJob = null
+                                    runId++
+                                    selected = next
+                                }
+                            },
                             focusSelected = startOnMostWatched
                         )
                     }
@@ -359,34 +390,59 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
                                         if (loadingMore) "Wird geladen …" else "Mehr laden"
                                     ) {
                                         if (loadingMore) return@LoadMoreButton
+                                        moreJob?.cancel()
+                                        moreJob = null
+                                        val run = ++runId
                                         loadingMore = true
-                                        scope.launch {
-                                            // The block shows only the first few covers of
-                                            // the full list. Page 1 holds the rest of that
-                                            // first batch, so it comes first. When page 1
-                                            // is known already, the next page follows in
-                                            // the same press.
-                                            var next = page
-                                            var added = emptyList<Card>()
-                                            while (added.isEmpty() && next < page + 3) {
-                                                next += 1
-                                                val fetched = runCatching {
-                                                    source.popularPage(group, next)
-                                                }.getOrDefault(emptyList())
-                                                if (fetched.isEmpty()) break
-                                                added = Cards.newOnly(
-                                                    group.cards + extra,
-                                                    fetched
-                                                )
+                                        moreJob = scope.launch {
+                                            try {
+                                                // The block shows only the first few covers of
+                                                // the full list. Page 1 holds the rest of that
+                                                // first batch, so it comes first. When page 1
+                                                // is known already, the next pages follow in
+                                                // the same press, up to six pages.
+                                                var next = page
+                                                val limit = page + POPULAR_MORE_PAGES
+                                                var added = emptyList<Card>()
+                                                var emptyPage = false
+                                                while (added.isEmpty() && next < limit) {
+                                                    if (run != runId) return@launch
+                                                    next += 1
+                                                    val fetched = try {
+                                                        source.popularPage(group, next)
+                                                    } catch (c: CancellationException) {
+                                                        throw c
+                                                    } catch (t: Throwable) {
+                                                        if (run == runId) {
+                                                            Diagnose.record("Beliebt", t)
+                                                        }
+                                                        break
+                                                    }
+                                                    if (run != runId) return@launch
+                                                    if (fetched.isEmpty()) {
+                                                        emptyPage = true
+                                                        break
+                                                    }
+                                                    page = next
+                                                    added = Cards.newOnly(
+                                                        group.cards + extra,
+                                                        fetched
+                                                    )
+                                                }
+                                                if (run != runId) return@launch
+                                                if (added.isNotEmpty()) {
+                                                    extra = extra + added
+                                                } else if (emptyPage) {
+                                                    // Only a truly empty page ends the list.
+                                                    // Pages with only known titles do not.
+                                                    moreDone = true
+                                                }
+                                            } finally {
+                                                if (run == runId) {
+                                                    loadingMore = false
+                                                    moreJob = null
+                                                }
                                             }
-                                            if (added.isEmpty()) {
-                                                moreDone = true
-                                            } else {
-                                                page = next
-                                                extra = (extra + added)
-                                                    .distinctBy { it.url }
-                                            }
-                                            loadingMore = false
                                         }
                                     }
                                 }
@@ -415,59 +471,101 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
     var allLoaded by remember(kind, letter) { mutableStateOf(false) }
     var loadingAll by remember(kind, letter) { mutableStateOf(false) }
     var filter by rememberSaveable(kind, letter) { mutableStateOf("") }
+    // Not keyed by kind: a job of the old category must still be found and
+    // cancelled when the category changes.
+    var moreJob by remember { mutableStateOf<Job?>(null) }
+    // Also not keyed by kind: each run and each letter or category change gets
+    // a new number. A run with an old number must not write state.
+    var runId by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
 
-    suspend fun load(target: Int) {
-        if (target == 1) state = Load.Loading else more = true
+    suspend fun loadFirst(run: Int) {
+        if (run != runId) return
+        state = Load.Loading
         try {
-            val next = source.byLetter(letter, target)
-            if (target == 1) {
-                items = next
-                allLoaded = next.isEmpty()
-            } else if (next.isEmpty()) {
-                allLoaded = true
-            } else {
-                items = (items + next).distinctBy { it.url }
-            }
-            page = target
+            val next = source.byLetter(letter, 1)
+            if (run != runId) return
+            items = next
+            allLoaded = next.isEmpty()
+            page = 1
             state = Load.Ok(Unit)
+        } catch (c: CancellationException) {
+            throw c
         } catch (t: Throwable) {
-            // A title that cannot load further keeps its covers on screen. The
-            // "Mehr laden" button stays, so the remote keeps its focus and can
-            // simply press again.
-            if (target == 1) {
+            if (run == runId) {
                 Diagnose.record("A-Z", t)
                 state = Load.Fail(Errors.message(t))
             }
-        } finally {
-            more = false
         }
     }
 
-    LaunchedEffect(kind, letter) {
-        filter = ""
-        load(1)
-    }
-
-    // A typed filter looks at the whole letter, not only at the pages loaded
-    // so far. So the rest of the letter loads page by page while the user types.
-    LaunchedEffect(kind, letter, filter.isNotBlank(), state is Load.Ok) {
-        if (filter.isBlank() || state !is Load.Ok || allLoaded || loadingAll) {
-            return@LaunchedEffect
-        }
-        loadingAll = true
+    // One press on "Mehr laden" fetches up to MORE_PAGES pages in a row. The
+    // button shows "Wird geladen …" for the whole run.
+    suspend fun loadMorePages(from: Int, run: Int) {
         try {
-            val last = page + 200
-            var next = page + 1
-            while (!allLoaded && next <= last) {
+            var next = from
+            var loaded = 0
+            while (loaded < MORE_PAGES && !allLoaded) {
+                if (run != runId) return
                 val got = try {
                     source.byLetter(letter, next)
                 } catch (c: CancellationException) {
                     throw c
                 } catch (t: Throwable) {
-                    Diagnose.record("A-Z", t)
+                    if (run == runId) Diagnose.record("A-Z", t)
                     break
                 }
+                if (run != runId) return
+                if (got.isEmpty()) {
+                    allLoaded = true
+                    break
+                }
+                items = (items + got).distinctBy { it.url }
+                page = next
+                next += 1
+                loaded += 1
+            }
+        } finally {
+            if (run == runId) {
+                more = false
+                moreJob = null
+            }
+        }
+    }
+
+    LaunchedEffect(kind, letter) {
+        // A running "Mehr laden" belongs to the old letter or category. It
+        // stops here, so it fetches no more pages in the background.
+        moreJob?.cancel()
+        moreJob = null
+        val run = ++runId
+        filter = ""
+        loadFirst(run)
+    }
+
+    // A typed filter looks at the whole letter, not only at the pages loaded
+    // so far. So the rest of the letter loads page by page while the user types.
+    // A running "Mehr laden" finishes first; then this effect starts again.
+    LaunchedEffect(kind, letter, filter.isNotBlank(), state is Load.Ok, more) {
+        if (filter.isBlank() || state !is Load.Ok || allLoaded || more) {
+            return@LaunchedEffect
+        }
+        val run = ++runId
+        loadingAll = true
+        try {
+            val last = page + 200
+            var next = page + 1
+            while (!allLoaded && next <= last) {
+                if (run != runId) return@LaunchedEffect
+                val got = try {
+                    source.byLetter(letter, next)
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    if (run == runId) Diagnose.record("A-Z", t)
+                    break
+                }
+                if (run != runId) return@LaunchedEffect
                 if (got.isEmpty()) {
                     allLoaded = true
                     break
@@ -477,7 +575,7 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
                 next += 1
             }
         } finally {
-            loadingAll = false
+            if (run == runId) loadingAll = false
         }
     }
 
@@ -487,7 +585,14 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
             selected = Letters.all.indexOf(letter),
             onSelect = { index ->
                 val next = Letters.all[index]
-                if (next != letter) letter = next
+                if (next != letter) {
+                    // Stop a running "Mehr laden" right away. The effect below
+                    // stays as a backup.
+                    moreJob?.cancel()
+                    moreJob = null
+                    runId++
+                    letter = next
+                }
             }
         )
         // The keyboard opens only after OK on the field, also on a TV.
@@ -508,7 +613,18 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
         Box(Modifier.weight(1f)) {
             when (val s = state) {
                 is Load.Loading, Load.Idle -> LoadingBox()
-                is Load.Fail -> ErrorBox(s.message) { scope.launch { load(1) } }
+                is Load.Fail -> ErrorBox(s.message) {
+                    moreJob?.cancel()
+                    moreJob = null
+                    val run = ++runId
+                    moreJob = scope.launch {
+                        try {
+                            loadFirst(run)
+                        } finally {
+                            if (run == runId) moreJob = null
+                        }
+                    }
+                }
                 is Load.Ok -> when {
                     shown.isEmpty() && (loadingAll || more) -> LoadingBox()
                     shown.isEmpty() -> EmptyBox("Unter „${Letters.label(letter)}“ steht nichts.")
@@ -522,7 +638,11 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
                                     else "Mehr laden (${shown.size})"
                                 ) {
                                     if (more || loadingAll) return@LoadMoreButton
-                                    scope.launch { load(page + 1) }
+                                    moreJob?.cancel()
+                                    moreJob = null
+                                    val run = ++runId
+                                    more = true
+                                    moreJob = scope.launch { loadMorePages(page + 1, run) }
                                 }
                             }
                         }
@@ -544,29 +664,55 @@ private fun GenreSection(kind: Kind, onOpen: (Card) -> Unit) {
     var page by remember(kind) { mutableStateOf(1) }
     var more by remember(kind) { mutableStateOf<List<Card>>(emptyList()) }
     var loadingMore by remember(kind) { mutableStateOf(false) }
+    var moreDone by remember(kind) { mutableStateOf(false) }
+    // Not keyed by kind: a job of the old category must still be found and
+    // cancelled when the category changes.
+    var moreJob by remember { mutableStateOf<Job?>(null) }
+    // Also not keyed by kind: each "Mehr laden" run and each genre change gets
+    // a new number. A run with an old number must not write state.
+    var moreRun by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(kind, genreAttempt) {
         genres = Load.Loading
         genres = try {
             Load.Ok(source.genres())
+        } catch (c: CancellationException) {
+            throw c
         } catch (t: Throwable) {
+            ensureActive()
             Diagnose.record("Genre", t)
             Load.Fail(Errors.message(t))
         }
     }
 
-    LaunchedEffect(selected, cardAttempt) {
-        val genre = selected ?: return@LaunchedEffect
-        cards = Load.Loading
+    LaunchedEffect(kind, selected, cardAttempt) {
+        // A running "Mehr laden" belongs to the old genre or category. It
+        // stops here and must not change the state of the new genre.
+        moreJob?.cancel()
+        moreJob = null
+        val run = ++moreRun
         page = 1
         more = emptyList()
-        cards = try {
+        loadingMore = false
+        moreDone = false
+        val genre = selected
+        if (genre == null) {
+            cards = Load.Idle
+            return@LaunchedEffect
+        }
+        cards = Load.Loading
+        val result = try {
             Load.Ok(source.byGenre(genre.slug, 1))
+        } catch (c: CancellationException) {
+            throw c
         } catch (t: Throwable) {
-            Diagnose.record("Genre", t)
+            if (run == moreRun) Diagnose.record("Genre", t)
             Load.Fail(Errors.message(t))
         }
+        // An old run must not write into the shared cards state of a new genre.
+        if (run != moreRun) return@LaunchedEffect
+        cards = result
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -578,6 +724,11 @@ private fun GenreSection(kind: Kind, onOpen: (Card) -> Unit) {
                 selected = g.value.indexOfFirst { it.slug == selected?.slug } + 1,
                 onSelect = { index ->
                     val next = if (index == 0) null else g.value[index - 1]
+                    // Stop a running "Mehr laden" right away. The effect below
+                    // stays as a backup.
+                    moreJob?.cancel()
+                    moreJob = null
+                    moreRun++
                     if (next?.slug == selected?.slug) cardAttempt++ else selected = next
                 }
             )
@@ -585,23 +736,61 @@ private fun GenreSection(kind: Kind, onOpen: (Card) -> Unit) {
         when (val c = cards) {
             Load.Idle -> EmptyBox("Wähle ein Genre.")
             is Load.Loading -> LoadingBox()
-            is Load.Fail -> ErrorBox(c.message) { cardAttempt++ }
+            is Load.Fail -> ErrorBox(c.message) {
+                moreJob?.cancel()
+                moreJob = null
+                moreRun++
+                cardAttempt++
+            }
             is Load.Ok -> PosterGrid(
                 cards = c.value + more,
                 onOpen = onOpen,
                 footer = {
-                    LoadMoreButton(if (loadingMore) "Wird geladen …" else "Mehr laden") {
-                        val genre = selected ?: return@LoadMoreButton
-                        if (loadingMore) return@LoadMoreButton
-                        loadingMore = true
-                        scope.launch {
-                            val next = runCatching { source.byGenre(genre.slug, page + 1) }
-                                .getOrDefault(emptyList())
-                            if (next.isNotEmpty()) {
-                                page += 1
-                                more = more + next
+                    if (!moreDone) {
+                        LoadMoreButton(if (loadingMore) "Wird geladen …" else "Mehr laden") {
+                            val genre = selected ?: return@LoadMoreButton
+                            if (loadingMore) return@LoadMoreButton
+                            moreJob?.cancel()
+                            moreJob = null
+                            val run = ++moreRun
+                            loadingMore = true
+                            val first = (cards as? Load.Ok)?.value.orEmpty()
+                            moreJob = scope.launch {
+                                try {
+                                    var next = page
+                                    var loaded = 0
+                                    while (loaded < MORE_PAGES) {
+                                        if (run != moreRun) return@launch
+                                        val got = try {
+                                            source.byGenre(genre.slug, next + 1)
+                                        } catch (c: CancellationException) {
+                                            throw c
+                                        } catch (t: Throwable) {
+                                            if (run == moreRun) {
+                                                Diagnose.record("Genre", t)
+                                            }
+                                            break
+                                        }
+                                        // The genre or the category can change
+                                        // while a page loads. Then this run ends
+                                        // without a write.
+                                        if (run != moreRun) return@launch
+                                        if (got.isEmpty()) {
+                                            moreDone = true
+                                            break
+                                        }
+                                        next += 1
+                                        page = next
+                                        more = more + Cards.newOnly(first + more, got)
+                                        loaded += 1
+                                    }
+                                } finally {
+                                    if (run == moreRun) {
+                                        loadingMore = false
+                                        moreJob = null
+                                    }
+                                }
                             }
-                            loadingMore = false
                         }
                     }
                 }
