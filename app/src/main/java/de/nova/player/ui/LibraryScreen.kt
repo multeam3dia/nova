@@ -39,6 +39,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import de.nova.player.core.Kind
@@ -497,11 +498,11 @@ private fun WatchRow(
 }
 
 @Composable
-fun Poster(url: String?) {
+fun Poster(url: String?, width: Dp = 52.dp, height: Dp = 78.dp) {
     androidx.compose.foundation.layout.Box(
         modifier = Modifier
-            .width(52.dp)
-            .height(78.dp)
+            .width(width)
+            .height(height)
             .clip(RoundedCornerShape(6.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
     ) {

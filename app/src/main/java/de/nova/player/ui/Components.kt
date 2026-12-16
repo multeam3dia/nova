@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -62,11 +64,12 @@ fun PosterCard(
     onClick: () -> Unit,
     focusRequester: FocusRequester? = null,
     /** A small label on the cover tells a film from a series and an anime. */
-    showKind: Boolean = false
+    showKind: Boolean = false,
+    modifier: Modifier = Modifier
 ) {
     val isTv = LocalIsTv.current
     Column(
-        modifier = Modifier
+        modifier = modifier
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .focusRing(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
@@ -146,38 +149,53 @@ fun PosterGrid(
 
     // The grid does the focus scroll itself. An own scroll loop ran against it
     // for 18 frames and made the covers wobble while moving the focus.
-    LazyVerticalGrid(
-        modifier = Modifier.fillMaxSize(),
-        // On a TV 5 columns per row: the card is about 257 dp tall with the
-        // title. The smallest window (search with the history row) has about
-        // 296 dp, so the card fits whole with the gap above and below. 4
-        // columns would be too tall and cut the title again.
-        columns = GridCells.Adaptive(if (isTv) 150.dp else 108.dp),
-        // Room at the bottom, so the last row stays clear of the screen edge
-        // and of the bottom bar on a phone.
-        contentPadding = PaddingValues(
-            start = if (isTv) 8.dp else 10.dp,
-            top = 12.dp,
-            end = if (isTv) 8.dp else 10.dp,
-            bottom = if (isTv) 40.dp else 72.dp
-        ),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        // A cover keeps its key when the list around it changes, so a filter
-        // or a new page never throws the focus away.
-        gridItemsIndexed(items, key = { _, card -> card.url }) { index, card ->
-            PosterCard(
-                card = card,
-                onClick = { onOpen(card) },
-                showKind = showKind,
-                focusRequester = if (focusFirst && index == 0) firstFocus else null
-            )
-        }
-        if (footer != null) {
-            // A fixed key keeps the button alive while covers arrive above it.
-            // Without it the remote loses the focus on "Mehr laden".
-            item(key = "footer", span = { GridItemSpan(maxLineSpan) }) { footer() }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // A card must fit the window together with its title. On a TV the grid
+        // gets shorter when the "Weiterschauen" row is above it. The columns
+        // stay 5 and the poster keeps its 7:10 shape, but a card may get a
+        // little narrower when the height is small. 52 dp is the room above
+        // and below the poster: top padding, card padding and the title line.
+        val reserve = if (isTv) 52.dp else 46.dp
+        val fitWidth = if (isTv && constraints.hasBoundedHeight) {
+            ((maxHeight - reserve) * 0.7f).coerceAtLeast(96.dp)
+        } else null
+        LazyVerticalGrid(
+            modifier = Modifier.fillMaxSize(),
+            // On a TV 5 columns per row: the card is about 257 dp tall with
+            // the title. 4 columns would be too tall and cut the title again.
+            columns = GridCells.Adaptive(if (isTv) 150.dp else 108.dp),
+            // Room at the bottom, so the last row stays clear of the screen edge
+            // and of the bottom bar on a phone.
+            contentPadding = PaddingValues(
+                start = if (isTv) 8.dp else 10.dp,
+                top = 12.dp,
+                end = if (isTv) 8.dp else 10.dp,
+                bottom = if (isTv) 40.dp else 72.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            // A cover keeps its key when the list around it changes, so a filter
+            // or a new page never throws the focus away.
+            gridItemsIndexed(items, key = { _, card -> card.url }) { index, card ->
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    PosterCard(
+                        card = card,
+                        onClick = { onOpen(card) },
+                        showKind = showKind,
+                        focusRequester = if (focusFirst && index == 0) firstFocus else null,
+                        modifier = if (fitWidth != null) Modifier.widthIn(max = fitWidth) else Modifier
+                    )
+                }
+            }
+            if (footer != null) {
+                // A fixed key keeps the button alive while covers arrive above it.
+                // Without it the remote loses the focus on "Mehr laden".
+                item(key = "footer", span = { GridItemSpan(maxLineSpan) }) { footer() }
+            }
         }
     }
 }

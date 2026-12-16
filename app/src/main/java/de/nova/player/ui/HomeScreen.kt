@@ -213,13 +213,14 @@ private fun ContinueSection(
     val entries = remember(progress, kind) { LibraryLogic.homeRow(progress, kind) }
     if (entries.isEmpty()) return
     Column(Modifier.fillMaxWidth()) {
+        // A flat header and compact cards keep the row short. The poster grid
+        // below needs the room, so the titles under the covers stay complete.
         Text(
             text = "Weiterschauen",
-            style = if (LocalIsTv.current) MaterialTheme.typography.titleMedium
-            else MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 2.dp)
+            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 0.dp)
         )
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
@@ -239,21 +240,21 @@ private fun ContinueSection(
 private fun ContinueCard(entry: ProgressEntry, onClick: () -> Unit) {
     Row(
         modifier = Modifier
-            .width(220.dp)
+            .width(210.dp)
             .focusRing(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(6.dp),
+            .padding(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Poster(entry.poster)
+        Poster(entry.poster, width = 44.dp, height = 66.dp)
         Column(
             Modifier
                 .weight(1f)
-                .padding(start = 10.dp)
+                .padding(start = 8.dp)
         ) {
             Text(
                 text = entry.showTitle.ifBlank { entry.title },
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
@@ -262,7 +263,7 @@ private fun ContinueCard(entry: ProgressEntry, onClick: () -> Unit) {
             Text(
                 text = if (entry.number > 0) "S${entry.season} · E${entry.number} · ${entry.title}"
                 else entry.title,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -271,7 +272,7 @@ private fun ContinueCard(entry: ProgressEntry, onClick: () -> Unit) {
                 progress = { entry.percent },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp)
+                    .padding(top = 4.dp)
                     .height(3.dp),
                 color = MaterialTheme.colorScheme.primary
             )
