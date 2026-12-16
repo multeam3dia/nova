@@ -24,7 +24,8 @@ data class Settings(
     val updateRepo: String = "multeam3dia/nova",
     val skippedVersion: String = "",
     val updateSnoozeUntil: Long = 0,
-    val searches: List<String> = emptyList(),
+    /** Search history per scope: 0 = all categories, 1..3 = the categories. */
+    val searches: Map<Int, List<String>> = emptyMap(),
     val layout: String = LayoutMode.AUTO.name,
     val newEpisodesCheck: String = CheckMode.BACKGROUND.name,
     val newEpisodesHours: Int = CheckInterval.DEFAULT_HOURS
@@ -44,7 +45,7 @@ class SettingsStore(private val context: Context) {
     private val keyRepo = stringPreferencesKey("update_repo")
     private val keySkipped = stringPreferencesKey("update_skipped")
     private val keySnooze = stringPreferencesKey("update_snooze_until")
-    private val keySearches = stringPreferencesKey("searches")
+    private fun keySearches(scope: Int) = stringPreferencesKey("searches_$scope")
     private val keyLayout = stringPreferencesKey("layout")
     private val keyCheck = stringPreferencesKey("new_episodes_check")
     private val keyCheckHours = intPreferencesKey("new_episodes_hours")
@@ -66,7 +67,10 @@ class SettingsStore(private val context: Context) {
             updateRepo = prefs[keyRepo] ?: "multeam3dia/nova",
             skippedVersion = prefs[keySkipped].orEmpty(),
             updateSnoozeUntil = prefs[keySnooze]?.toLongOrNull() ?: 0L,
-            searches = SearchHistory.decode(prefs[keySearches]),
+            searches = (0..3).mapNotNull { i ->
+                val list = SearchHistory.decode(prefs[keySearches(i)])
+                if (list.isEmpty()) null else i to list
+            }.toMap(),
             layout = LayoutMode.parse(prefs[keyLayout]).name,
             newEpisodesCheck = CheckMode.parse(prefs[keyCheck]).name,
             newEpisodesHours = CheckInterval.clamp(
@@ -140,15 +144,16 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[keySnooze] = time.toString() }
     }
 
-    suspend fun addSearch(text: String) {
+    suspend fun addSearch(scope: Int, text: String) {
         context.dataStore.edit { prefs ->
-            val old = SearchHistory.decode(prefs[keySearches])
-            prefs[keySearches] = SearchHistory.encode(SearchHistory.add(old, text))
+            val key = keySearches(scope)
+            val old = SearchHistory.decode(prefs[key])
+            prefs[key] = SearchHistory.encode(SearchHistory.add(old, text))
         }
     }
 
-    suspend fun clearSearches() {
-        context.dataStore.edit { it.remove(keySearches) }
+    suspend fun clearSearches(scope: Int) {
+        context.dataStore.edit { it.remove(keySearches(scope)) }
     }
 
     suspend fun setLayout(value: String) {

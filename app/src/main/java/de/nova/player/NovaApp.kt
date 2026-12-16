@@ -50,6 +50,12 @@ class NovaApp : Application() {
     // One writer thread keeps the files in order.
     private val cacheWriter = Executors.newSingleThreadExecutor()
     private val checkLock = Mutex()
+    private val updateLock = Mutex()
+
+    // The time of the last automatic update check. A second check right after
+    // start or resume would only waste the few requests the GitHub API allows.
+    @Volatile
+    private var updateCheckedAt = 0L
     private val startChecked = Collections.synchronizedSet(HashSet<String>())
 
     override fun onCreate() {
@@ -96,20 +102,34 @@ class NovaApp : Application() {
     }
 
     /**
-     * Checks GitHub once at app start. A skipped version and "Später" stay quiet.
+     * Checks GitHub for a newer release. The app calls this at start and then
+     * regularly while it is open. A skipped version and "Später" stay quiet.
      * The manual check in the settings always works.
      */
     fun checkUpdate() {
         scope.launch {
-            try {
-                val prefs = settings.flow.first()
-                if (System.currentTimeMillis() < prefs.updateSnoozeUntil) return@launch
-                val release = Updater.latest(prefs.updateRepo)
-                if (!Version.isNewer(release.tag, Updater.currentVersion(this@NovaApp))) return@launch
-                if (release.tag == prefs.skippedVersion) return@launch
-                _pendingUpdate.value = release
-            } catch (t: Throwable) {
-                Diagnose.record("Update-Hinweis", t)
+            updateLock.withLock {
+                if (_pendingUpdate.value != null) return@withLock
+                val now = System.currentTimeMillis()
+                if (now - updateCheckedAt < UPDATE_MIN_GAP_MS) return@withLock
+                val prefs = try {
+                    settings.flow.first()
+                } catch (t: Throwable) {
+                    Diagnose.record("Update-Hinweis", t)
+                    return@withLock
+                }
+                if (now < prefs.updateSnoozeUntil) return@withLock
+                updateCheckedAt = now
+                try {
+                    val release = Updater.latest(prefs.updateRepo)
+                    if (!Version.isNewer(release.tag, Updater.currentVersion(this@NovaApp))) {
+                        return@withLock
+                    }
+                    if (release.tag == prefs.skippedVersion) return@withLock
+                    _pendingUpdate.value = release
+                } catch (t: Throwable) {
+                    Diagnose.record("Update-Hinweis", t)
+                }
             }
         }
     }
@@ -161,5 +181,11 @@ class NovaApp : Application() {
 
     companion object {
         const val DAY_MS = 24L * 60L * 60L * 1000L
+
+        /** While the app stays open, it looks for a new release this often. */
+        const val UPDATE_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
+
+        /** No second automatic check right after start, resume or a failure. */
+        const val UPDATE_MIN_GAP_MS = 15L * 60L * 1000L
     }
 }

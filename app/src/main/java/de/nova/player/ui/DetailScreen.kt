@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -41,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -166,8 +168,20 @@ fun DetailScreen(
             is Load.Fail -> ErrorBox(s.message) { attempt++ }
             is Load.Ok -> {
                 val d = s.value
-                LazyColumn(Modifier.fillMaxSize()) {
-                    item(key = "header") { Header(d, posterFallback, library, resume, onPlay) }
+                val listState = rememberLazyListState()
+                // A focus jump up from the episodes scrolls right to the top,
+                // so the cover is fully visible again, not only the first button.
+                val toTop: () -> Unit = {
+                    if (listState.firstVisibleItemIndex > 0 ||
+                        listState.firstVisibleItemScrollOffset > 0
+                    ) {
+                        scope.launch { listState.scrollToItem(0) }
+                    }
+                }
+                LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                    item(key = "header") {
+                        Header(d, posterFallback, library, resume, onPlay, onFocus = toTop)
+                    }
                     if (!d.single && d.seasons.isNotEmpty()) {
                         item(key = "seasons") {
                             ChipRow(
@@ -267,7 +281,8 @@ private fun Header(
     posterFallback: String?,
     library: LibraryStore,
     resume: ProgressEntry?,
-    onPlay: (Details, Episode) -> Unit
+    onPlay: (Details, Episode) -> Unit,
+    onFocus: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     // The watchlist is a flow, so the button changes colour right away.
@@ -279,7 +294,11 @@ private fun Header(
     // A cover that does not load falls back to the picture from the search list.
     val poster = if (broken) fallback else detailPoster ?: fallback
 
-    Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+    Column(
+        Modifier
+            .onFocusChanged { if (it.hasFocus) onFocus() }
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+    ) {
         Row {
             Box(
                 modifier = Modifier

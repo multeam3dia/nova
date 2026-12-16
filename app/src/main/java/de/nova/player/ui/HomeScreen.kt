@@ -4,8 +4,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,7 +49,6 @@ import de.nova.player.data.SettingsStore
 import de.nova.player.source.Cards
 import de.nova.player.source.Letters
 import de.nova.player.source.Sources
-import de.nova.player.update.UpdateRelease
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -65,15 +62,15 @@ private const val SEARCH = 3
 fun HomeScreen(
     settings: SettingsStore,
     library: LibraryStore,
-    pendingUpdate: UpdateRelease?,
-    onOpenSettings: () -> Unit,
-    onDismissUpdate: (Boolean) -> Unit,
     onOpen: (Card) -> Unit,
     onPlayEpisode: (ProgressEntry) -> Unit
 ) {
     var kindName by rememberSaveable { mutableStateOf(Kind.MOVIE.name) }
     val kind = Kind.valueOf(kindName)
     var section by rememberSaveable { mutableStateOf(POPULAR) }
+    // Bumped on a category change, so the "Beliebt" chip takes the focus and
+    // the "Weiterschauen" row of the new category is in view.
+    var sectionFocus by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
     val prefs by settings.flow.collectAsState(initial = Settings())
     val progress by library.progress.collectAsState()
@@ -104,6 +101,7 @@ fun HomeScreen(
         if (clean.isEmpty()) return
         val all = searchAll
         val chosen = kind
+        val historyScope = scopeIndex
         searchedKey = scopeIndex
         results = Load.Loading
         keyboard?.hide()
@@ -117,7 +115,7 @@ fun HomeScreen(
                 if (seq != searchSeq) return@launch
                 val ranked = SearchLogic.relevance(found, clean)
                 results = Load.Ok(ranked)
-                settings.addSearch(clean)
+                settings.addSearch(historyScope, clean)
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
@@ -143,17 +141,13 @@ fun HomeScreen(
         val next = Kind.entries.getOrNull(index) ?: return
         kindName = next.name
         searchAll = false
+        // The "Weiterschauen" row lives in "Beliebt", so a new category
+        // goes there and focuses that chip.
+        section = POPULAR
+        sectionFocus += 1
     }
 
     Column(Modifier.fillMaxSize()) {
-        if (pendingUpdate != null) {
-            UpdateBanner(
-                tag = pendingUpdate.tag,
-                onOpen = onOpenSettings,
-                onLater = { onDismissUpdate(false) },
-                onSkip = { onDismissUpdate(true) }
-            )
-        }
         if (LocalIsTv.current) {
             // Tabs are hard to reach with a remote, so the TV gets chips.
             ChipRow(
@@ -179,7 +173,9 @@ fun HomeScreen(
         ChipRow(
             labels = listOf("Beliebt", "A–Z", "Genre", "Suche"),
             selected = section,
-            onSelect = { section = it }
+            onSelect = { section = it },
+            focusSelected = LocalIsTv.current && sectionFocus > 0,
+            focusTrigger = sectionFocus
         )
         // The short "Weiterschauen" row sits on the landing view. So the user
         // does not need to open "Meine Liste" to continue.
@@ -193,61 +189,13 @@ fun HomeScreen(
                 query = query,
                 onQueryChange = { query = it },
                 results = results,
-                history = prefs.searches,
+                history = prefs.searches[scopeIndex].orEmpty(),
                 onSearch = { runSearch(it) },
-                onClearHistory = { scope.launch { settings.clearSearches() } },
+                onClearHistory = { scope.launch { settings.clearSearches(scopeIndex) } },
                 onOpen = onOpen,
                 allCategories = searchAll,
                 onToggleAll = { searchAll = !searchAll }
             )
-        }
-    }
-}
-
-/**
- * A short banner for a new release. "Später" hides it for 24 hours,
- * "Überspringen" hides this version until a newer one comes.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun UpdateBanner(
-    tag: String,
-    onOpen: () -> Unit,
-    onLater: () -> Unit,
-    onSkip: () -> Unit
-) {
-    // The text takes the full width above the buttons. So a narrow screen
-    // never cuts off the buttons and never squeezes the text to nothing.
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 4.dp)
-    ) {
-        Text(
-            text = "Neue Version $tag ist da.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth()
-        )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.padding(top = 4.dp)
-        ) {
-            androidx.compose.material3.FilledTonalButton(
-                onClick = onOpen,
-                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
-            ) { Text("Zum Update", maxLines = 1, softWrap = false) }
-            androidx.compose.material3.FilledTonalButton(
-                onClick = onLater,
-                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
-            ) { Text("Später", maxLines = 1, softWrap = false) }
-            androidx.compose.material3.FilledTonalButton(
-                onClick = onSkip,
-                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
-            ) { Text("Überspringen", maxLines = 1, softWrap = false) }
         }
     }
 }

@@ -3,6 +3,7 @@ package de.nova.player.data
 import de.nova.player.core.Episode
 import de.nova.player.core.Kind
 import java.text.Collator
+import java.text.Normalizer
 import java.util.Locale
 
 /** Pure list helpers for the library screen. A unit test can check them. */
@@ -11,11 +12,11 @@ object LibraryLogic {
     /** One threshold for saving and resuming progress: 10 seconds. */
     const val MIN_PROGRESS_MS = 10_000L
 
-    /** The "Weiterschauen" section stays short, even with many started titles. */
-    const val CONTINUE_LIMIT = 10
+    /** The "Weiterschauen" section shows 30 titles, then "Alle anzeigen". */
+    const val CONTINUE_LIMIT = 30
 
-    /** The home screen row is shorter than the full section in "Meine Liste". */
-    const val HOME_CONTINUE_LIMIT = 6
+    /** The home screen row shows the same number as the section in "Meine Liste". */
+    const val HOME_CONTINUE_LIMIT = 30
 
     /** Every started episode or film, newest first. */
     fun started(progress: Map<String, ProgressEntry>): List<ProgressEntry> =
@@ -23,8 +24,39 @@ object LibraryLogic {
             .filter { it.positionMs >= MIN_PROGRESS_MS && !it.finished }
             .sortedByDescending { it.updatedAt }
 
-    fun visible(progress: Map<String, ProgressEntry>, showAll: Boolean): List<ProgressEntry> =
-        started(progress).let { if (showAll) it else it.take(CONTINUE_LIMIT) }
+    /**
+     * The started titles for the "Weiterschauen" section. [kind] and [letter]
+     * narrow the list, [byTitle] sorts A–Z, else newest first.
+     */
+    fun visible(
+        progress: Map<String, ProgressEntry>,
+        showAll: Boolean,
+        kind: Kind? = null,
+        letter: String? = null,
+        byTitle: Boolean = false
+    ): List<ProgressEntry> {
+        val filtered = started(progress)
+            .filter { kind == null || LibraryStore.kindOf(it.kind) == kind }
+            .filter { letter == null || letterOf(it.displayTitle()) == letter }
+        val sorted = if (byTitle) {
+            val order = Collator.getInstance(Locale.GERMAN).apply {
+                strength = Collator.SECONDARY
+            }
+            filtered.sortedWith(
+                compareBy<ProgressEntry, String>(order) { it.displayTitle() }
+                    .thenByDescending { it.updatedAt }
+            )
+        } else {
+            filtered
+        }
+        return if (showAll) sorted else sorted.take(CONTINUE_LIMIT)
+    }
+
+    /** Started titles per category, for the category chips of "Weiterschauen". */
+    fun continueCounts(progress: Map<String, ProgressEntry>): Map<Kind, Int> =
+        started(progress)
+            .groupingBy { LibraryStore.kindOf(it.kind) }
+            .eachCount()
 
     /**
      * The short "Weiterschauen" row on the start screen, newest first.
@@ -43,11 +75,13 @@ object LibraryLogic {
         list: Map<String, WatchEntry>,
         kind: Kind?,
         query: String = "",
-        byTitle: Boolean = false
+        byTitle: Boolean = false,
+        letter: String? = null
     ): List<WatchEntry> {
         val needle = fold(query.trim())
         val filtered = list.values
             .filter { kind == null || LibraryStore.kindOf(it.kind) == kind }
+            .filter { letter == null || letterOf(it.title) == letter }
             .filter { needle.isEmpty() || fold(it.title).contains(needle) }
         return if (byTitle) {
             // A German collator ignores case and puts umlauts next to A, O, U.
@@ -83,6 +117,19 @@ object LibraryLogic {
     /** The first episode of a season that is not finished, or null when all are done. */
     fun nextUnwatched(episodes: List<Episode>, progress: Map<String, ProgressEntry>): Episode? =
         episodes.firstOrNull { progress[it.url]?.finished != true }
+
+    /**
+     * First letter of a title for the A–Z bar. "0-9" covers digits and symbols.
+     * Accents and umlauts count as their plain letter, so "Über" is under U.
+     */
+    fun letterOf(title: String): String {
+        val first = title.trim().firstOrNull() ?: return "0-9"
+        val upper = first.uppercaseChar().toString()
+        val plain = Normalizer.normalize(upper, Normalizer.Form.NFD).firstOrNull()
+        return if (plain != null && plain in 'A'..'Z') plain.toString() else "0-9"
+    }
+
+    private fun ProgressEntry.displayTitle(): String = showTitle.ifBlank { title }
 
     /** Lower case and plain vowels, so "uber" finds "Über" and "strasse" finds "Straße". */
     private fun fold(text: String): String =

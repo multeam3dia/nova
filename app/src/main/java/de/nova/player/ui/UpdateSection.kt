@@ -6,13 +6,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,6 +34,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import de.nova.player.NovaApp
 import de.nova.player.core.Errors
 import de.nova.player.data.Diagnose
@@ -382,5 +388,254 @@ private fun Hint(text: String) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+}
+
+/** Steps of the install dialog that opens when the automatic check finds a release. */
+private sealed interface InstallUi {
+    data object Idle : InstallUi
+    data class Downloading(val percent: Int) : InstallUi
+    data class Blocked(val file: File) : InstallUi
+    data class Ready(val file: File) : InstallUi
+    data class Failed(val message: String, val retryDownload: Boolean = true) : InstallUi
+}
+
+/**
+ * Shown when the automatic update check finds a newer release. It loads the APK
+ * and starts the installer right away, without a detour through the settings.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun UpdateDialog(
+    release: UpdateRelease,
+    onLater: () -> Unit,
+    onSkip: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var state by remember(release.tag) { mutableStateOf<InstallUi>(InstallUi.Idle) }
+    val busy = state is InstallUi.Downloading
+    val primaryFocus = remember { FocusRequester() }
+
+    fun failText(t: Throwable, fallback: String): String =
+        if (t is UpdateError) t.message ?: fallback else Errors.message(t)
+
+    fun start(file: File) {
+        if (!Updater.signaturesMatch(context, file)) {
+            Diagnose.log(
+                "Update",
+                "Signatur oder Paketname der APK passt nicht. " +
+                    Updater.signatureDetails(context, file)
+            )
+            state = InstallUi.Failed(
+                "Die neue APK passt nicht zu dieser App (anderer Schlüssel oder Paketname). " +
+                    "Sie lässt sich nicht über diese App installieren.",
+                retryDownload = false
+            )
+            return
+        }
+        if (!Updater.canInstall(context)) {
+            state = InstallUi.Blocked(file)
+            return
+        }
+        runCatching { Updater.install(context, file) }
+            .onSuccess { state = InstallUi.Ready(file) }
+            .onFailure { error ->
+                Diagnose.record("Update", error)
+                state = InstallUi.Failed(
+                    error.message ?: "Installer nicht gestartet",
+                    retryDownload = false
+                )
+            }
+    }
+
+    fun load() {
+        scope.launch {
+            state = InstallUi.Downloading(0)
+            try {
+                val file = Updater.download(context, release) { percent ->
+                    state = InstallUi.Downloading(percent)
+                }
+                start(file)
+            } catch (t: Throwable) {
+                Diagnose.record("Update", t)
+                state = InstallUi.Failed(failText(t, "Update fehlgeschlagen"))
+            }
+        }
+    }
+
+    // The remote needs a target when the dialog opens and when the buttons
+    // change after a status message.
+    LaunchedEffect(state) {
+        if (!busy) {
+            withFrameNanos { }
+            withFrameNanos { }
+            runCatching { primaryFocus.requestFocus() }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { if (!busy) onLater() },
+        properties = DialogProperties()
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(20.dp)) {
+                Text(
+                    text = "Neue Version ${release.tag} ist da.",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                val notes = release.notes.trim()
+                if (notes.isNotEmpty()) {
+                    Text(
+                        text = notes,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 160.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(top = 8.dp)
+                    )
+                }
+                when (val s = state) {
+                    InstallUi.Idle -> Unit
+                    is InstallUi.Downloading -> {
+                        Text(
+                            text = "Update wird geladen … ${s.percent} %",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 12.dp)
+                        )
+                        LinearProgressIndicator(
+                            progress = { s.percent / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp)
+                        )
+                    }
+                    is InstallUi.Blocked -> DialogHint(
+                        "Der Fire TV muss Apps aus unbekannten Quellen erlauben. " +
+                            "Weg: Einstellungen → My Fire TV → Developer Options → " +
+                            "Apps from Unknown Sources. Danach hier auf Installieren tippen."
+                    )
+                    is InstallUi.Ready -> DialogHint(
+                        "Der Installer ist geöffnet. Bestätige dort das Update. " +
+                            "Danach startet die App in der neuen Version."
+                    )
+                    is InstallUi.Failed -> DialogHint(s.message)
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 16.dp)
+                ) {
+                    when (val s = state) {
+                        InstallUi.Idle -> {
+                            Button(
+                                onClick = { load() },
+                                modifier = Modifier
+                                    .focusRequester(primaryFocus)
+                                    .focusRing(RoundedCornerShape(24.dp))
+                            ) {
+                                Text("Jetzt installieren", maxLines = 1, softWrap = false)
+                            }
+                            FilledTonalButton(
+                                onClick = onLater,
+                                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                            ) {
+                                Text("Später", maxLines = 1, softWrap = false)
+                            }
+                            FilledTonalButton(
+                                onClick = onSkip,
+                                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                            ) {
+                                Text("Überspringen", maxLines = 1, softWrap = false)
+                            }
+                        }
+                        is InstallUi.Downloading -> {
+                            // Stays enabled, so the remote keeps its focus.
+                            FilledTonalButton(
+                                onClick = {},
+                                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                            ) {
+                                Text("Bitte warten …", maxLines = 1, softWrap = false)
+                            }
+                        }
+                        is InstallUi.Blocked -> {
+                            Button(
+                                onClick = { start(s.file) },
+                                modifier = Modifier
+                                    .focusRequester(primaryFocus)
+                                    .focusRing(RoundedCornerShape(24.dp))
+                            ) {
+                                Text("Installieren", maxLines = 1, softWrap = false)
+                            }
+                            FilledTonalButton(
+                                onClick = { Updater.openInstallPermission(context) },
+                                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                            ) {
+                                Text("Zu den Einstellungen", maxLines = 1, softWrap = false)
+                            }
+                            FilledTonalButton(
+                                onClick = onLater,
+                                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                            ) {
+                                Text("Später", maxLines = 1, softWrap = false)
+                            }
+                        }
+                        is InstallUi.Ready -> {
+                            Button(
+                                onClick = onLater,
+                                modifier = Modifier
+                                    .focusRequester(primaryFocus)
+                                    .focusRing(RoundedCornerShape(24.dp))
+                            ) {
+                                Text("Schließen", maxLines = 1, softWrap = false)
+                            }
+                        }
+                        is InstallUi.Failed -> {
+                            Button(
+                                onClick = { if (s.retryDownload) load() else onLater() },
+                                modifier = Modifier
+                                    .focusRequester(primaryFocus)
+                                    .focusRing(RoundedCornerShape(24.dp))
+                            ) {
+                                Text(
+                                    if (s.retryDownload) "Erneut versuchen" else "Schließen",
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            if (s.retryDownload) {
+                                FilledTonalButton(
+                                    onClick = onLater,
+                                    modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                                ) {
+                                    Text("Später", maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DialogHint(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp)
     )
 }

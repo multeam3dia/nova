@@ -52,11 +52,70 @@ class FilmoSource : ContentSource {
     override suspend fun catalog(page: Int): List<Card> =
         cards(Net.doc("$base/movies?page=${page.coerceAtLeast(1)}"))
 
+    // The letter pages of the site mix titles of all letters. The catalog
+    // sorted by title is clean, so the letter list is cut out of it here.
+    private var totalPages: Int? = null
+    private val letterStarts = HashMap<String, Int>()
+
+    private fun letterKey(title: String): Char {
+        val clean = java.text.Normalizer.normalize(title.trim(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+        val first = clean.firstOrNull()?.lowercaseChar() ?: ' '
+        return if (first in 'a'..'z') first else ' '
+    }
+
+    private fun matchesLetter(title: String, letter: String): Boolean =
+        if (letter == "0-9") letterKey(title) == ' '
+        else letterKey(title) == letter.lowercase().first()
+
+    private suspend fun sortedPage(page: Int): List<Card> =
+        cards(Net.doc("$base/movies?sort=title_asc&page=$page"))
+
+    private suspend fun totalSortedPages(): Int {
+        totalPages?.let { return it }
+        val doc = Net.doc("$base/movies?sort=title_asc")
+        val max = doc.select("a[href*=page=]")
+            .mapNotNull {
+                Regex("""[?&]page=(\d+)""").find(it.attr("href"))?.groupValues?.get(1)?.toIntOrNull()
+            }
+            .maxOrNull() ?: 1
+        totalPages = max
+        return max
+    }
+
+    private suspend fun letterStart(letter: String): Int {
+        if (letter == "0-9") return 1
+        letterStarts[letter]?.let { return it }
+        val target = letter.lowercase().first()
+        var lo = 1
+        var hi = totalSortedPages()
+        while (lo < hi) {
+            val mid = (lo + hi) / 2
+            val page = sortedPage(mid)
+            val keys = page.map { letterKey(it.title) }
+            // The list is sorted. A stray lowercase title at the very end of
+            // the catalog would break the last key, so take the first then.
+            val key = when {
+                keys.isEmpty() -> ' '
+                keys.first() > keys.last() -> keys.first()
+                else -> keys.last()
+            }
+            if (key < target) lo = mid + 1 else hi = mid
+        }
+        letterStarts[letter] = lo
+        return lo
+    }
+
     override suspend fun byLetter(letter: String, page: Int): List<Card> {
         val p = page.coerceAtLeast(1)
-        val slug = letter.lowercase()
-        val url = if (p == 1) "$base/letters/$slug" else "$base/letters/$slug?page=$p"
-        return cards(Net.doc(url))
+        val start = letterStart(letter)
+        val actual = start + p - 1
+        if (actual > totalSortedPages()) return emptyList()
+        val found = sortedPage(actual).filter { matchesLetter(it.title, letter) }
+        // The first page may start with titles of the letter before. From the
+        // second page on, an empty result means the letter is done.
+        if (p > 1 && found.isEmpty()) return emptyList()
+        return found
     }
 
     override suspend fun genres(): List<Genre> {

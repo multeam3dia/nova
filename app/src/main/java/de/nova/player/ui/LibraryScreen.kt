@@ -48,6 +48,7 @@ import de.nova.player.data.NewEpisodeInfo
 import de.nova.player.data.NewEpisodesLogic
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.WatchEntry
+import de.nova.player.source.Letters
 
 @Composable
 fun LibraryScreen(
@@ -59,19 +60,39 @@ fun LibraryScreen(
     val progress by library.progress.collectAsState()
     val watchlist by library.watchlist.collectAsState()
 
-    // 0 means all categories, 1..3 are the three kinds.
-    var filter by rememberSaveable { mutableStateOf(0) }
-    var showAllContinue by rememberSaveable { mutableStateOf(false) }
-    // Search and sort of the watchlist. The default is newest first.
-    var query by rememberSaveable { mutableStateOf("") }
-    var byTitle by rememberSaveable { mutableStateOf(false) }
-    // 0 is the watchlist tab, 1 is the "Neue Folgen" tab.
+    // 0 is the "Weiterschauen" tab, 1 the "Favoritenliste" tab, 2 "Neue Folgen".
     var tab by rememberSaveable { mutableStateOf(0) }
+    var showAllContinue by rememberSaveable { mutableStateOf(false) }
+
+    // "Weiterschauen": 0 = all categories, 1..3 = the kinds; null = all letters.
+    var continueFilter by rememberSaveable { mutableStateOf(0) }
+    var continueLetter by rememberSaveable { mutableStateOf<String?>(null) }
+    var continueByTitle by rememberSaveable { mutableStateOf(false) }
+
+    // Search, filter, letter and sort of the watchlist.
+    var query by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf(0) }
+    var letter by rememberSaveable { mutableStateOf<String?>(null) }
+    var byTitle by rememberSaveable { mutableStateOf(false) }
+
+    val pickedContinueKind = Kind.entries.getOrNull(continueFilter - 1)
+    val pickedContinueLetter = continueLetter
     val kind = Kind.entries.getOrNull(filter - 1)
+    val pickedLetter = letter
 
     val allContinue = LibraryLogic.started(progress)
-    val continueList = LibraryLogic.visible(progress, showAllContinue)
-    val list = LibraryLogic.watchlist(watchlist, kind, query, byTitle)
+    val continueCounts = LibraryLogic.continueCounts(progress)
+    // Every matching entry, so the page can say how many there are.
+    val continueMatches = LibraryLogic.visible(
+        progress,
+        showAll = true,
+        kind = pickedContinueKind,
+        letter = pickedContinueLetter,
+        byTitle = continueByTitle
+    )
+    val continueList = if (showAllContinue) continueMatches
+    else continueMatches.take(LibraryLogic.CONTINUE_LIMIT)
+    val list = LibraryLogic.watchlist(watchlist, kind, query, byTitle, pickedLetter)
     val counts = LibraryLogic.watchCounts(watchlist, query)
     val newRows = watchlist.values
         .filter { newEntries.containsKey(it.url) }
@@ -82,43 +103,11 @@ fun LibraryScreen(
     var restoreKey by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(Modifier.fillMaxSize()) {
-        item(key = "continue-title") { SectionTitle("Weiterschauen") }
-        if (allContinue.isEmpty()) {
-            item(key = "continue-empty") {
-                Text(
-                    text = "Noch nichts angefangen.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                )
-            }
-        } else {
-            itemsIndexed(continueList, key = { _, entry -> entry.key }) { index, entry ->
-                ContinueRow(
-                    entry = entry,
-                    restoreFocus = restoreKey == entry.key,
-                    onRestored = { restoreKey = null },
-                    onClick = { onPlayEpisode(entry) },
-                    onRemove = {
-                        restoreKey = continueList.getOrNull(index + 1)?.key
-                            ?: continueList.getOrNull(index - 1)?.key
-                        library.removeProgress(entry.key)
-                    }
-                )
-            }
-            if (allContinue.size > LibraryLogic.CONTINUE_LIMIT) {
-                item(key = "continue-more") {
-                    LoadMoreButton(
-                        if (showAllContinue) "Weniger anzeigen"
-                        else "Alle anzeigen (${allContinue.size})"
-                    ) { showAllContinue = !showAllContinue }
-                }
-            }
-        }
-
-        item(key = "watch-title") {
+        item(key = "tabs") {
             ChipRow(
                 labels = listOf(
+                    if (allContinue.isEmpty()) "Weiterschauen"
+                    else "Weiterschauen (${allContinue.size})",
                     "Favoritenliste",
                     if (newRows.isNotEmpty()) "Neue Folgen (${newRows.size})"
                     else "Neue Folgen"
@@ -128,103 +117,192 @@ fun LibraryScreen(
                 markSelected = true
             )
         }
-        if (tab == 1) {
-            if (newRows.isEmpty()) {
-                item(key = "new-empty") {
-                    Text(
-                        text = "Keine neuen Folgen.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                    )
-                }
-            } else {
-                itemsIndexed(newRows, key = { _, entry -> "new-${entry.url}" }) { _, entry ->
-                    NewEpisodeRow(
-                        entry = entry,
-                        info = newEntries[entry.url],
-                        onClick = {
-                            onOpenTitle(entry.url, LibraryStore.kindOf(entry.kind))
-                        }
-                    )
-                }
-            }
-        } else {
-        if (watchlist.isNotEmpty()) {
-            item(key = "watch-search") {
-                // On a TV the field stays read only until OK opens the keyboard.
-                TvTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = "In der Favoritenliste suchen",
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
-                )
-            }
-        }
-        item(key = "watch-filter") {
-            ChipRow(
-                labels = listOf("Alle") +
-                    Kind.entries.map { entry -> "${entry.label} (${counts[entry] ?: 0})" },
-                selected = filter,
-                onSelect = { filter = it },
-                focusSelected = LocalIsTv.current
-            )
-        }
-        if (watchlist.isNotEmpty()) {
-            item(key = "watch-sort") {
-                Column {
-                    Text(
-                        text = "Sortierung",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 14.dp, top = 4.dp, bottom = 2.dp)
-                    )
-                    ChipRow(
-                        labels = listOf("Zuletzt hinzugefügt", "Titel A–Z"),
-                        selected = if (byTitle) 1 else 0,
-                        onSelect = { byTitle = it == 1 },
-                        markSelected = true
-                    )
-                }
-            }
-        }
-        if (list.isEmpty()) {
-            item(key = "watch-empty") {
-                Text(
-                    text = when {
-                        watchlist.isEmpty() ->
-                            "Noch nichts in der Favoritenliste. Nutze den Favoriten-Knopf auf einer Detailseite."
-                        query.isNotBlank() -> "Kein Treffer für „${query.trim()}“."
-                        else -> "In dieser Kategorie ist nichts in der Favoritenliste."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                )
-            }
-        } else {
-            itemsIndexed(list, key = { _, entry -> entry.url }) { index, entry ->
-                WatchRow(
-                    entry = entry,
-                    restoreFocus = restoreKey == entry.url,
-                    onRestored = { restoreKey = null },
-                    onClick = {
-                        val entryKind = LibraryStore.kindOf(entry.kind)
-                        onOpenTitle(entry.url, entryKind)
-                    },
-                    onRemove = {
-                        restoreKey = list.getOrNull(index + 1)?.url
-                            ?: list.getOrNull(index - 1)?.url
-                        library.removeWatch(entry.url)
+        when (tab) {
+            2 -> {
+                if (newRows.isEmpty()) {
+                    item(key = "new-empty") {
+                        EmptyNote("Keine neuen Folgen.")
                     }
-                )
+                } else {
+                    itemsIndexed(newRows, key = { _, entry -> "new-${entry.url}" }) { _, entry ->
+                        NewEpisodeRow(
+                            entry = entry,
+                            info = newEntries[entry.url],
+                            onClick = {
+                                onOpenTitle(entry.url, LibraryStore.kindOf(entry.kind))
+                            }
+                        )
+                    }
+                }
             }
-        }
+            1 -> {
+                if (watchlist.isNotEmpty()) {
+                    item(key = "watch-search") {
+                        // On a TV the field stays read only until OK opens the keyboard.
+                        TvTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            label = "In der Favoritenliste suchen",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
+                        )
+                    }
+                }
+                item(key = "watch-filter") {
+                    ChipRow(
+                        labels = listOf("Alle") +
+                            Kind.entries.map { entry -> "${entry.label} (${counts[entry] ?: 0})" },
+                        selected = filter,
+                        onSelect = { filter = it }
+                    )
+                }
+                item(key = "watch-letters") {
+                    LetterRow(selected = pickedLetter, onSelect = { letter = it })
+                }
+                if (watchlist.isNotEmpty()) {
+                    item(key = "watch-sort") {
+                        Column {
+                            SortTitle()
+                            ChipRow(
+                                labels = listOf("Zuletzt hinzugefügt", "Titel A–Z"),
+                                selected = if (byTitle) 1 else 0,
+                                onSelect = { byTitle = it == 1 },
+                                markSelected = true
+                            )
+                        }
+                    }
+                }
+                if (list.isEmpty()) {
+                    item(key = "watch-empty") {
+                        EmptyNote(
+                            when {
+                                watchlist.isEmpty() ->
+                                    "Noch nichts in der Favoritenliste. Nutze den Favoriten-Knopf auf einer Detailseite."
+                                query.isNotBlank() -> "Kein Treffer für „${query.trim()}“."
+                                pickedLetter != null ->
+                                    "Unter „${Letters.label(pickedLetter)}“ ist nichts in der Favoritenliste."
+                                else -> "In dieser Kategorie ist nichts in der Favoritenliste."
+                            }
+                        )
+                    }
+                } else {
+                    itemsIndexed(list, key = { _, entry -> entry.url }) { index, entry ->
+                        WatchRow(
+                            entry = entry,
+                            restoreFocus = restoreKey == entry.url,
+                            onRestored = { restoreKey = null },
+                            onClick = {
+                                val entryKind = LibraryStore.kindOf(entry.kind)
+                                onOpenTitle(entry.url, entryKind)
+                            },
+                            onRemove = {
+                                restoreKey = list.getOrNull(index + 1)?.url
+                                    ?: list.getOrNull(index - 1)?.url
+                                library.removeWatch(entry.url)
+                            }
+                        )
+                    }
+                }
+            }
+            else -> {
+                item(key = "continue-filter") {
+                    ChipRow(
+                        labels = listOf("Alle") +
+                            Kind.entries.map { entry ->
+                                "${entry.label} (${continueCounts[entry] ?: 0})"
+                            },
+                        selected = continueFilter,
+                        onSelect = { continueFilter = it }
+                    )
+                }
+                item(key = "continue-letters") {
+                    LetterRow(selected = pickedContinueLetter, onSelect = { continueLetter = it })
+                }
+                if (allContinue.isNotEmpty()) {
+                    item(key = "continue-sort") {
+                        Column {
+                            SortTitle()
+                            ChipRow(
+                                labels = listOf("Zuletzt gesehen", "Titel A–Z"),
+                                selected = if (continueByTitle) 1 else 0,
+                                onSelect = { continueByTitle = it == 1 },
+                                markSelected = true
+                            )
+                        }
+                    }
+                }
+                if (continueMatches.isEmpty()) {
+                    item(key = "continue-empty") {
+                        EmptyNote(
+                            when {
+                                allContinue.isEmpty() -> "Noch nichts angefangen."
+                                pickedContinueLetter != null ->
+                                    "Unter „${Letters.label(pickedContinueLetter)}“ ist nichts in Weiterschauen."
+                                pickedContinueKind != null ->
+                                    "In ${pickedContinueKind.label} ist nichts in Weiterschauen."
+                                else -> "Kein Treffer in Weiterschauen."
+                            }
+                        )
+                    }
+                } else {
+                    itemsIndexed(continueList, key = { _, entry -> entry.key }) { index, entry ->
+                        ContinueRow(
+                            entry = entry,
+                            restoreFocus = restoreKey == entry.key,
+                            onRestored = { restoreKey = null },
+                            onClick = { onPlayEpisode(entry) },
+                            onRemove = {
+                                restoreKey = continueList.getOrNull(index + 1)?.key
+                                    ?: continueList.getOrNull(index - 1)?.key
+                                library.removeProgress(entry.key)
+                            }
+                        )
+                    }
+                    if (continueMatches.size > LibraryLogic.CONTINUE_LIMIT) {
+                        item(key = "continue-more") {
+                            LoadMoreButton(
+                                if (showAllContinue) "Weniger anzeigen"
+                                else "Alle anzeigen (${continueMatches.size})"
+                            ) { showAllContinue = !showAllContinue }
+                        }
+                    }
+                }
+            }
         }
     }
+}
+
+/** The A–Z bar: "Alle" first, then "#" for digits and symbols, then A to Z. */
+@Composable
+private fun LetterRow(selected: String?, onSelect: (String?) -> Unit) {
+    ChipRow(
+        labels = listOf("Alle") + Letters.all.map { Letters.label(it) },
+        selected = if (selected == null) 0 else 1 + Letters.all.indexOf(selected),
+        onSelect = { index -> onSelect(if (index == 0) null else Letters.all[index - 1]) },
+        markSelected = true
+    )
+}
+
+@Composable
+private fun SortTitle() {
+    Text(
+        text = "Sortierung",
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 14.dp, top = 4.dp, bottom = 2.dp)
+    )
+}
+
+@Composable
+private fun EmptyNote(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+    )
 }
 
 @Composable

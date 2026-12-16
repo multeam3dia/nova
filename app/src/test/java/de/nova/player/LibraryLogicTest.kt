@@ -55,13 +55,14 @@ class LibraryLogicTest {
 
     @Test
     fun hidesRowsAfterTheLimit() {
-        val map = (1..14).associate { n ->
+        val map = (1..34).associate { n ->
             "e$n" to progress("e$n", 60_000, 1_440_000, n.toLong())
         }
+        assertEquals(30, LibraryLogic.CONTINUE_LIMIT)
         assertEquals(LibraryLogic.CONTINUE_LIMIT, LibraryLogic.visible(map, false).size)
-        assertEquals(14, LibraryLogic.visible(map, true).size)
-        assertEquals("e14", LibraryLogic.visible(map, false).first().key)
-        assertTrue(LibraryLogic.visible(map, false).none { it.key == "e1" })
+        assertEquals(34, LibraryLogic.visible(map, true).size)
+        assertEquals("e34", LibraryLogic.visible(map, false).first().key)
+        assertTrue(LibraryLogic.visible(map, false).none { it.key == "e4" })
     }
 
     @Test
@@ -189,15 +190,97 @@ class LibraryLogicTest {
     }
 
     @Test
-    fun homeRowStaysShort() {
-        val map = (1..9).associate { n ->
+    fun homeRowShowsUpToThirty() {
+        val map = (1..35).associate { n ->
             "e$n" to progress("e$n", 60_000, 1_440_000, n.toLong())
         }
         val row = LibraryLogic.homeRow(map)
+        assertEquals(30, LibraryLogic.HOME_CONTINUE_LIMIT)
         assertEquals(LibraryLogic.HOME_CONTINUE_LIMIT, row.size)
-        assertEquals("e9", row.first().key)
+        assertEquals("e35", row.first().key)
         assertTrue(row.none { it.key == "e1" })
         assertTrue(LibraryLogic.homeRow(emptyMap()).isEmpty())
+    }
+
+    @Test
+    fun letterOfTitles() {
+        assertEquals("A", LibraryLogic.letterOf("Alpha"))
+        assertEquals("A", LibraryLogic.letterOf("Ärger"))
+        assertEquals("U", LibraryLogic.letterOf("Über"))
+        assertEquals("O", LibraryLogic.letterOf("Öl"))
+        assertEquals("Z", LibraryLogic.letterOf("  zebra"))
+        assertEquals("0-9", LibraryLogic.letterOf("3 Body Problem"))
+        assertEquals("0-9", LibraryLogic.letterOf(""))
+    }
+
+    @Test
+    fun watchlistLetterFilter() {
+        fun watch(url: String, title: String) = WatchEntry(
+            url = url,
+            title = title,
+            source = "FILMO",
+            kind = Kind.MOVIE.name,
+            addedAt = 100
+        )
+        val map = mapOf(
+            "a" to watch("a", "Alpha"),
+            "u" to watch("u", "Über"),
+            "z" to watch("z", "Zebra"),
+            "n" to watch("n", "3 Body Problem")
+        )
+        assertEquals(
+            listOf("a"),
+            LibraryLogic.watchlist(map, null, letter = "A").map { it.url }
+        )
+        assertEquals(
+            listOf("u"),
+            LibraryLogic.watchlist(map, null, letter = "U").map { it.url }
+        )
+        assertEquals(
+            listOf("n"),
+            LibraryLogic.watchlist(map, null, letter = "0-9").map { it.url }
+        )
+        assertTrue(LibraryLogic.watchlist(map, null, letter = "B").isEmpty())
+    }
+
+    @Test
+    fun continueFilterSortAndLetters() {
+        fun entry(key: String, kind: Kind, show: String, updatedAt: Long) = ProgressEntry(
+            key = key,
+            title = "Folge 1",
+            showTitle = show,
+            url = key,
+            source = "ANIWORLD",
+            kind = kind.name,
+            positionMs = 60_000,
+            durationMs = 1_440_000,
+            updatedAt = updatedAt
+        )
+        val map = mapOf(
+            "m" to entry("m", Kind.MOVIE, "Zebra", 100),
+            "s" to entry("s", Kind.SERIES, "Alpha", 300),
+            "a" to entry("a", Kind.ANIME, "Ärger", 200)
+        )
+        assertEquals(
+            listOf("s", "a", "m"),
+            LibraryLogic.visible(map, showAll = true).map { it.key }
+        )
+        assertEquals(
+            listOf("s", "a", "m"),
+            LibraryLogic.visible(map, showAll = true, byTitle = true).map { it.key }
+        )
+        assertEquals(
+            listOf("s"),
+            LibraryLogic.visible(map, showAll = true, kind = Kind.SERIES).map { it.key }
+        )
+        assertEquals(
+            listOf("s", "a"),
+            LibraryLogic.visible(map, showAll = true, letter = "A").map { it.key }
+        )
+        assertEquals(
+            mapOf(Kind.MOVIE to 1, Kind.SERIES to 1, Kind.ANIME to 1),
+            LibraryLogic.continueCounts(map)
+        )
     }
 
     private fun episode(n: Int) = Episode(

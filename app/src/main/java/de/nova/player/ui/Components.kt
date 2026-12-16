@@ -269,12 +269,14 @@ fun ChipRow(
     modifier: Modifier = Modifier,
     /** With a remote the chosen chip takes the focus right away. */
     focusSelected: Boolean = false,
+    /** A new value takes the focus again, also when focusSelected stays true. */
+    focusTrigger: Int = 0,
     /** The chosen chip gets a check mark and bold text, so the choice is clear. */
     markSelected: Boolean = false
 ) {
     val listState = rememberLazyListState()
     val requester = remember { FocusRequester() }
-    LaunchedEffect(focusSelected, selected, labels.size) {
+    LaunchedEffect(focusSelected, focusTrigger, selected, labels.size) {
         if (focusSelected && labels.isNotEmpty()) {
             listState.scrollToItem(selected.coerceIn(0, labels.lastIndex))
             withFrameNanos { }

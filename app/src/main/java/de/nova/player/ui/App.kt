@@ -90,6 +90,7 @@ fun NovaRoot() {
     val isTv = LocalIsTv.current
     val onMain = route in mainRoutes
     val inPlayer = route?.startsWith("player") == true
+    val pendingUpdate by app.pendingUpdate.collectAsState()
 
     // "Neue Folgen": the check at app start runs always once. While the app
     // stays open, it checks again after the chosen time. The background
@@ -124,6 +125,18 @@ fun NovaRoot() {
                     .coerceAtLeast(1_000L)
                 delay(wait)
                 runCatching { app.runCheck(profile) }
+            }
+        }
+    }
+
+    // Automatic update check: at start, on each return to the app and while
+    // it stays open every few hours. A new release opens the install dialog.
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            app.checkUpdate()
+            while (true) {
+                delay(NovaApp.UPDATE_CHECK_INTERVAL_MS)
+                app.checkUpdate()
             }
         }
     }
@@ -193,6 +206,15 @@ fun NovaRoot() {
             )
         }
     }
+
+    // The dialog shows above every screen, also over the player and settings.
+    pendingUpdate?.let { release ->
+        UpdateDialog(
+            release = release,
+            onLater = { app.dismissUpdate(false) },
+            onSkip = { app.dismissUpdate(true) }
+        )
+    }
 }
 
 @Composable
@@ -204,15 +226,11 @@ private fun AppNavHost(
     onSeenTitle: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val pendingUpdate by app.pendingUpdate.collectAsState()
     NavHost(navController = nav, startDestination = HOME, modifier = modifier) {
         composable(HOME) {
             HomeScreen(
                 settings = app.settings,
                 library = library,
-                pendingUpdate = pendingUpdate,
-                onOpenSettings = { nav.goTo(SETTINGS) },
-                onDismissUpdate = { skip -> app.dismissUpdate(skip) },
                 onOpen = { card ->
                     nav.navigate(detailRoute(card.url, card.kind.name, card.poster))
                 },
@@ -230,9 +248,7 @@ private fun AppNavHost(
         composable(SETTINGS) {
             SettingsScreen(
                 store = app.settings,
-                library = library,
-                pendingUpdate = pendingUpdate,
-                onTakeUpdate = { app.clearUpdateHint() }
+                library = library
             )
         }
         composable("detail?url={url}&kind={kind}&poster={poster}") { entry ->
