@@ -1,11 +1,13 @@
 package de.nova.player.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -26,6 +28,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.nova.player.NovaApp
 import de.nova.player.core.Errors
@@ -36,6 +39,8 @@ import de.nova.player.update.UpdateError
 import de.nova.player.update.UpdateRelease
 import de.nova.player.update.Updater
 import de.nova.player.update.Version
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -61,27 +66,59 @@ private sealed interface UpdateUi {
 /** Update from a GitHub release: check, load the APK and start the installer. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun UpdateSection(store: SettingsStore, currentVersion: String) {
+fun UpdateSection(
+    store: SettingsStore,
+    currentVersion: String,
+    initial: UpdateRelease? = null
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings by store.flow.collectAsState(initial = Settings())
     var repo by remember(settings.updateRepo) { mutableStateOf(settings.updateRepo) }
-    var state by remember { mutableStateOf<UpdateUi>(UpdateUi.Idle) }
+    var state by remember {
+        mutableStateOf<UpdateUi>(initial?.let { UpdateUi.Available(it) } ?: UpdateUi.Idle)
+    }
     var note by remember { mutableStateOf<String?>(null) }
     val busy = state is UpdateUi.Checking || state is UpdateUi.Downloading
 
     // The texts change while a check or a download runs. A remote can lose the
     // focus when that happens, so the focus comes back to the button that had it.
+    // A short focus loss during a layout change must not erase the memory. Only
+    // when the focus stays away for a moment, the user has moved it elsewhere.
     val checkFocus = remember { FocusRequester() }
     val greyFocus = remember { FocusRequester() }
-    var checkHadFocus by remember { mutableStateOf(false) }
-    var greyHadFocus by remember { mutableStateOf(false) }
+    var lastFocused by remember { mutableStateOf<Int?>(null) }
+    var checkHasFocus by remember { mutableStateOf(false) }
+    var greyHasFocus by remember { mutableStateOf(false) }
+    var clearJob by remember { mutableStateOf<Job?>(null) }
+
+    fun noteFocus(index: Int, focused: Boolean) {
+        if (index == 0) checkHasFocus = focused else greyHasFocus = focused
+        if (focused) {
+            lastFocused = index
+            clearJob?.cancel()
+            clearJob = null
+        } else if (!checkHasFocus && !greyHasFocus && clearJob == null) {
+            clearJob = scope.launch {
+                delay(250)
+                if (!checkHasFocus && !greyHasFocus) lastFocused = null
+                clearJob = null
+            }
+        }
+    }
 
     LaunchedEffect(state) {
         if (!busy) {
+            // Two frames wait for the layout with the new buttons.
             withFrameNanos { }
-            if (checkHadFocus) runCatching { checkFocus.requestFocus() }
-            else if (greyHadFocus) runCatching { greyFocus.requestFocus() }
+            withFrameNanos { }
+            val target = lastFocused
+            if (target != null && !busy) {
+                runCatching {
+                    if (target == 0) checkFocus.requestFocus()
+                    else greyFocus.requestFocus()
+                }
+            }
         }
     }
 
@@ -183,9 +220,10 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
     // button never disappears under the remote.
     val grey: Pair<String, () -> Unit> = when (val s = state) {
         UpdateUi.Idle -> "Laden und installieren" to { check(thenLoad = true) }
-        UpdateUi.Checking -> "Suche läuft…" to {}
+        UpdateUi.Checking -> "Bitte warten …" to {}
         is UpdateUi.Available -> "Laden und installieren" to { load(s.release) }
-        is UpdateUi.Downloading -> "Lädt … ${s.percent} %" to {}
+        is UpdateUi.Downloading ->
+            "Lädt … ${s.percent.toString().padStart(3)} %" to {}
         is UpdateUi.Blocked -> "Installieren" to { installFile(s.file, s.release) }
         is UpdateUi.Ready -> "Installieren" to { installFile(s.file, s.release) }
         UpdateUi.UpToDate -> "Die App ist aktuell" to {}
@@ -201,61 +239,96 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
     }
 
     // Three buttons do not fit in one row on a phone, so FlowRow wraps them.
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-    ) {
-        // The button stays enabled while a check runs, so the remote keeps its
-        // focus here. A disabled button would drop the focus.
-        Button(
-            onClick = { if (!busy) check() },
-            modifier = Modifier
-                .focusRequester(checkFocus)
-                .onFocusChanged { checkHadFocus = it.isFocused }
-                .focusRing(RoundedCornerShape(24.dp))
+    // A single button is capped at the row width, so its text is cut with "…"
+    // instead of running off a narrow screen.
+    BoxWithConstraints(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+        val maxButton = maxWidth
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Text(
-                text = if (state is UpdateUi.Checking) "Suche läuft…" else "Nach Update suchen",
-                maxLines = 1,
-                softWrap = false
-            )
-        }
-        FilledTonalButton(
-            onClick = grey.second,
-            modifier = Modifier
-                .focusRequester(greyFocus)
-                .onFocusChanged { greyHadFocus = it.isFocused }
-                .focusRing(RoundedCornerShape(24.dp))
-        ) {
-            Text(grey.first, maxLines = 1, softWrap = false)
-        }
-        if (state is UpdateUi.Blocked) {
+            // The button stays enabled while a check runs, so the remote keeps its
+            // focus here. A disabled button would drop the focus.
+            Button(
+                onClick = { if (!busy) check() },
+                modifier = Modifier
+                    .widthIn(max = maxButton)
+                    .focusRequester(checkFocus)
+                    .onFocusChanged { noteFocus(0, it.isFocused || it.hasFocus) }
+                    .focusRing(RoundedCornerShape(24.dp))
+            ) {
+                Text(
+                    text = if (state is UpdateUi.Checking) "Suche läuft…" else "Nach Update suchen",
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             FilledTonalButton(
-                onClick = { Updater.openInstallPermission(context) },
-                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
-            ) { Text("Zu den Einstellungen", maxLines = 1, softWrap = false) }
-        }
-        val available = state as? UpdateUi.Available
-        if (available != null) {
-            FilledTonalButton(
-                onClick = {
-                    scope.launch {
-                        store.setUpdateSnoozeUntil(System.currentTimeMillis() + NovaApp.DAY_MS)
-                        note = "24 Stunden kein Hinweis auf dieses Update."
-                    }
-                },
-                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
-            ) { Text("Später (24 h)", maxLines = 1, softWrap = false) }
-            FilledTonalButton(
-                onClick = {
-                    scope.launch {
-                        store.setSkippedVersion(available.release.tag)
-                        note = "Version ${available.release.tag} wird nicht mehr vorgeschlagen."
-                    }
-                },
-                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
-            ) { Text("Version überspringen", maxLines = 1, softWrap = false) }
+                onClick = grey.second,
+                modifier = Modifier
+                    .widthIn(max = maxButton)
+                    .focusRequester(greyFocus)
+                    .onFocusChanged { noteFocus(1, it.isFocused || it.hasFocus) }
+                    .focusRing(RoundedCornerShape(24.dp))
+            ) {
+                Text(grey.first, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
+            if (state is UpdateUi.Blocked) {
+                FilledTonalButton(
+                    onClick = { Updater.openInstallPermission(context) },
+                    modifier = Modifier
+                        .widthIn(max = maxButton)
+                        .focusRing(RoundedCornerShape(24.dp))
+                ) {
+                    Text(
+                        "Zu den Einstellungen",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            val available = state as? UpdateUi.Available
+            if (available != null) {
+                FilledTonalButton(
+                    onClick = {
+                        scope.launch {
+                            store.setUpdateSnoozeUntil(System.currentTimeMillis() + NovaApp.DAY_MS)
+                            note = "24 Stunden kein Hinweis auf dieses Update."
+                        }
+                    },
+                    modifier = Modifier
+                        .widthIn(max = maxButton)
+                        .focusRing(RoundedCornerShape(24.dp))
+                ) {
+                    Text(
+                        "Später (24 h)",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                FilledTonalButton(
+                    onClick = {
+                        scope.launch {
+                            store.setSkippedVersion(available.release.tag)
+                            note = "Version ${available.release.tag} wird nicht mehr vorgeschlagen."
+                        }
+                    },
+                    modifier = Modifier
+                        .widthIn(max = maxButton)
+                        .focusRing(RoundedCornerShape(24.dp))
+                ) {
+                    Text(
+                        "Version überspringen",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 
@@ -269,7 +342,6 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 4.dp)
             )
-            Hint("Lädt … ${s.percent} %")
         }
         is UpdateUi.Available -> {
             val notes = s.release.notes.trim()

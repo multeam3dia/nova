@@ -3,7 +3,9 @@ package de.nova.player.ui
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -11,6 +13,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -19,6 +23,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -41,22 +47,47 @@ import de.nova.player.data.Profiles
 import de.nova.player.data.Settings
 import de.nova.player.data.SettingsStore
 import de.nova.player.data.SubtitleOptions
+import de.nova.player.update.UpdateRelease
 import de.nova.player.update.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-fun SettingsScreen(store: SettingsStore, library: LibraryStore) {
+fun SettingsScreen(
+    store: SettingsStore,
+    library: LibraryStore,
+    pendingUpdate: UpdateRelease? = null,
+    onTakeUpdate: () -> Unit = {}
+) {
     val settings by store.flow.collectAsState(initial = Settings())
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val scroll = rememberScrollState()
+
+    // A press on "Zum Update" in the banner brings its release here. The area
+    // shows that release at once and scrolls into view, so the remote does not
+    // need to search for it in the long settings list.
+    var offered by remember { mutableStateOf<UpdateRelease?>(null) }
+    val updateAnchor = remember { BringIntoViewRequester() }
+    LaunchedEffect(pendingUpdate) {
+        if (pendingUpdate != null) {
+            offered = pendingUpdate
+            onTakeUpdate()
+        }
+    }
+    LaunchedEffect(offered) {
+        if (offered != null) {
+            withFrameNanos { }
+            runCatching { updateAnchor.bringIntoView() }
+        }
+    }
 
     Column(
         Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scroll)
     ) {
         SectionTitle("Tonspur")
         Text(
@@ -383,10 +414,13 @@ fun SettingsScreen(store: SettingsStore, library: LibraryStore) {
 
         Divider(Modifier.padding(vertical = 8.dp))
 
-        UpdateSection(
-            store = store,
-            currentVersion = Updater.currentVersion(LocalContext.current)
-        )
+        Box(Modifier.bringIntoViewRequester(updateAnchor)) {
+            UpdateSection(
+                store = store,
+                currentVersion = Updater.currentVersion(LocalContext.current),
+                initial = offered
+            )
+        }
 
         Divider(Modifier.padding(vertical = 8.dp))
 
@@ -476,11 +510,22 @@ private fun DiagnoseSection() {
         )
     } else {
         Text(
-            text = dump.lines().takeLast(40).joinToString("\n"),
+            text = wrapLog(dump.lines().takeLast(40).joinToString("\n")),
             style = MaterialTheme.typography.bodySmall,
             fontFamily = FontFamily.Monospace,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
         )
+    }
+}
+
+/**
+ * Adds hidden break points inside very long words. A narrow screen can then
+ * wrap log lines instead of cutting off their end.
+ */
+private fun wrapLog(text: String): String {
+    val longWord = Regex("""\S{41,}""")
+    return longWord.replace(text) { match ->
+        match.value.chunked(40).joinToString("\u200B")
     }
 }

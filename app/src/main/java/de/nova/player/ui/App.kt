@@ -211,10 +211,7 @@ private fun AppNavHost(
                 settings = app.settings,
                 library = library,
                 pendingUpdate = pendingUpdate,
-                onOpenSettings = {
-                    app.clearUpdateHint()
-                    nav.goTo(SETTINGS)
-                },
+                onOpenSettings = { nav.goTo(SETTINGS) },
                 onDismissUpdate = { skip -> app.dismissUpdate(skip) },
                 onOpen = { card ->
                     nav.navigate(detailRoute(card.url, card.kind.name, card.poster))
@@ -231,7 +228,12 @@ private fun AppNavHost(
             )
         }
         composable(SETTINGS) {
-            SettingsScreen(app.settings, library)
+            SettingsScreen(
+                store = app.settings,
+                library = library,
+                pendingUpdate = pendingUpdate,
+                onTakeUpdate = { app.clearUpdateHint() }
+            )
         }
         composable("detail?url={url}&kind={kind}&poster={poster}") { entry ->
             DetailScreen(

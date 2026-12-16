@@ -16,6 +16,7 @@ class MainActivity : ComponentActivity() {
     // press counts once. A long hold counts as no press.
     private var lastClickAt = 0L
     private var clickDownAt = 0L
+    private var swallowClickUp = false
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val key = event.keyCode
@@ -26,11 +27,21 @@ class MainActivity : ComponentActivity() {
             val now = SystemClock.uptimeMillis()
             if (event.action == KeyEvent.ACTION_DOWN) {
                 if (event.repeatCount > 0) return true
+                // A second press right after the first counts once. Its DOWN is
+                // dropped too, so the app never sees a press without release.
+                if (lastClickAt > 0L && now - lastClickAt < CLICK_DEBOUNCE_MS) {
+                    swallowClickUp = true
+                    return true
+                }
+                swallowClickUp = false
                 clickDownAt = now
             } else if (event.action == KeyEvent.ACTION_UP) {
+                if (swallowClickUp) {
+                    swallowClickUp = false
+                    return true
+                }
                 val held = now - clickDownAt
                 if (held > LONG_PRESS_MS) return true
-                if (now - lastClickAt < CLICK_DEBOUNCE_MS) return true
                 lastClickAt = now
             }
         }
