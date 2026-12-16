@@ -44,12 +44,15 @@ import coil.compose.AsyncImage
 import de.nova.player.core.Kind
 import de.nova.player.data.LibraryLogic
 import de.nova.player.data.LibraryStore
+import de.nova.player.data.NewEpisodeInfo
+import de.nova.player.data.NewEpisodesLogic
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.WatchEntry
 
 @Composable
 fun LibraryScreen(
     library: LibraryStore,
+    newEntries: Map<String, NewEpisodeInfo> = emptyMap(),
     onOpenTitle: (String, Kind) -> Unit,
     onPlayEpisode: (ProgressEntry) -> Unit
 ) {
@@ -62,12 +65,17 @@ fun LibraryScreen(
     // Search and sort of the watchlist. The default is newest first.
     var query by rememberSaveable { mutableStateOf("") }
     var byTitle by rememberSaveable { mutableStateOf(false) }
+    // 0 is the watchlist tab, 1 is the "Neue Folgen" tab.
+    var tab by rememberSaveable { mutableStateOf(0) }
     val kind = Kind.entries.getOrNull(filter - 1)
 
     val allContinue = LibraryLogic.started(progress)
     val continueList = LibraryLogic.visible(progress, showAllContinue)
     val list = LibraryLogic.watchlist(watchlist, kind, query, byTitle)
     val counts = LibraryLogic.watchCounts(watchlist, query)
+    val newRows = watchlist.values
+        .filter { newEntries.containsKey(it.url) }
+        .sortedByDescending { newEntries[it.url]?.updatedAt ?: 0L }
 
     // A deleted row takes the focus with it. This key says which row takes
     // the focus instead, so the remote never ends up on nothing.
@@ -108,7 +116,40 @@ fun LibraryScreen(
             }
         }
 
-        item(key = "watch-title") { SectionTitle("Merkliste") }
+        item(key = "watch-title") {
+            ChipRow(
+                labels = listOf(
+                    "Merkliste",
+                    if (newRows.isNotEmpty()) "Neue Folgen (${newRows.size})"
+                    else "Neue Folgen"
+                ),
+                selected = tab,
+                onSelect = { tab = it },
+                markSelected = true
+            )
+        }
+        if (tab == 1) {
+            if (newRows.isEmpty()) {
+                item(key = "new-empty") {
+                    Text(
+                        text = "Keine neuen Folgen.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
+            } else {
+                itemsIndexed(newRows, key = { _, entry -> "new-${entry.url}" }) { _, entry ->
+                    NewEpisodeRow(
+                        entry = entry,
+                        info = newEntries[entry.url],
+                        onClick = {
+                            onOpenTitle(entry.url, LibraryStore.kindOf(entry.kind))
+                        }
+                    )
+                }
+            }
+        } else {
         if (watchlist.isNotEmpty()) {
             item(key = "watch-search") {
                 // On a TV the field stays read only until OK opens the keyboard.
@@ -181,6 +222,44 @@ fun LibraryScreen(
                     }
                 )
             }
+        }
+        }
+    }
+}
+
+@Composable
+private fun NewEpisodeRow(
+    entry: WatchEntry,
+    info: NewEpisodeInfo?,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusRing(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Poster(entry.poster)
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(start = 12.dp)
+        ) {
+            Text(
+                text = entry.title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = if (info != null) NewEpisodesLogic.label(info.count, info.season)
+                else "Neue Folgen",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
         }
     }
 }

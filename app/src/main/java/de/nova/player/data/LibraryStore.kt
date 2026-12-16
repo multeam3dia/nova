@@ -141,6 +141,11 @@ class LibraryStore(
     private val _watchlist = MutableStateFlow<Map<String, WatchEntry>>(emptyMap())
     val watchlist: StateFlow<Map<String, WatchEntry>> = _watchlist.asStateFlow()
 
+    // False until the first read from the database, so a check at app start
+    // never runs on an empty watchlist.
+    private val _loaded = MutableStateFlow(false)
+    val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
+
     init {
         scope.launch {
             dao.progress(profile).collect { rows ->
@@ -150,6 +155,7 @@ class LibraryStore(
         scope.launch {
             dao.watchlist(profile).collect { rows ->
                 _watchlist.value = rows.associate { it.url to it.toDomain() }
+                _loaded.value = true
             }
         }
     }

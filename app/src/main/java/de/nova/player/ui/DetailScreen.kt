@@ -67,6 +67,7 @@ fun DetailScreen(
     settingsStore: SettingsStore,
     cache: ContentCache,
     posterFallback: String? = null,
+    onSeen: (String) -> Unit = {},
     onBack: () -> Unit,
     onPlay: (Details, Episode) -> Unit
 ) {
@@ -80,6 +81,9 @@ fun DetailScreen(
     val progress by library.progress.collectAsState()
     val settings by settingsStore.flow.collectAsState(initial = Settings())
     val scope = rememberCoroutineScope()
+
+    // Opening the title counts as seen, so it leaves the "Neue Folgen" list.
+    LaunchedEffect(url) { onSeen(url) }
 
     LaunchedEffect(url, attempt) {
         val cached = cache.details(url)

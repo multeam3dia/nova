@@ -3,6 +3,7 @@ package de.nova.player.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -21,7 +22,10 @@ data class Settings(
     val profile: String = LibraryStore.DEFAULT_PROFILE,
     val profiles: List<String> = listOf(LibraryStore.DEFAULT_PROFILE),
     val updateRepo: String = "multeam3dia/nova",
-    val searches: List<String> = emptyList()
+    val searches: List<String> = emptyList(),
+    val layout: String = LayoutMode.AUTO.name,
+    val newEpisodesCheck: String = CheckMode.BACKGROUND.name,
+    val newEpisodesHours: Int = CheckInterval.DEFAULT_HOURS
 )
 
 class SettingsStore(private val context: Context) {
@@ -37,6 +41,9 @@ class SettingsStore(private val context: Context) {
     private val keyProfiles = stringPreferencesKey("profiles")
     private val keyRepo = stringPreferencesKey("update_repo")
     private val keySearches = stringPreferencesKey("searches")
+    private val keyLayout = stringPreferencesKey("layout")
+    private val keyCheck = stringPreferencesKey("new_episodes_check")
+    private val keyCheckHours = intPreferencesKey("new_episodes_hours")
 
     val flow: Flow<Settings> = context.dataStore.data.map { prefs ->
         val profiles = Profiles.decode(prefs[keyProfiles])
@@ -53,7 +60,12 @@ class SettingsStore(private val context: Context) {
                 ?: LibraryStore.DEFAULT_PROFILE,
             profiles = profiles,
             updateRepo = prefs[keyRepo] ?: "multeam3dia/nova",
-            searches = SearchHistory.decode(prefs[keySearches])
+            searches = SearchHistory.decode(prefs[keySearches]),
+            layout = LayoutMode.parse(prefs[keyLayout]).name,
+            newEpisodesCheck = CheckMode.parse(prefs[keyCheck]).name,
+            newEpisodesHours = CheckInterval.clamp(
+                prefs[keyCheckHours] ?: CheckInterval.DEFAULT_HOURS
+            )
         )
     }
 
@@ -121,5 +133,17 @@ class SettingsStore(private val context: Context) {
 
     suspend fun clearSearches() {
         context.dataStore.edit { it.remove(keySearches) }
+    }
+
+    suspend fun setLayout(value: String) {
+        context.dataStore.edit { it[keyLayout] = LayoutMode.parse(value).name }
+    }
+
+    suspend fun setNewEpisodesCheck(value: String) {
+        context.dataStore.edit { it[keyCheck] = CheckMode.parse(value).name }
+    }
+
+    suspend fun setNewEpisodesHours(value: Int) {
+        context.dataStore.edit { it[keyCheckHours] = CheckInterval.clamp(value) }
     }
 }

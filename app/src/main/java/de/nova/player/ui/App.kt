@@ -21,6 +21,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -32,13 +33,20 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.compose.rememberNavController
 import de.nova.player.NovaApp
 import de.nova.player.core.Details
 import de.nova.player.core.Episode
+import de.nova.player.data.CheckInterval
+import de.nova.player.data.CheckMode
 import de.nova.player.data.LibraryStore
+import de.nova.player.data.NewEpisodeInfo
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.Settings
+import kotlinx.coroutines.delay
 
 private const val HOME = "home"
 private const val LIBRARY = "library"
@@ -83,6 +91,43 @@ fun NovaRoot() {
     val onMain = route in mainRoutes
     val inPlayer = route?.startsWith("player") == true
 
+    // "Neue Folgen": the check at app start runs always once. While the app
+    // stays open, it checks again after the chosen time. The background
+    // service takes over when the app is closed.
+    val libraryLoaded by library.loaded.collectAsState()
+    val newEntriesByProfile by app.newEpisodes.entries.collectAsState()
+    val newEntries = newEntriesByProfile[settings.profile].orEmpty()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(
+        settings.profile,
+        libraryLoaded,
+        settings.newEpisodesCheck,
+        settings.newEpisodesHours,
+        lifecycleOwner
+    ) {
+        if (!libraryLoaded) return@LaunchedEffect
+        val profile = settings.profile
+        val mode = CheckMode.parse(settings.newEpisodesCheck)
+        val hours = CheckInterval.clamp(settings.newEpisodesHours)
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val startCheck = app.markStartChecked(profile)
+            val due = startCheck || (mode != CheckMode.OFF && CheckInterval.isDue(
+                app.newEpisodes.lastCheckAt(profile),
+                System.currentTimeMillis(),
+                hours
+            ))
+            if (due) runCatching { app.runCheck(profile) }
+            if (mode == CheckMode.OFF) return@repeatOnLifecycle
+            while (true) {
+                val last = app.newEpisodes.lastCheckAt(profile) ?: System.currentTimeMillis()
+                val wait = (last + CheckInterval.intervalMs(hours) - System.currentTimeMillis())
+                    .coerceAtLeast(1_000L)
+                delay(wait)
+                runCatching { app.runCheck(profile) }
+            }
+        }
+    }
+
     if (isTv) {
         // A TV has no bottom bar. A rail on the left keeps the focus order simple.
         Row(
@@ -117,7 +162,13 @@ fun NovaRoot() {
                         bottom = if (inPlayer) 0.dp else 32.dp
                     )
             ) {
-                AppNavHost(nav, app, library)
+                AppNavHost(
+                    nav,
+                    app,
+                    library,
+                    newEntries = newEntries,
+                    onSeenTitle = { url -> app.newEpisodes.remove(settings.profile, url) }
+                )
             }
         }
     } else {
@@ -132,7 +183,14 @@ fun NovaRoot() {
                 }
             }
         ) { padding ->
-            AppNavHost(nav, app, library, Modifier.padding(padding))
+            AppNavHost(
+                nav,
+                app,
+                library,
+                newEntries = newEntries,
+                onSeenTitle = { url -> app.newEpisodes.remove(settings.profile, url) },
+                modifier = Modifier.padding(padding)
+            )
         }
     }
 }
@@ -142,6 +200,8 @@ private fun AppNavHost(
     nav: NavHostController,
     app: NovaApp,
     library: LibraryStore,
+    newEntries: Map<String, NewEpisodeInfo>,
+    onSeenTitle: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     NavHost(navController = nav, startDestination = HOME, modifier = modifier) {
@@ -158,6 +218,7 @@ private fun AppNavHost(
         composable(LIBRARY) {
             LibraryScreen(
                 library = library,
+                newEntries = newEntries,
                 onOpenTitle = { url, kind -> nav.navigate(detailRoute(url, kind.name)) },
                 onPlayEpisode = { entry -> nav.navigate(playerRouteFrom(entry)) }
             )
@@ -173,6 +234,7 @@ private fun AppNavHost(
                 settingsStore = app.settings,
                 cache = app.cache,
                 posterFallback = entry.arguments?.getString("poster")?.takeIf { it.isNotBlank() },
+                onSeen = onSeenTitle,
                 onBack = { nav.popBackStack() },
                 onPlay = { details, episode -> nav.navigate(playerRoute(details, episode)) }
             )

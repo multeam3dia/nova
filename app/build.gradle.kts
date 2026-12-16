@@ -22,7 +22,7 @@ android {
         targetSdk = 34
         // The release workflow passes the version from the git tag.
         versionCode = (project.findProperty("VER_CODE") as String?)?.toIntOrNull() ?: 10
-        versionName = (project.findProperty("VER_NAME") as String?) ?: "0.8.2"
+        versionName = (project.findProperty("VER_NAME") as String?) ?: "0.8.3"
     }
 
     // A fixed key is needed: Android installs an update only from the same key.
@@ -110,6 +110,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")

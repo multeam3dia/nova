@@ -1,0 +1,99 @@
+package de.nova.player.data
+
+import de.nova.player.core.Details
+import de.nova.player.core.Episode
+import de.nova.player.core.Kind
+import de.nova.player.core.Season
+
+/**
+ * Compares the fresh details and episode lists of every watchlist title with
+ * the lists in the cache. The network calls are passed in, so a unit test can
+ * check the comparison without Android.
+ */
+object NewEpisodesChecker {
+
+    /**
+     * Checks all watchlist titles of [profile]. Returns the number of titles
+     * with new episodes found in this run.
+     */
+    suspend fun check(
+        profile: String,
+        watchlist: Collection<WatchEntry>,
+        cache: ContentCache,
+        store: NewEpisodesStore,
+        fetchDetails: suspend (Kind, String) -> Details,
+        fetchEpisodes: suspend (Kind, String) -> List<Episode>
+    ): Int {
+        store.prune(profile, watchlist.mapTo(HashSet()) { it.url })
+        var changed = 0
+        for (entry in watchlist) {
+            val kind = LibraryStore.kindOf(entry.kind)
+            // Films have no episodes, so there is nothing to check.
+            if (kind == Kind.MOVIE) continue
+            val savedDetails = cache.savedDetails(entry.url)
+            val freshDetails = runCatching { fetchDetails(kind, entry.url) }.getOrNull() ?: continue
+            if (freshDetails.single) {
+                cache.putDetails(entry.url, freshDetails)
+                continue
+            }
+            val seasons = freshDetails.seasons.filter { it.number != null }
+
+            if (savedDetails == null) {
+                // First sight of this title: only save the lists as a base.
+                for (season in seasons) {
+                    val episodes = runCatching { fetchEpisodes(kind, season.url) }
+                        .getOrNull() ?: continue
+                    cache.putEpisodes(season.url, episodes)
+                }
+                cache.putDetails(entry.url, freshDetails)
+                continue
+            }
+
+            val fetched = fetchAll(kind, seasons, fetchEpisodes) ?: continue
+            val knownSeasons = savedDetails.seasons.mapTo(HashSet()) { it.url }
+            var newCount = 0
+            var newSeasonNo: Int? = null
+            val updates = ArrayList<Pair<Season, List<Episode>>>()
+            for ((season, episodes) in fetched) {
+                val saved = cache.savedEpisodes(season.url)
+                val added = NewEpisodesLogic.added(
+                    saved = saved,
+                    fresh = episodes,
+                    newSeason = season.url !in knownSeasons
+                )
+                if (added.isNotEmpty()) {
+                    newCount += added.size
+                    val number = NewEpisodesLogic.seasonOf(added, season.number)
+                    if (number != null && (newSeasonNo == null || number > newSeasonNo!!)) {
+                        newSeasonNo = number
+                    }
+                }
+                updates.add(season to episodes)
+            }
+            // Only change the cache when every season could be read. On a
+            // network error the next check sees the same lists again.
+            for ((season, episodes) in updates) cache.putEpisodes(season.url, episodes)
+            cache.putDetails(entry.url, freshDetails)
+            if (newCount > 0) {
+                store.add(profile, entry.url, newCount, newSeasonNo)
+                changed += 1
+            }
+        }
+        return changed
+    }
+
+    /** Reads every season, or null when one of them fails. */
+    private suspend fun fetchAll(
+        kind: Kind,
+        seasons: List<Season>,
+        fetchEpisodes: suspend (Kind, String) -> List<Episode>
+    ): List<Pair<Season, List<Episode>>>? {
+        val out = ArrayList<Pair<Season, List<Episode>>>()
+        for (season in seasons) {
+            val episodes = runCatching { fetchEpisodes(kind, season.url) }.getOrNull()
+                ?: return null
+            out.add(season to episodes)
+        }
+        return out
+    }
+}

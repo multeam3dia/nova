@@ -30,6 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import de.nova.player.data.BackupLogic
+import de.nova.player.data.CheckInterval
+import de.nova.player.data.CheckMode
+import de.nova.player.data.LayoutMode
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.Profiles
 import de.nova.player.data.Settings
@@ -133,6 +136,95 @@ fun SettingsScreen(store: SettingsStore, library: LibraryStore) {
         ChipRow(autoplay, if (settings.autoplayNextSeason) 0 else 1, onSelect = {
             scope.launch { store.setAutoplayNextSeason(it == 0) }
         })
+
+        Divider(Modifier.padding(vertical = 8.dp))
+
+        SectionTitle("Neue Folgen")
+        Text(
+            text = "Prüft die Merkliste auf neue Folgen. Beim App-Start wird immer " +
+                "einmal geprüft, unabhängig von dieser Einstellung.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+        val checkModes = CheckMode.entries
+        ChipRow(
+            labels = checkModes.map { it.label },
+            selected = checkModes.indexOf(CheckMode.parse(settings.newEpisodesCheck))
+                .coerceAtLeast(0),
+            onSelect = { index ->
+                val mode = checkModes.getOrNull(index) ?: return@ChipRow
+                scope.launch { store.setNewEpisodesCheck(mode.name) }
+            }
+        )
+        if (!LocalIsTv.current) {
+            Text(
+                text = "Im Hintergrund prüft die App regelmäßig mit " +
+                    "Internetverbindung. Das kann auf dem Handy etwas Akku kosten. " +
+                    "Mehr Titel in der Merkliste brauchen mehr Daten. " +
+                    "Ein größerer Abstand spart Akku und Daten.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+            )
+        }
+        Text(
+            text = "Abstand zwischen zwei Prüfungen: ${settings.newEpisodesHours} Stunden",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp)
+        )
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilledTonalButton(
+                onClick = {
+                    scope.launch {
+                        store.setNewEpisodesHours(settings.newEpisodesHours - 1)
+                    }
+                },
+                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+            ) {
+                Text("−", maxLines = 1, softWrap = false)
+            }
+            Text(
+                text = "${settings.newEpisodesHours} Stunden",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 14.dp)
+            )
+            FilledTonalButton(
+                onClick = {
+                    scope.launch {
+                        store.setNewEpisodesHours(settings.newEpisodesHours + 1)
+                    }
+                },
+                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+            ) {
+                Text("+", maxLines = 1, softWrap = false)
+            }
+        }
+
+        Divider(Modifier.padding(vertical = 8.dp))
+
+        SectionTitle("Darstellung")
+        Text(
+            text = "Legt fest, ob die App das TV- oder Handy-Layout nutzt. " +
+                "Automatisch erkennt das Gerät. Bei Problemen lässt sich das " +
+                "hier von Hand umstellen.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+        val layouts = LayoutMode.entries
+        ChipRow(
+            labels = layouts.map { it.label },
+            selected = layouts.indexOf(LayoutMode.parse(settings.layout)).coerceAtLeast(0),
+            onSelect = { index ->
+                val layout = layouts.getOrNull(index) ?: return@ChipRow
+                scope.launch { store.setLayout(layout.name) }
+            }
+        )
 
         Divider(Modifier.padding(vertical = 8.dp))
 

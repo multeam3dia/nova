@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +40,9 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import de.nova.player.NovaApp
+import de.nova.player.data.LayoutMode
+import de.nova.player.data.Settings
 
 /** True on Android TV and Fire TV. */
 val LocalIsTv = staticCompositionLocalOf { false }
@@ -50,7 +54,10 @@ fun Context.isTelevision(): Boolean =
 @Composable
 fun ProvideTvFlag(content: @Composable () -> Unit) {
     val context = LocalContext.current
-    val tv = remember(context) { context.isTelevision() }
+    val app = context.applicationContext as NovaApp
+    val settings by app.settings.flow.collectAsState(initial = Settings())
+    val detected = remember(context) { context.isTelevision() }
+    val tv = LayoutMode.usesTv(settings.layout, detected)
     CompositionLocalProvider(LocalIsTv provides tv, content = content)
 }
 
