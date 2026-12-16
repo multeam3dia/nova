@@ -15,6 +15,13 @@ Notiert am 16.12.2026. Diese Liste ist für spätere Versionen gedacht.
 
 4. **Upscaler, eventuell mit Lossless Scaling**
    Filme und Serien hochskalieren, eventuell über Lossless Scaling (`lossless.dll`).
+   Erkenntnis aus der Recherche am 16.12.2026: Sinnvollster erster Schritt für Nova
+   ist FSR 1 (EASU + RCAS) über `androidx.media3:media3-effect` als `GlEffect` mit
+   `setVideoEffects`. FSR 1 ist für echtes Filmmaterial gedacht, auch für Live-Action,
+   und braucht keinen nativen Code. Standardmäßig aus, per Einstellung an, weil alte
+   Fire-TV-Sticks schwach sind. `lossless.dll` ist nur Frame Generation
+   (Zwischenbilder), kein Upscaling. Der Android-Port braucht Vulkan 1.2 und neue
+   Adreno-GPUs und ist damit für Fire TV und Android 5.1 ungeeignet.
 
 ## Ideen aus anderen Apps (Code geprüft)
 
