@@ -109,7 +109,8 @@ Hikari, Anikku, Animiru und stremio-core. Nach Wert sortiert.
 
 23. **Upscaling per Shader (Anime4K)**
     Sozo (`shader_presets.dart`) nutzt Schärfe-, Entrausch- und Entblur-Stufen. Das
-    geht nur mit dem mpv-Player, nicht mit Media3.
+    geht nur mit dem mpv-Player, nicht mit Media3. Für Media3 gibt es eine einfachere
+    Variante: Schärfe und Farbvorlagen als `GlEffect` (siehe Idee 51).
 
 24. **Einträge zusammenführen und umziehen**
     Anikku (`MergedSource.kt`, `MigrationListScreenModel.kt`) führt gleiche Titel aus
@@ -297,3 +298,429 @@ Diese Ideen stammen aus dem Code, nicht aus den READMEs. Geprüft am 16.12.2026.
 
 Hinweis zu Lizenzen: Cloudstream, Sozo und Animiru stehen unter GPL-3.0. Ideen kann
 man übernehmen, Code aber nicht ohne Lizenzprüfung kopieren.
+
+## Dritter Code-Durchgang: Tiefenprüfung
+
+Geprüft am 16.12.2026 in ganzen Modulen, nicht in Stichproben: Cloudstream, Sozo,
+Hikari, Anikku, Streamflix Reborn und stremio-core. Zusätzlich wurde Nova selbst
+gegen die Liste geprüft (siehe Abschnitt „Abgleich mit Nova“).
+
+### Neue Ideen
+
+#### Hoher Wert
+
+50. **Spulen, Puffer und Direktdateien robuster machen**
+    Cloudstream (`CS3IPlayer.kt:1290-1325`, `UpdatedMatroskaExtractor.kt`) erlaubt beim
+    Springen ±0,3 s Abweichung, hält 30 s Rückpuffer und macht RAM-Puffer,
+    Pufferlänge und Platten-Cache (LRU) einstellbar. Eigene Extractor-Flags samt
+    SeekMap lassen MKV mit Index am Dateiende und fragmentierte MP4 spulen; nach
+    `STATE_READY` springt der Player erneut an die gespeicherte Position, wenn der
+    erste Sprung vor dem Indexaufbau daneben lag (`1493-1505`). Passt direkt zu
+    Novas Media3-Player.
+
+51. **Schärfe und Farbvorlagen direkt in Media3**
+    Hikari (`FsrUpscaler.kt`, `ColorGradeEffect.kt`, `EnhancePreset.kt`) baut
+    Schärfe als Media3-`GlEffect` (`setVideoEffects`): Stärken 0,8 / 1,5 / 2,4 / 2,1,
+    Zielgröße begrenzt, Schärfung auf 75 % des lokalen Kontrasts gedeckelt. Die
+    Farbvorlage (Natural, Vibrant, Movie, Cinematic, Warm, Cool, Anime, Bright, eigene)
+    ist ein einziger GLSL-Pass mit eigenem Pivot statt Media3-`HslAdjustment`
+    (das bei HDR wirft). Damit geht auch auf Nova ohne mpv etwas.
+
+52. **Werbeblöcke in HLS entfernen, getarnte Streams auspacken**
+    Hikari (`HlsPlaylistCleaner.kt`, `PlaylistCheck.kt`) entfernt bei VOD nur Blöcke,
+    die in `#EXT-X-CUE-OUT..CUE-IN` liegen, Werbewörter in der URL haben oder höchstens
+    120 s lang sind und von anderer Quelle als die Hauptgruppe kommen. Nie mehr als
+    35 % der Laufzeit entfernen, sonst bleibt alles. `unwrapManifestText` repariert
+    BOM, Müll vor `#EXTM3U`, HTML-Fehler und fehlenden Kopf; `unwrapDisguisedMedia`
+    findet MPEG-TS/fMP4 hinter gefälschten PNG/GIF/JPEG-Headern. VOD-Playlists unter
+    75 s gelten als vermutliche Werbung. Der Interceptor tauscht live im OkHttp-Client.
+
+53. **Software-Decoder als Rückfall (FFmpeg)**
+    Cloudstream (`FixedNextRenderersFactory.kt`, `CS3IPlayer.kt:1136-1170`) ergänzt
+    Media3 um FFmpeg-Renderer (nextlib) mit vier Modi getrennt für Bild und Ton:
+    Automatisch, Hardware, Hardware→Software, Software→Hardware. Automatisch heißt:
+    Ton mit FFmpeg-Rückfall, Bild am TV bewusst aus. Der Text-Renderer muss selbst
+    gebaut werden, weil der von nextlib `ERROR_CODE_FAILED_RUNTIME_CHECK` wirft.
+    Für Nova: Ton-Rückfall (AC3/EAC3/DTS) am Handy, am Fire TV abschaltbar.
+
+54. **Untertitel-Stil mit Vorschau, Hörbeschreibungen entfernen, Cues glätten**
+    Cloudstream (`ui/subtitles/SubtitlesFragment.kt`, `CS3IPlayer.kt:1196-1255`,
+    `FullScreenPlayer.kt:514-636`) zeigt Stiländerungen in einer Live-Vorschau,
+    erlaubt eigene Schriftdatei, Größe 5–60, Kontur, Hintergrund und Ausrichtung,
+    und entfernt Hörbeschreibungen wie `[Klopfen]` per Regex. Cues mit gleicher
+    Zeilenanker-Position werden zu einem Cue zusammengeführt, doppelte Texte fallen
+    raus. Für den Versatz: pausieren, Zeile antippen (setzt exakt), ±100/±1000 ms,
+    Hinweis „zu früh/zu spät“, Versatz je Folge auf 0.
+
+55. **Untertitel automatisch synchronisieren**
+    Stremio (`subtitle_alignment.rs`, `constants.rs:64-67`) vergleicht eine Signatur
+    der eingebetteten Untertitel (bis 6 Spuren, 250-ms-Raster) mit externen Cues.
+    Grob −30 s bis +30 s in 1-s-Schritten, dann ±750 ms fein in 250-ms-Schritten.
+    Übernommen wird nur ein Vielfaches von 250 ms bis ±30 s. Schwellen: Jaccard
+    ≥ 0,85 bei ≥ 30 Rastern und Vorsprung 0,05; wahlweise Enthaltung ≥ 0,90 und
+    ≥ 40 Raster; Dialogstart-Erkennung ab 60 Startpunkten (IQR ≤ 1200 ms). Klappt
+    der erste Untertitel nicht, bis zu 3 weitere gleicher Sprache versuchen. Der
+    Abgleich selbst läuft lokal.
+
+56. **Merkliste mit Status und Dubletten-Warnung**
+    Cloudstream (`WatchType.kt`, `ResultViewModel2.kt:1000-1098`) kennt Status wie
+    „Schaue gerade“, „Abgeschlossen“, „Pausiert“, „Abgebrochen“, „Geplant“ und
+    Filterchips auf dem Startbildschirm. Beim Merken prüft es auf gleiche
+    IMDb-/TMDb-/MAL-/AniList-ID oder gleichen normalisierten Titel mit passendem
+    Jahr (Jahr darf fehlen): Dialog „Trotzdem hinzufügen / Abbrechen / Ersetzen“;
+    Ersetzen übernimmt das ursprüngliche Merk-Datum. Ergänzt Novas Merkliste,
+    unabhängig von der Dubletten-Entfernung in der globalen Suche.
+
+57. **„Bis hierher gesehen“ und feste Prozentmarken**
+    Cloudstream (`ResultViewModel2.kt:1396-1404, 1586-1610`) markiert alle früheren
+    Staffeln und die Folgen bis zur gewählten als gesehen, erneut ausgeführt hebt es
+    das wieder auf. `GeneratorPlayer.kt:1746-1840` registriert Marken als
+    ExoPlayer-Messages statt bei jedem Positions-Event: 50 % (Skip-Knopf), 80 %
+    (nächste Folge vorladen), 90 % (als gesehen, Weiterschauen weiter). Der
+    „Folge abspielen“-Knopf zeigt die erste Folge nach der letzten mit ≥ 90 %.
+
+58. **Qualitätsprofil je Netz (Handy)**
+    Cloudstream (`QualityDataHelper.kt`, `FullScreenPlayer.kt:1453-1462`,
+    `CS3IPlayer.kt:1454-1460`) hat Profile für WLAN, Mobilfunk und Download, wählt
+    sie beim Start nach Netz und erlaubt getrennte Maximalauflösung für WLAN und
+    Mobilfunk. Eine Quelle mit Priorität ≥ 10 startet sofort, der Rest lädt im
+    Hintergrund. Für Nova reicht eine Einstellung „Auf Mobilfunk kleinste/gedeckelte
+    Qualität“; am Fire TV wirkungslos.
+
+59. **Nur-Ton im Hintergrund mit Medienbenachrichtigung**
+    Cloudstream (`GeneratorPlayer.kt:300-448, 451-470`, `CS3IPlayer.kt:1052-1056,
+    1441`) spielt „als Ton“ weiter, wenn die App in den Hintergrund geht.
+    Benachrichtigung mit Titel/Folge, Poster (10 Versuche à 1 s), Pause, ±30 s,
+    Stop (beendet den Player), Chronometer als Fortschritt. Kopfhörer ziehen pausiert.
+
+60. **Einstellungen ohne Konto vom Handy auf den TV übertragen**
+    Hikari (`pair/PairHost.kt`, `PairClient.kt`, `PairProtocol.kt`): Der TV exportiert
+    die Sicherung, öffnet einen HTTP-Server auf Port 8787 (20 Ausweichports) mit
+    Einmal-Code, sendet ein UDP-Beacon auf 47821 und antwortet auf `HIKARI-PAIR?<code>`.
+    Das Handy im selben WLAN holt `/bundle?t=<code>`, Limit 256 MB, falscher Code 403.
+    Kein Server, keine Cloud; passt zu Novas vorhandener Sicherung.
+
+61. **Quellen-Selbsttest in vier Stufen**
+    Sozo (`provider_probe.dart`) prüft Suche → Detail → erste Folge auflösen →
+    echter Abruf mit `GET Range: bytes=0-1023`, 12 s Timeout, Erfolg nur bei HTTP
+    200/206. Bewusst kein `HEAD`, weil viele CDNs darauf 405 oder einen falschen
+    Status liefern. Zwei Suchbegriffe nacheinander; „nichts gefunden“ ist kein Fehler.
+    Ein Testlauf bestraft die Quelle nicht. Für Nova: „Quelle testen“ in Einstellungen
+    oder Diagnose, Ergebnis ohne Namen der Quelle in der normalen UI.
+
+62. **Kaputte Cover automatisch ersetzen**
+    Visionflix (`ArtworkLoader.kt`, `ArtworkRepair.kt`) repariert bei leerer oder
+    ungültiger URL, 404 und 401/403 bei bekannten Hosts. Parallele Versuche fürs
+    selbe Bild werden zusammengefasst. Erst wird der Titel neu von der Quelle geholt,
+    dann TMDB per Titel/Jahr als Cover-Fallback; nur kaputte Felder werden ersetzt.
+    Ein Hintergrund-Worker repariert alle gespeicherten Einträge.
+
+63. **Jugendschutz mit Altersfreigabe**
+    Visionflix (`ParentalControlUtils.kt`, `TmdbUtils.kt:123-268, 519-610`): maximales
+    Alter als Einstellung, Filter auf Listen, Suche und globaler Suche. Unbekannte
+    Freigabe = ausblenden. Note über TMDB-ID, sonst Titel+Jahr; Land nach Sprache
+    (de→DE), dann US/GB/DE/FR/ES/IT/PT. TV-MA = 18, R = 17, PG-13 = 13, TV-PG = 10,
+    TV-Y = 0. Passt zu Novas Profilen (Kinderprofil).
+
+#### Mittlerer Wert
+
+64. **App- und Profil-Sperre mit PIN**
+    Sozo (`pin_secrets.dart`, App-Lock-Modul) und Hikari (`AppLock.kt`, `Profiles.kt`)
+    speichern die PIN als PBKDF2-HMAC-SHA256 mit 16-Byte-Salt (60.000 bzw. 120.000
+    Runden, konstanter Vergleich, außerhalb des Hauptthreads). 5 Fehlversuche frei,
+    dann 30 s Sperre, jeweils verdoppelt bis 1 h. Ist der Keystore nicht lesbar, wird
+    die Sperre nicht still deaktiviert, sondern der Reset wischt zuerst alle
+    geschützten Daten. Optional Biometrie, eigenes Passwort je Profil.
+
+65. **Schaustatistik und Verlauf pausieren**
+    Hikari (`WatchStats.kt`, `HistoryScreen.kt`) zählt gesehene Zeit je Tag und Titel,
+    zeigt eine 12-Wochen-Heatmap, Tages-/Wochenserien (ein leerer heutiger Tag lässt
+    die Serie ab gestern weiterzählen), Ränge von 1 h bis 1000 h (1 XP je 6 min) und
+    Lieblingstitel. Im Verlauf gibt es „Verlauf pausieren“ und Löschen einzelner
+    Einträge. Ergänzt „Weiterschauen“.
+
+66. **Qualität und Format am Cover zeigen, ohne Quelle**
+    Hikari (`TitleQuality.kt`, `ServerMeta.kt`, `DefaultPlayback.kt`) merkt sich die
+    beste je gesehene Qualität unter `Titel|Jahr` (Fallback nur Titel, max. 2000
+    Einträge): 4K > 1080p > 720p > 480p > DVD > 360p > HDR > Blu-ray > Web > HD > CAM.
+    Die Angaben werden nur belegt aus Name, Details und URL gelesen (Auflösung,
+    HDR/DV, HEVC/AV1/AVC, WEB-DL/Blu-ray/HDCAM, Audio, Größe). Breite zählt mit
+    (`1920×800` = 1080p), „English Sub“ ist keine Tonspur, ISO-639-2/1 werden
+    normalisiert; Qualitätswahl nimmt die höchste ≤ Wunsch, sonst die kleinste darüber.
+
+67. **Scrollposition merken, Tab-Klick führt nach oben**
+    Hikari (`ScrollKeeper.kt`, `PosterLoader.kt`) merkt Index, Offset und den
+    Schlüssel des obersten Eintrags, wartet nach Rückkehr bis 10 s auf den Anker und
+    folgt ihm 15 s (z. B. beim Nachladen). Sobald der Nutzer selbst scrollt, wird
+    nicht mehr eingegriffen. Ein Tipp auf einen Tab setzt die Positionen für 3 s
+    zurück. Während des Scrollens pausieren Laden und Dekodieren der Cover.
+
+68. **Player-Tasten selbst anordnen**
+    Hikari (`PlayerControls.kt`, `PlayerUiStyle.kt`) verschiebt 16 Player-Elemente
+    (Favorit, PiP, Sperre, Tempo, Folgen, Quellen, Qualität, Ton, Untertitel,
+    Intro-Skip usw.) auf vier Ziele: obere Leiste, unten links, unten rechts,
+    ausgeblendet. Dazu Größe, Farbe, Hintergrund, Form, Deckkraft 20–100 % und
+    Verschiebung ±40 dp je Element.
+
+69. **Merkliste geteilt speichern**
+    Stremio (`library_bucket.rs`, `update_library.rs:382-470`) legt die 200 Einträge
+    mit jüngstem Änderungsdatum in die Datei `library_recent`, den Rest in `library`.
+    Eine Änderung schreibt nur das betroffene Teil; Gleichstände am 200. Platz
+    werfen niemanden willkürlich raus. Macht Merkliste und Fortschritt auf Fire TV
+    und Handy schneller.
+
+70. **Benachrichtigungen bei neuen Folgen**
+    Sozo (`release_entry.dart`, `release_notifier.dart`, `notification_service.dart`)
+    nutzt einen Eintrag pro Titel statt pro Folge („10–12“ wächst zu „10–13“),
+    stabile FNV-1a-IDs (Dart-`hashCode` ist nicht stabil), Aktionen „Ansehen“ und
+    „Als gesehen“, ab 2 Titeln eine Sammelbenachrichtigung, Poster als 2:1-Banner
+    und Gruppen „Heute / Gestern / diese Woche / früher“ nach lokalem Kalendertag.
+    Feed max. 60 Einträge, 30 Tage. Berechtigungsdialog-Sperre: „Später“ 3/14/30 Tage.
+
+### Regeln und Präzisierungen für bestehende Ideen
+
+- **Fehler und andere Quelle (5, 25):** Cloudstream (`CS3IPlayer.kt:1616-1625`) wechselt
+  bei `ERROR_CODE_IO_NETWORK_CONNECTION_FAILED` nach dem ersten Bild nicht die
+  Quelle, sondern ruft nur `prepare()` erneut auf und spielt den Puffer weiter; ein
+  Wechsel behält Position und Untertitel. Fehlercodes werden in 5 Gruppen geordnet
+  (Datei/Quelle, Netz/Fernserver, Decoder/Renderer, Format nicht unterstützt, kaputte
+  Kodierung/Manifest). OkHttp-Interceptor wandelt jedes Nicht-`IOException`-`Throwable`
+  in `IOException` um, sonst stürzt der OkHttp-Dispatcher ab (`RequestsHelper.kt:44-53`).
+- **Quellen-Urteil (5):** Sozo (`source_failure.dart`, `source_check_service.dart`)
+  sucht HTTP-Codes nur als eigenes Token (eine 404 in einer Content-ID zählt nicht)
+  und kennt gone, blocked, rateLimited, unreachable, incompatible, outdated, broken.
+  Todesurteil: 2 Fehler mit ≥ 10 min Abstand, ODER 3 in Folge, ODER 2× 404/410.
+  blocked/rateLimited/outdated/incompatible erhöhen den Zähler nicht. Eine leere
+  Antwort löscht einen Fehlerstand nicht. Bei ≥ 4 Ergebnissen und ≥ 70 %
+  `unreachable` wird nichts gespeichert. Urteile verfallen nach 7 Tagen.
+- **Auflösung und tote Hosts (5):** Hikari (`StreamCache.kt`, `StreamProbe.kt`,
+  `PlayerHttp.kt`) cached Server-Listen 10 min (max. 40 Titel), nie Abspiel-URLs;
+  ein zweiter Play-Tipp auf denselben Titel hängt sich an die laufende Extraktion
+  (Anspruch verfällt nach 60 s); Hosts mit 2 Fehlschlägen in Folge bekommen 2 min
+  Pause, 403/428-Hosts werden vor dem Abspielen geprüft. Der Player nutzt einen
+  eigenen OkHttp-Client mit 15/20/15 s Timeouts, 40 Anfragen gesamt und 10 pro Host.
+- **Quellenwechsel (5):** Hikari (`SameVideoGuard.kt`, `EpisodeMatcher.kt`,
+  `ServerMemory.kt`) filtert Kandidaten über Staffel+Folge und Titelverträglichkeit
+  statt Listenposition, wirft gescheiterte URLs raus und merkt sich pro Anbieter 8
+  Servernamen ohne Qualitäts-Tag („1080p“): einmal gespielt → bevorzugt, einmal
+  gescheitert → ans Ende. Visionflix (`WebSourceFallback.kt`): Quellen parallel mit
+  9 s, Punkte 100 exakt+Jahr, 90 exakt, 75 enthält+Jahr, 60 enthält, Serverliste max.
+  12 s, jeder Server max. 15 s, Quell-URLs 15 min gecacht.
+- **Header-Leiter (5, 25):** Hikari (`HeaderLadder.kt`) probiert bei 401/403/405/407/
+  410/428/451 sieben Varianten: Browser mit Origin/Sec-Fetch, Seiten-Referer,
+  Host-Referer, ohne Referer, Player-UA (`ExoPlayerLib`), VLC-UA, eigener Web-Player.
+  Die erfolgreiche Stufe wird pro Host dauerhaft gemerkt und zuerst probiert.
+  Sozo (`fetch_metadata.dart`) setzt `Sec-Fetch-Dest: empty`, `Mode: cors` und ein aus
+  dem Referer berechnetes `Sec-Fetch-Site`, aber nur wenn noch keiner dieser Header
+  gesetzt ist. `web_page_sniff.dart` erkennt HTML an den ersten 512 Bytes und
+  ignoriert den Content-Type, weil echte TS-Segmente als `text/html` kommen.
+  `host_rate_limiter.dart`: nach 429 Mindestabstand 400 ms, verdoppelt bis 3 s,
+  `Retry-After` (Sekunden oder HTTP-Datum) sonst 2/4/8 s, Deckel 15 s.
+- **Gesperrte Seiten (29):** Sozo (`stream_cloudflare.dart`, `cf_bypass_service.dart`)
+  prüft per `Range: bytes=0-16383` (max. 16 KB, 8 s): nur 403/429/503 mit
+  Cloudflare-Kennung; Blockseite („you have been blocked“) wird nicht gelöst, nur
+  Challenge-Seiten. Vor dem Lösen alte `cf_clearance` löschen, ganzer Cookie-Jar
+  mitgeben; Cookie zählt erst, wenn der Seitentitel nicht mehr „Just a moment …“
+  steht und `#challenge-running` fehlt; 600-ms-Abfrage, 30 s Timeout, eine Lösung
+  pro Host. Visionflix (`WebViewResolver.kt`): Prüfung 1,5 s nach Seitenende, dann
+  alle 2 s, max. 80 Runden, gesamt 120 s; Erfolg ohne Challenge-Wort und mit Inhalt
+  > 1000 Zeichen oder `cf_clearance`; nach 2 leeren Runden wird der WebView sichtbar.
+  Auf dem TV: Software-Ebene, D-Pad bewegt virtuellen Zeiger, OK löst per JS einen
+  Mausklick aus, Zurück bricht ab, Cookies werden geteilt.
+- **Player-Start (5, 38):** Sozo (`playback_readiness.dart`) gibt dem Start ein Budget
+  von 25 s normal, 35 s für geschnüffelte Streams, 30 s live, 90 s Torrent, lokal
+  keins; nach Engine-Wechsel neues Budget, höchstens 1 Neustart. Der Bild-Timeout
+  startet erst, wenn die Spurenliste schon eine Videospur meldet; Fallback auf den
+  Plattform-Player nur bei Decoder-Fehler oder Timeout. `judgeNetworkStall`:
+  Wiedergabe endet vor `Dauer − 5 s` = fataler Netzfehler; Playhead > 1 s bewegt
+  (auch per Rückspulen) = erholt; pausiert = unentschieden; „Cannot seek in this
+  stream“ und einzelne Decoder-Paketfehler sind keine Fehler.
+- **Untertitel (3):** Cloudstream (`CustomSubtitleDecoderFactory.kt`) erkennt das
+  Format am Inhalt (WEBVTT auch hinter Steuerzeichen, `<?xml` → TTML, `[Script Info]`
+  → SSA, `1` → SRT), errät die Kodierung (überschreibbar), entfernt BOM/Zero-Width,
+  löst `{\an1..9}` in echte Ausrichtung auf und entfernt OpenSubtitles-Werbezeilen.
+  Sozo (`subtitle_parser.dart`) unterscheidet Fehlerarten empty, archive, html,
+  unsupportedFormat, noCues; SRT wird an Zeitzeilen normalisiert (Stunden optional,
+  `,` oder `.`, Millisekunden rechts aufgefüllt: `5` = 500 ms, Endzeit ≤ Start
+  überspringen, sortieren); ASS liest Spalten aus `Format:`, Text ist letztes Feld,
+  Vektorzeichnungen fliegen raus; Kodierung UTF-8, sonst ≥ 60 % hohe Bytes → cp1251,
+  sonst Latin-1. Cloudstream (`OpenSubtitlesApi.kt`) sperrt nach HTTP 429 für 30 s
+  und fragt Anbieter parallel ab; die Listen werden rundenweise gemischt.
+- **Untertitel-Versatz (13):** Visionflix (`SubtitleOffsetRenderersFactory.kt:27-73`)
+  baut einen `ForwardingRenderer` um den `TextRenderer`: nur die Untertitel-Uhr wird
+  verschoben, nie unter 0, Einstellung −10 s bis +10 s in 500-ms-Schritten. Läuft
+  mit Media3 ohne Player-Wechsel.
+- **Weiterschauen und gesehen (9, Weiterschauen):** Stremio (`constants.rs:72-74`,
+  `player.rs`) zählt nur echte Wiedergabezeit (natürliches Vorwärtsspielen; Seek
+  zählt nie), „gesehen“ ab 70 % (`WATCHED_THRESHOLD_COEF = 0.7`), Auto-Weiter bei
+  > 90 % und nur wenn echte Wiedergabe fortschritt und `playback_failed` falsch ist.
+  Nach einem Fehler bleibt der Fortschritt erhalten. `library_item.rs:111-142` setzt
+  „zuletzt gesehen“ beim Abhaken auf das Veröffentlichungsdatum der Folge (nur wenn
+  neuer), nicht auf die Uhrzeit des Abhakens; nur ganzer Titel = jetzt.
+- **Temporäre Weiterschauen-Einträge:** Stremio (`library_item.rs:49-61, 226-246`)
+  legt für gespielte Titel außerhalb der Merkliste einen Eintrag mit `removed = true,
+  temp = true` an. Er erscheint in „Weiterschauen“, bleibt aber aus Merkliste,
+  Neue-Folgen-Prüfung und Abgleich heraus; erst „Zur Merkliste“ setzt `temp = false`.
+  Fällt der Fortschritt auf 0, verschwindet der Eintrag.
+- **Folgenwechsel (42):** Stremio (`library_item.rs:144-152`) setzt die neue Folge auf
+  1 ms Fortschritt, damit sie sofort in „Weiterschauen“ steht; `next_video` nimmt nur
+  den unmittelbar folgenden Eintrag, eine unveröffentlichte Folge beendet das
+  Auto-Weiter (kein Weiterblättern); normale Staffel → Staffel 0 ist gesperrt,
+  Staffel 0 → 1 erlaubt. Visionflix (`PlayerTvFragment.kt:1260-1620`) lädt ab 60 s
+  Restzeit vor, zeigt die Karte ab Restzeit ≤ max(30 s, autoplayBuffer, Standard 3 s)
+  und merkt sich „Schließen“ für die Folge.
+- **Neue Folgen (12):** Sozo (`follow_service.dart`, `release_worker.dart`) nimmt die
+  höchste Folgennummer als Stand (nicht Zeilenanzahl oder `total`; Nummern ≤ 0
+  ignorieren), senkt den Stand nie und speichert den ersten Stand nur, ohne zu melden.
+  3 parallel, 12 s pro Titel, Abbruch bei Profilwechsel, ein Schreibvorgang am Ende.
+  Stremio (`update_notifications.rs`) hat einen Schalter pro Titel (`no_notif`);
+  Ausblenden oder Player öffnen setzt `last_watched = jetzt`, damit dieselben Folgen
+  nicht wiederkommen; ohne bisherigen Stand gelten alle veröffentlichten Folgen als
+  neu; Filme, Live, entfernte/temporäre Titel und feste Standardfolgen werden nicht
+  geprüft; höchstens alle 6 h, 100 Titel. Cloudstream (`SubscriptionWorkManager.kt`)
+  prüft alle 6 h nur mit Netz, 60 s Timeout pro Titel, vergleicht die höchste Folge
+  je bevorzugtem Dub-Stand, aktualisiert Daten auch ohne Treffer und meldet nur die
+  neueste Folge pro Titel.
+- **Folgen-URLs (12, 44):** Anikku (`SyncChaptersWithSource.kt:77-86, 191-252`)
+  übernimmt bei einer verschwundenen und mit gleicher Nummer zurückkehrenden Folge
+  Gesehen- und Merkstatus und das alte Anzeigedatum, damit sie nicht als „neu“
+  erscheint; Dubletten gleicher Nummer werden als gesehen markiert. Eine leere
+  Folgenliste ist ein Fehler, kein „0 Folgen“.
+- **Suche (19, 31):** Stremio (`local_search.rs:28-31, 116-152`) gewichtet lokale
+  Vorschläge mit `exp(normalisierte IMDb-Note × 0,5) × exp(normalisierte Beliebtheit
+  × 0,5)` (fehlende Werte Faktor 1), wirft Einträge ohne Namen raus und behält bei
+  einem Ladefehler den alten Index. Cloudstream (`SearchViewModel.kt`) schlägt ab
+  2 Zeichen nach 300 ms vor, bricht alte Such-Jobs ab und mischt die Quellen
+  rundenweise (erst Platz 1 jeder Quelle, dann Platz 2 …); Verlauf: Schlüssel =
+  Query-Hash, neueste zuerst. Visionflix (`TmdbUtils.kt:272-507`) bewertet Titel:
+  120 exakt, 110 ohne Leerzeichen, 85 Präfix, 70 enthält, 55 Wortüberlappung ≥ 0,8;
+  Jahr +20 exakt, +5 bei ±1, sonst −25, Schwelle 60; Varianten entfernen „(Jahr)“
+  und Endungen wie `- sub/dub/ita/ger/de/eng/en`, NFD, `&` → `and`.
+- **Cover (Serienstream/AniWorld):** Visionflix (`SerienStreamProvider.kt:595-716`)
+  liest Cover in dieser Reihenfolge: `img[data-src]` → `data-srcset` →
+  `source[data-srcset]` → `img[srcset]` → `img[src]`; aus srcset der erste JPEG-Eintrag.
+  Abgelehnt werden `data:`, `javascript:`, `#`, `/backdrop/`, `/assets/`, `/logos/`,
+  „placeholder“, „default“, `.svg`; ein Banner braucht `/backdrop/`. Bevorzugt werden
+  `.show-cover-mobile picture` und `.backdrop-picture picture`.
+- **Staffeln (44):** Sozo (`episode_seasons.dart:10-95`) sortiert bei ≥ 2 Staffeln und
+  doppelter Folgennummer die ganze Liste nach Staffel (Specials 0 ganz hinten,
+  fehlende Staffel noch danach) und Folge, nummeriert fortlaufend 1…N neu und
+  behält die Originalnummer als `numberInSeason`. Ohne Kollision bleibt es; bei nur
+  einer Staffel wird das Staffelfeld geleert.
+- **Sicherung und Sync (8, 15):** Sozo (`history_trim.dart`, `history_sync_service.dart`)
+  begrenzt den Verlauf auf 1500 Zeilen und wirft zuerst die ältesten Zeilen, die
+  nicht die neueste ihres Titels sind, dann ganze Titel (älteste zuletzt gesehen zuerst).
+  Ein Trim wird nie als Löschung synchronisiert, echtes Löschen mit Grabstein. Der
+  Push-Wasserstand ist der höchste `watchedAt` der gesendeten Zeilen, nicht „jetzt“.
+  Stremio sendet Grabsteine 365 Tage mit und holt erst alle Zeitstempel, bevor es
+  plant. Visionflix (`CloudSyncManager.kt`) nimmt als Vergleich die späteste
+  Nutzeraktion (`watchedAt`, `favoritedAt`, `lastEngagementAt`), die Einreihzeit nur
+  bei Gleichstand; die Warteschlange lädt erst den Cloudstand und lädt nur Neuere
+  hoch, Veraltete werden still gelöscht. Erster Login: Favorit = ODER, „gesehen“
+  neuester Stand (auch ungesehen), Position jüngstes Engagement, Metadaten neuester
+  mit Fallback auf den ältesten; 500 pro Seite, 250 pro Block. Anikku
+  (`SyncManager.kt`, `MangaRestorer.kt`) macht beim Wiederherstellen nie aus
+  gesehen → ungesehen, behält lokalen Fortschritt, Favorit = ODER, `sourceOrder = max`
+  und `dateUpload = min`; erster Sync mit leerem Zeitstempel lädt nur hoch, leere
+  Cloud ist ein Fehler.
+- **Profile (Profile):** Stremio (`profile.rs:99-140`) archiviert beim Profilwechsel den
+  Stand des alten Profils unter dessen ID; ein neues Profil erbt beim ersten Mal
+  dessen Einstellungen. Geräteweite Felder bleiben immer am Gerät (Hardware-Decoder,
+  GPU-Verarbeitung, Video-Modus, Bildwiederholrate, Audio-Passthrough, Tonversatz je
+  Ausgabegerät, Layout, Absturzberichte). Defekte alte Einträge werden still durch
+  Standardwerte ersetzt.
+- **Cache (32):** Hikari (`MetaCache.kt`) setzt TTLs: Katalog 6 h, Titel-Meta 3 Tage,
+  Folgen 12 h. Jeder Schlüssel enthält `VERSION_CODE`, `sourcesEpoch` und für Folgen
+  `episodesEpoch`, damit nach App-Update oder Quellenwechsel sofort neu geladen wird.
+  RAM 6 MB gesamt, 2 MB pro Eintrag, 256 Einträge; Platte 1500 Dateien; Schreiben
+  über `.tmp` + Umbenennen; `data:`-Bilder über 8 KB wandern in Dateien; der
+  Startseiten-Schnappschuss hält 72 h, gilt 12 min als frisch, max. 24 Dateien.
+- **Update (37):** Cloudstream (`InAppUpdater.kt:100-150, 265-333`, `ApkUpdater.kt:70-200`)
+  liest die Version numerisch aus dem APK-Dateinamen (Major·10⁸ + Minor·10⁴ + Patch),
+  nimmt nur Releases mit APK-Asset, merkt „Überspringen“ als Node-ID (blockiert nur
+  die Automatik), streamt die APK direkt in eine `PackageInstaller`-Sitzung und
+  berechnet dabei einen Digest (Abweichung bricht ab; fehlt der Algorithmus im OS,
+  wird der Digest ignoriert). Legacy-Installer als Rückfall, bei MIUI automatisch,
+  alte APKs werden vorher gelöscht, Download per Mutex gegen Doppelstart.
+- **TV-Fernbedienung (40):** Sozo (`player_page.tv.dart:44-49, 146-270`) lässt Pfeile
+  bei ausgeblendeter Steuerung schrittweise spulen (10 s; ab 4 Wiederholungen in
+  450 ms 30 s, ab 8 → 60 s) und springt erst 650 ms nach dem letzten Tastendruck;
+  OK ist Play/Pause oder der aktive Skip-Knopf; bei sichtbarer Steuerung bewegen
+  Pfeile den Fokus, nur die Zeitleiste belegt links/rechts. BACK nimmt genau eine
+  Ebene (entsperren → Up-next → Panel → Spulvorgang → Overlay → verlassen) und wird
+  beim Laden/Fehler nicht geschluckt. Ein Material-Slider ist auf dem TV ungeeignet
+  (10 % pro Druck) → eigener Balken/Stepper. Cloudstream (`CommonActivity.kt:592-600`)
+  behandelt auch `KEYCODE_ENTER` wie OK (LG Magic Remote).
+- **Intro/Outro (14):** Cloudstream (`GeneratorPlayer.kt:2117-2313`) zeigt einen
+  Countdown (Standard 5 s) mit sofortigem Fokus auf dem TV; Pause, Bedienung oder
+  neuer Zeitstempel bricht ab und merkt den Zeitstempel als abgelehnt, bis man das
+  Segment verlässt oder ≥ 1 s zurückspult; nach dem Sprung 500 ms Marge hinter das
+  Segmentende; bereits gezeigte Zeitstempel werden bei Seek/Puffer nicht erneut
+  gemeldet; Intro, Rückblick, Outro und Vorschau sind einzeln wählbar. Anikku
+  (`PlayerViewModel.kt:2502-2620`) speichert eine eigene Intro-Länge je Merklisten-
+  Titel (0 = aus); AniSkip braucht die MAL-ID (AniList per GraphQL), liefert
+  `op`, `ed`, `recap`, `mixed-op` und die Folgenlänge als Parameter.
+- **Nachtmodus (30):** Cloudstream (`FullScreenPlayer.kt:722-860`) hat drei Presets
+  (Leicht −18 dB/+4 dB, Dialog −24/+12, Stark −30/+16) und Regler −30…0 dB /
+  0…24 dB mit Vorschau-Snapshot für „Abbrechen“.
+- **HLS (39, 47):** Cloudstream (`HlsPlaylistParser.kt:1285-1326`, `M3u8Helper.kt`)
+  verwirft I-Frame-/Trick-Play-Varianten, verlangt für eigenständige Wiedergabe eine
+  Variante ohne separate Audiogruppe, erkennt ungültige Playlists (weder Master noch
+  TS-Segmente) und behandelt kleine ASCII-Antworten (< 128 Bytes) als Fehler statt
+  als Videodaten.
+- **TV-Reihe „Weiterschauen“:** Cloudstream (`AppContextUtils.kt:151-340`) pflegt
+  Androids „Watch Next“ mit Fortschritt und Aufräumen. Nur Android TV/Google TV;
+  Fire OS unterstützt `TvProvider` nicht. Deshalb kein Weg für Nova.
+
+### Abgleich mit Nova: konkrete Lücken
+
+Beim Lesen des Nova-Codes gefunden; noch nicht umgesetzt.
+
+1. **Fehlertexte zeigen Quelle, Hoster und URL.** `Net.kt:141` (`HttpError` =
+   `HTTP $code for $url`), angezeigt in `DetailScreen.kt:100/132` und
+   `PlayerScreen.kt:171/305`; dazu `FilmoSource.kt:139` („Kein Abspiel-Token für …“)
+   und `Extractors.kt:54` („Kein Stream gefunden ($hoster)“). Widerspricht der Regel
+   „Quelle nie in der UI zeigen“.
+2. **Kein Fehlerpfad im laufenden Player.** `PlayerScreen.kt:510-560`: kein
+   `onPlayerError`, kein eigenes `LoadErrorHandlingPolicy`, kein Hosterwechsel mitten
+   im Abspielen und keine Positionsübernahme. Nur vor dem Start werden Hoster der
+   Reihe nach probiert (`148-172`).
+3. **Tote Hoster blockieren den Start.** Die Hoster-Schleife probiert nacheinander
+   mit bis zu 60 s Timeout je Anfrage (`Net.kt:35-40`), ohne Zeitlimit pro Hoster,
+   ohne gemerkten guten Hoster und ohne Frühstart der ersten Quelle.
+4. **Player ohne Cookies, Audio-Fokus und PiP.** `Net.kt:33` hat einen CookieJar,
+   `PlayerScreen.kt:518` erstellt `DefaultHttpDataSource.Factory` aber nur mit
+   User-Agent und Referer; `setAudioAttributes` fehlt; das Manifest erlaubt PiP
+   (`supportsPictureInPicture="true"`), es gibt aber keinen PiP-Code.
+5. **Sackgassen beim Wiederholen.** `HomeScreen.kt:478`: `ErrorBox(g.message) { }`
+   („Nochmal versuchen“ hat eine leere Aktion). `DetailScreen.kt:130-133`: ein
+   Fehler der Episodenliste zeigt nur Text, und ein erneuter Tipp auf dieselbe
+   Staffel startet nicht neu.
+6. **Update-Bereich weicht von der Regel ab.** Der graue Button wird nur bei
+   `action != null` erzeugt (`UpdateSection.kt:195-210`) und fehlt damit in Idle,
+   Checking und UpToDate; Fokus wird nur für „Nach Update suchen“ wiederhergestellt;
+   „Erneut versuchen“ startet eine neue Prüfung statt Download/Installation;
+   Release-Hinweise (`Updater.kt:25/87`) werden nie angezeigt. Bitte beim nächsten
+   Update prüfen, ob der Button wirklich in allen Zuständen sichtbar sein soll.
+7. **Suche ohne Job-Abbruch und Relevanz.** `HomeScreen.kt:87-107`: ein alter
+   Such-Job wird nicht abgebrochen, eine späte Antwort kann neue Ergebnisse
+   überschreiben. Ergebnisse werden nicht nach Relevanz sortiert oder auf die
+   Anfrage geprüft; nur `SearchLogic.merge` entfernt Dubletten.
+8. **Sicherung und Prüfstatus zu grob.** `LibraryStore.importBackup` überschreibt
+   vorhandene Einträge immer, auch ältere (`LibraryStore.kt:226-244`); Einstellungen
+   sind nicht in der Sicherung. `NovaApp.runCheck` setzt `lastCheckAt` auch, wenn
+   alle Abrufe scheitern, und merkt sich den Fehler nicht (`NovaApp.kt:103-119`).
+   Ein Film-Detail wird doppelt geladen (`DetailScreen.kt:119-130` +
+   `FilmoSource.kt:105`), der 6-h-Cache wird nie im Hintergrund aufgefrischt.
+9. **Uneinheitliche Fortschrittsschwelle.** Gespeichert wird ab 10 s
+   (`LibraryLogic.kt:19`), fortgesetzt aber schon ab 5 s (`PlayerScreen.kt:181`).
+
+Teilweise umgesetzt sind von den Ideen 1–49 bereits: 5 (Hoster-Schleife und
+„Andere Quelle versuchen“, aber ohne Fehlerarten/Gedächtnis), 9 (automatisch gesehen
+ab 94 %, kein manuelles Abhaken), 11 (Suchverlauf, keine gespeicherten Suchen),
+12 (Reiter „Neue Folgen“, keine Gruppierung/Fehler/Meldungen), 15 (JSON-Sicherung,
+kein Zusammenführen/Einstellungen), 19 (Suchverlauf, keine lokalen Vorschläge),
+24 (globale Suche führt zusammen, kein Umziehen), 25 (Referer/UA, keine Cookies),
+32 (6-h-Cache, kein Hintergrund-Auffrischen), 37 (Signatur-/Paketprüfung, kein
+Überspringen), 40 (OK/Enter im Suchfeld, kein Entprellen), 42 (10-s-Countdown,
+kein Vorladen), 44 (Staffeln sortieren, kein Dub/Sub-Falten). Der Rest ist offen.
