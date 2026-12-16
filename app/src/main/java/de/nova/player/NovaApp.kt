@@ -3,16 +3,24 @@ package de.nova.player
 import android.app.Application
 import de.nova.player.core.Kind
 import de.nova.player.data.ContentCache
+import de.nova.player.data.Diagnose
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.NewEpisodesChecker
 import de.nova.player.data.NewEpisodesStore
 import de.nova.player.data.SettingsStore
 import de.nova.player.source.Sources
+import de.nova.player.update.UpdateRelease
+import de.nova.player.update.Updater
+import de.nova.player.update.Version
 import de.nova.player.work.NewEpisodesScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -34,6 +42,11 @@ class NovaApp : Application() {
 
     private val libraries = mutableMapOf<String, LibraryStore>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _pendingUpdate = MutableStateFlow<UpdateRelease?>(null)
+    /** A newer release that the app found at start, unless it is skipped or snoozed. */
+    val pendingUpdate: StateFlow<UpdateRelease?> = _pendingUpdate.asStateFlow()
+
     // One writer thread keeps the files in order.
     private val cacheWriter = Executors.newSingleThreadExecutor()
     private val checkLock = Mutex()
@@ -41,6 +54,7 @@ class NovaApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        Diagnose.init(this)
         settings = SettingsStore(this)
         val cacheFile = File(filesDir, "content_cache.json")
         cache = ContentCache(
@@ -78,6 +92,41 @@ class NovaApp : Application() {
                     runCatching { NewEpisodesScheduler.sync(this@NovaApp, mode, hours) }
                 }
         }
+        checkUpdate()
+    }
+
+    /**
+     * Checks GitHub once at app start. A skipped version and "Später" stay quiet.
+     * The manual check in the settings always works.
+     */
+    fun checkUpdate() {
+        scope.launch {
+            try {
+                val prefs = settings.flow.first()
+                if (System.currentTimeMillis() < prefs.updateSnoozeUntil) return@launch
+                val release = Updater.latest(prefs.updateRepo)
+                if (!Version.isNewer(release.tag, Updater.currentVersion(this@NovaApp))) return@launch
+                if (release.tag == prefs.skippedVersion) return@launch
+                _pendingUpdate.value = release
+            } catch (t: Throwable) {
+                Diagnose.record("Update-Hinweis", t)
+            }
+        }
+    }
+
+    /** Hides the banner after the user opened the update area. */
+    fun clearUpdateHint() {
+        _pendingUpdate.value = null
+    }
+
+    /** "Später" hides the hint for 24 hours, "Überspringen" hides this version. */
+    fun dismissUpdate(skip: Boolean) {
+        val release = _pendingUpdate.value ?: return
+        _pendingUpdate.value = null
+        scope.launch {
+            if (skip) settings.setSkippedVersion(release.tag)
+            else settings.setUpdateSnoozeUntil(System.currentTimeMillis() + DAY_MS)
+        }
     }
 
     /** One store per profile. Each profile has its own watchlist and progress. */
@@ -108,5 +157,9 @@ class NovaApp : Application() {
         )
         newEpisodes.setLastCheckAt(profile, System.currentTimeMillis())
         changed
+    }
+
+    companion object {
+        const val DAY_MS = 24L * 60L * 60L * 1000L
     }
 }

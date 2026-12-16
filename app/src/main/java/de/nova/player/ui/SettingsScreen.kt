@@ -1,5 +1,6 @@
 package de.nova.player.ui
 
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -28,10 +29,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import de.nova.player.data.BackupLogic
 import de.nova.player.data.CheckInterval
 import de.nova.player.data.CheckMode
+import de.nova.player.data.Diagnose
 import de.nova.player.data.LayoutMode
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.Profiles
@@ -387,6 +390,10 @@ fun SettingsScreen(store: SettingsStore, library: LibraryStore) {
 
         Divider(Modifier.padding(vertical = 8.dp))
 
+        DiagnoseSection()
+
+        Divider(Modifier.padding(vertical = 8.dp))
+
         SectionTitle("Über die App")
         Text(
             text = "Nova zeigt drei Kataloge: Filme, Serien und Anime. " +
@@ -397,6 +404,83 @@ fun SettingsScreen(store: SettingsStore, library: LibraryStore) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+    }
+}
+
+/**
+ * Shows the last errors of the app and lets the user share or clear them.
+ * Links and tokens are hidden before an entry is stored.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DiagnoseSection() {
+    val context = LocalContext.current
+    var version by remember { mutableStateOf(0) }
+    var note by remember { mutableStateOf<String?>(null) }
+    val dump = remember(version) { Diagnose.dump() }
+
+    SectionTitle("Diagnose")
+    Text(
+        text = "Fehlerprotokoll der letzten Zeit. Links und Zugangsdaten werden ausgeblendet. " +
+            "Ein Absturz wird beim nächsten Start angezeigt.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+    ) {
+        FilledTonalButton(
+            onClick = {
+                val text = Diagnose.dump().ifBlank { "Kein Protokoll vorhanden." }
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Nova Protokoll")
+                    putExtra(Intent.EXTRA_TEXT, text)
+                }
+                val pick = Intent.createChooser(send, "Protokoll teilen")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                note = runCatching { context.startActivity(pick) }.fold(
+                    onSuccess = { "Protokoll zum Teilen geöffnet." },
+                    onFailure = { "Teilen geht auf diesem Gerät nicht." }
+                )
+            },
+            modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+        ) { Text("Protokoll teilen", maxLines = 1, softWrap = false) }
+        FilledTonalButton(
+            onClick = {
+                Diagnose.clear()
+                version += 1
+                note = "Protokoll geleert."
+            },
+            modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+        ) { Text("Protokoll leeren", maxLines = 1, softWrap = false) }
+    }
+    note?.let { text ->
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+    }
+    if (dump.isBlank()) {
+        Text(
+            text = "Kein Protokoll vorhanden.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+    } else {
+        Text(
+            text = dump.lines().takeLast(40).joinToString("\n"),
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = FontFamily.Monospace,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
         )
     }
 }

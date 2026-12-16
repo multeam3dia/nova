@@ -35,9 +35,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.nova.player.core.Card
+import de.nova.player.core.Errors
 import de.nova.player.core.Genre
 import de.nova.player.core.Kind
 import de.nova.player.core.PopularRow
+import de.nova.player.data.Diagnose
 import de.nova.player.data.LibraryLogic
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.ProgressEntry
@@ -47,6 +49,9 @@ import de.nova.player.data.SettingsStore
 import de.nova.player.source.Cards
 import de.nova.player.source.Letters
 import de.nova.player.source.Sources
+import de.nova.player.update.UpdateRelease
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 private const val POPULAR = 0
@@ -58,6 +63,9 @@ private const val SEARCH = 3
 fun HomeScreen(
     settings: SettingsStore,
     library: LibraryStore,
+    pendingUpdate: UpdateRelease?,
+    onOpenSettings: () -> Unit,
+    onDismissUpdate: (Boolean) -> Unit,
     onOpen: (Card) -> Unit,
     onPlayEpisode: (ProgressEntry) -> Unit
 ) {
@@ -78,6 +86,9 @@ fun HomeScreen(
     // 0 = all catalogs (global search), 1 and up = the categories.
     val scopeIndex = if (searchAll) 0 else 1 + Kind.entries.indexOf(kind)
     var searchedKey by remember { mutableStateOf<Int?>(null) }
+    var searchJob by remember { mutableStateOf<Job?>(null) }
+    // Every new search gets a number. A late answer of an older search is dropped.
+    var searchSeq by remember { mutableStateOf(0) }
 
     // On a phone the keyboard covers the lower part of the results. It closes
     // when a search starts, so the whole grid is visible. The focus stays
@@ -94,13 +105,23 @@ fun HomeScreen(
         searchedKey = scopeIndex
         results = Load.Loading
         keyboard?.hide()
-        scope.launch {
+        // A new search cancels the old one, so a late answer cannot replace the
+        // results of the new request.
+        searchJob?.cancel()
+        val seq = ++searchSeq
+        searchJob = scope.launch {
             try {
                 val found = if (all) SearchLogic.all(clean) else Sources.of(chosen).search(clean)
-                results = Load.Ok(found)
+                if (seq != searchSeq) return@launch
+                val ranked = SearchLogic.relevance(found, clean)
+                results = Load.Ok(ranked)
                 settings.addSearch(clean)
+            } catch (c: CancellationException) {
+                throw c
             } catch (t: Throwable) {
-                results = Load.Fail(t.message ?: "Unbekannter Fehler")
+                if (seq != searchSeq) return@launch
+                Diagnose.record("Suche", t)
+                results = Load.Fail(Errors.message(t))
             }
         }
     }
@@ -123,6 +144,14 @@ fun HomeScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
+        if (pendingUpdate != null) {
+            UpdateBanner(
+                tag = pendingUpdate.tag,
+                onOpen = onOpenSettings,
+                onLater = { onDismissUpdate(false) },
+                onSkip = { onDismissUpdate(true) }
+            )
+        }
         if (LocalIsTv.current) {
             // Tabs are hard to reach with a remote, so the TV gets chips.
             ChipRow(
@@ -170,6 +199,50 @@ fun HomeScreen(
                 onToggleAll = { searchAll = !searchAll }
             )
         }
+    }
+}
+
+/**
+ * A short banner for a new release. "Später" hides it for 24 hours,
+ * "Überspringen" hides this version until a newer one comes.
+ */
+@Composable
+private fun UpdateBanner(
+    tag: String,
+    onOpen: () -> Unit,
+    onLater: () -> Unit,
+    onSkip: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 14.dp, end = 10.dp, top = 2.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Neue Version $tag ist da.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        androidx.compose.material3.FilledTonalButton(
+            onClick = onOpen,
+            modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+        ) { Text("Zum Update", maxLines = 1, softWrap = false) }
+        androidx.compose.material3.FilledTonalButton(
+            onClick = onLater,
+            modifier = Modifier
+                .padding(start = 6.dp)
+                .focusRing(RoundedCornerShape(24.dp))
+        ) { Text("Später", maxLines = 1, softWrap = false) }
+        androidx.compose.material3.FilledTonalButton(
+            onClick = onSkip,
+            modifier = Modifier
+                .padding(start = 6.dp)
+                .focusRing(RoundedCornerShape(24.dp))
+        ) { Text("Überspringen", maxLines = 1, softWrap = false) }
     }
 }
 
@@ -279,7 +352,8 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
             // Without groups the whole page is one list.
             Load.Ok(if (found.isEmpty()) listOf(PopularRow("Beliebt", source.popular())) else found)
         } catch (t: Throwable) {
-            Load.Fail(t.message ?: "Unbekannter Fehler")
+            Diagnose.record("Beliebt", t)
+            Load.Fail(Errors.message(t))
         }
     }
 
@@ -381,7 +455,10 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
             // A title that cannot load further keeps its covers on screen. The
             // "Mehr laden" button stays, so the remote keeps its focus and can
             // simply press again.
-            if (target == 1) state = Load.Fail(t.message ?: "Unbekannter Fehler")
+            if (target == 1) {
+                Diagnose.record("A-Z", t)
+                state = Load.Fail(Errors.message(t))
+            }
         } finally {
             more = false
         }
@@ -445,22 +522,26 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
 private fun GenreSection(kind: Kind, onOpen: (Card) -> Unit) {
     val source = Sources.of(kind)
     var genres by remember(kind) { mutableStateOf<Load<List<Genre>>>(Load.Loading) }
+    var genreAttempt by remember(kind) { mutableStateOf(0) }
     var selected by remember(kind) { mutableStateOf<Genre?>(null) }
     var cards by remember(kind) { mutableStateOf<Load<List<Card>>>(Load.Idle) }
+    var cardAttempt by remember(kind) { mutableStateOf(0) }
     var page by remember(kind) { mutableStateOf(1) }
     var more by remember(kind) { mutableStateOf<List<Card>>(emptyList()) }
     var loadingMore by remember(kind) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(kind) {
+    LaunchedEffect(kind, genreAttempt) {
+        genres = Load.Loading
         genres = try {
             Load.Ok(source.genres())
         } catch (t: Throwable) {
-            Load.Fail(t.message ?: "Unbekannter Fehler")
+            Diagnose.record("Genre", t)
+            Load.Fail(Errors.message(t))
         }
     }
 
-    LaunchedEffect(selected) {
+    LaunchedEffect(selected, cardAttempt) {
         val genre = selected ?: return@LaunchedEffect
         cards = Load.Loading
         page = 1
@@ -468,26 +549,28 @@ private fun GenreSection(kind: Kind, onOpen: (Card) -> Unit) {
         cards = try {
             Load.Ok(source.byGenre(genre.slug, 1))
         } catch (t: Throwable) {
-            Load.Fail(t.message ?: "Unbekannter Fehler")
+            Diagnose.record("Genre", t)
+            Load.Fail(Errors.message(t))
         }
     }
 
     Column(Modifier.fillMaxSize()) {
         when (val g = genres) {
             is Load.Loading, Load.Idle -> LoadingBox()
-            is Load.Fail -> ErrorBox(g.message) { }
+            is Load.Fail -> ErrorBox(g.message) { genreAttempt++ }
             is Load.Ok -> ChipRow(
                 labels = listOf("Alle Genres") + g.value.map { it.name },
                 selected = g.value.indexOfFirst { it.slug == selected?.slug } + 1,
                 onSelect = { index ->
-                    selected = if (index == 0) null else g.value[index - 1]
+                    val next = if (index == 0) null else g.value[index - 1]
+                    if (next?.slug == selected?.slug) cardAttempt++ else selected = next
                 }
             )
         }
         when (val c = cards) {
             Load.Idle -> EmptyBox("Wähle ein Genre.")
             is Load.Loading -> LoadingBox()
-            is Load.Fail -> ErrorBox(c.message)
+            is Load.Fail -> ErrorBox(c.message) { cardAttempt++ }
             is Load.Ok -> PosterGrid(
                 cards = c.value + more,
                 onOpen = onOpen,

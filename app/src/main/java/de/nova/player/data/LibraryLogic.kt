@@ -8,6 +8,9 @@ import java.util.Locale
 /** Pure list helpers for the library screen. A unit test can check them. */
 object LibraryLogic {
 
+    /** One threshold for saving and resuming progress: 10 seconds. */
+    const val MIN_PROGRESS_MS = 10_000L
+
     /** The "Weiterschauen" section stays short, even with many started titles. */
     const val CONTINUE_LIMIT = 10
 
@@ -17,7 +20,7 @@ object LibraryLogic {
     /** Every started episode or film, newest first. */
     fun started(progress: Map<String, ProgressEntry>): List<ProgressEntry> =
         progress.values
-            .filter { it.positionMs > 10_000 && !it.finished }
+            .filter { it.positionMs >= MIN_PROGRESS_MS && !it.finished }
             .sortedByDescending { it.updatedAt }
 
     fun visible(progress: Map<String, ProgressEntry>, showAll: Boolean): List<ProgressEntry> =

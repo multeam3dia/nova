@@ -136,10 +136,10 @@ class FilmoSource : ContentSource {
         val csrf = hoster.url.substringAfter("|", "")
         val json = Net.postJson("$base/n", """{"p":"$token"}""", pageUrl, csrf)
         val x = Regex(""""x"\s*:\s*"([^"]+)"""").find(json)?.groupValues?.get(1)
-            ?: throw IllegalStateException("Kein Abspiel-Token für ${hoster.name}")
+            ?: throw IllegalStateException("Kein Abspiel-Link auf dieser Seite.")
         val (target, _) = Net.follow("$base/n/$x", pageUrl)
         if (target.contains("filmo.to")) {
-            throw IllegalStateException("Der Anbieter hat nicht weitergeleitet")
+            throw IllegalStateException("Die Weiterleitung hat nicht geklappt.")
         }
         return Extractors.resolve(hoster.name, target, pageUrl)
     }

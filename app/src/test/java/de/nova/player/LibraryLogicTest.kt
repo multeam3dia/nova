@@ -35,6 +35,16 @@ class LibraryLogicTest {
     }
 
     @Test
+    fun progressThresholdIsTenSeconds() {
+        val map = mapOf(
+            "a" to progress("a", LibraryLogic.MIN_PROGRESS_MS, 1_440_000, 1),
+            "b" to progress("b", LibraryLogic.MIN_PROGRESS_MS - 1, 1_440_000, 2)
+        )
+        assertEquals(10_000L, LibraryLogic.MIN_PROGRESS_MS)
+        assertEquals(listOf("a"), LibraryLogic.started(map).map { it.key })
+    }
+
+    @Test
     fun newestComesFirst() {
         val map = mapOf(
             "old" to progress("old", 60_000, 1_440_000, 100),

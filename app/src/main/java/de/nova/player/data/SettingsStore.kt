@@ -22,6 +22,8 @@ data class Settings(
     val profile: String = LibraryStore.DEFAULT_PROFILE,
     val profiles: List<String> = listOf(LibraryStore.DEFAULT_PROFILE),
     val updateRepo: String = "multeam3dia/nova",
+    val skippedVersion: String = "",
+    val updateSnoozeUntil: Long = 0,
     val searches: List<String> = emptyList(),
     val layout: String = LayoutMode.AUTO.name,
     val newEpisodesCheck: String = CheckMode.BACKGROUND.name,
@@ -40,6 +42,8 @@ class SettingsStore(private val context: Context) {
     private val keyProfile = stringPreferencesKey("profile")
     private val keyProfiles = stringPreferencesKey("profiles")
     private val keyRepo = stringPreferencesKey("update_repo")
+    private val keySkipped = stringPreferencesKey("update_skipped")
+    private val keySnooze = stringPreferencesKey("update_snooze_until")
     private val keySearches = stringPreferencesKey("searches")
     private val keyLayout = stringPreferencesKey("layout")
     private val keyCheck = stringPreferencesKey("new_episodes_check")
@@ -60,6 +64,8 @@ class SettingsStore(private val context: Context) {
                 ?: LibraryStore.DEFAULT_PROFILE,
             profiles = profiles,
             updateRepo = prefs[keyRepo] ?: "multeam3dia/nova",
+            skippedVersion = prefs[keySkipped].orEmpty(),
+            updateSnoozeUntil = prefs[keySnooze]?.toLongOrNull() ?: 0L,
             searches = SearchHistory.decode(prefs[keySearches]),
             layout = LayoutMode.parse(prefs[keyLayout]).name,
             newEpisodesCheck = CheckMode.parse(prefs[keyCheck]).name,
@@ -122,6 +128,16 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setUpdateRepo(value: String) {
         context.dataStore.edit { it[keyRepo] = value }
+    }
+
+    /** The user does not want a hint for this version again. */
+    suspend fun setSkippedVersion(value: String) {
+        context.dataStore.edit { it[keySkipped] = value }
+    }
+
+    /** No update hint before this time. */
+    suspend fun setUpdateSnoozeUntil(time: Long) {
+        context.dataStore.edit { it[keySnooze] = time.toString() }
     }
 
     suspend fun addSearch(text: String) {

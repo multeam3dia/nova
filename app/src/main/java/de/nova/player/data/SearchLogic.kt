@@ -56,6 +56,31 @@ object SearchLogic {
         return out
     }
 
+    /**
+     * Puts the closest title matches first: exact title, then titles that start
+     * with the query, then a whole word, then any other hit. Titles that do not
+     * contain the query are dropped when at least one title matches. If no title
+     * matches, the list stays as it is (the source may use another name).
+     */
+    fun relevance(cards: List<Card>, query: String): List<Card> {
+        val needle = titleKey(query)
+        if (needle.isEmpty()) return cards
+        fun rank(card: Card): Int {
+            val key = titleKey(card.title)
+            return when {
+                key == needle -> 0
+                key.startsWith(needle) -> 1
+                card.title.lowercase(Locale.ROOT).split(Regex("[^\\p{L}\\p{N}]+"))
+                    .any { titleKey(it) == needle } -> 2
+                key.contains(needle) -> 3
+                else -> 4
+            }
+        }
+        val ranked = cards.sortedBy { rank(it) }
+        val matching = ranked.filter { rank(it) < 4 }
+        return if (matching.isNotEmpty()) matching else cards
+    }
+
     /** Lower case letters and digits only: "One Piece" and "one-piece!" give the same key. */
     fun titleKey(title: String): String {
         val lower = title.lowercase(Locale.ROOT)

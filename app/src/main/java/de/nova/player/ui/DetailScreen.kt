@@ -48,8 +48,10 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import de.nova.player.core.Details
 import de.nova.player.core.Episode
+import de.nova.player.core.Errors
 import de.nova.player.core.Kind
 import de.nova.player.data.ContentCache
+import de.nova.player.data.Diagnose
 import de.nova.player.data.LibraryLogic
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.ProgressEntry
@@ -78,6 +80,7 @@ fun DetailScreen(
     // Null until the details are there, so the app never starts on "Filme".
     var seasonIndex by remember(url) { mutableStateOf<Int?>(null) }
     var attempt by remember(url) { mutableStateOf(0) }
+    var episodeAttempt by remember(url) { mutableStateOf(0) }
     val progress by library.progress.collectAsState()
     val settings by settingsStore.flow.collectAsState(initial = Settings())
     val scope = rememberCoroutineScope()
@@ -97,14 +100,17 @@ fun DetailScreen(
             cache.putDetails(url, fetched)
             Load.Ok(fetched)
         } catch (t: Throwable) {
-            Load.Fail(t.message ?: "Unbekannter Fehler")
+            Diagnose.record("Details", t)
+            Load.Fail(Errors.message(t))
         }
     }
 
     val loaded = (details as? Load.Ok)?.value
     // The last started episode or film of this title, if it is not finished.
     val resume = loaded?.let { d ->
-        lastProgressFor(d, progress)?.takeIf { it.positionMs > 10_000 && !it.finished }
+        lastProgressFor(d, progress)?.takeIf {
+            it.positionMs >= LibraryLogic.MIN_PROGRESS_MS && !it.finished
+        }
     }
 
     // Start on the season of the last episode, else on season 1.
@@ -114,7 +120,7 @@ fun DetailScreen(
         seasonIndex = startSeasonIndex(d, progress)
     }
 
-    LaunchedEffect(loaded?.url, seasonIndex) {
+    LaunchedEffect(loaded?.url, seasonIndex, episodeAttempt) {
         val d = loaded ?: return@LaunchedEffect
         val index = seasonIndex ?: return@LaunchedEffect
         val season = d.seasons.getOrNull(index) ?: return@LaunchedEffect
@@ -129,7 +135,8 @@ fun DetailScreen(
             cache.putEpisodes(season.url, fetched)
             Load.Ok(fetched)
         } catch (t: Throwable) {
-            Load.Fail(t.message ?: "Unbekannter Fehler")
+            Diagnose.record("Folgen", t)
+            Load.Fail(Errors.message(t))
         }
     }
 
@@ -166,7 +173,15 @@ fun DetailScreen(
                             ChipRow(
                                 labels = d.seasons.map { it.label },
                                 selected = seasonIndex ?: 0,
-                                onSelect = { seasonIndex = it },
+                                onSelect = { index ->
+                                    // A second press on the same season reloads the
+                                    // list after an error.
+                                    if (index == seasonIndex) episodeAttempt++
+                                    else {
+                                        seasonIndex = index
+                                        episodeAttempt = 0
+                                    }
+                                },
                                 focusSelected = LocalIsTv.current
                             )
                         }
@@ -174,12 +189,23 @@ fun DetailScreen(
                     when (val e = episodes) {
                         Load.Idle, Load.Loading -> item(key = "episodes-loading") { InlineSpinner() }
                         is Load.Fail -> item(key = "episodes-error") {
-                            Text(
-                                text = e.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(16.dp)
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = e.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(modifier = Modifier.padding(top = 6.dp)) {
+                                    FilledTonalButton(
+                                        onClick = { episodeAttempt++ },
+                                        modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                                    ) { Text("Nochmal versuchen") }
+                                }
+                            }
                         }
                         is Load.Ok -> {
                             val list = e.value

@@ -92,6 +92,31 @@ class SearchLogicTest {
     }
 
     @Test
+    fun relevancePutsExactAndPrefixFirst() {
+        val cards = listOf(
+            card("Der Naruto Film", "1", Kind.MOVIE),
+            card("Naruto", "2", Kind.ANIME),
+            card("Naruto Shippuden", "3", Kind.ANIME),
+            card("Boruto", "4", Kind.ANIME)
+        )
+        val sorted = SearchLogic.relevance(cards, "naruto")
+        assertEquals(listOf("2", "3", "1"), sorted.map { it.url })
+    }
+
+    @Test
+    fun relevanceDropsOtherTitlesWhenOneMatches() {
+        val cards = listOf(
+            card("One Piece", "1", Kind.ANIME),
+            card("One Punch Man", "2", Kind.ANIME)
+        )
+        assertEquals(listOf("1"), SearchLogic.relevance(cards, "one piece").map { it.url })
+        // No title matches the request: the source list stays as it is.
+        assertEquals(listOf("1", "2"), SearchLogic.relevance(cards, "xyz").map { it.url })
+        // An empty request changes nothing.
+        assertEquals(listOf("1", "2"), SearchLogic.relevance(cards, "  ").map { it.url })
+    }
+
+    @Test
     fun emptyTitlesAreNotMergedByTitle() {
         val movies = listOf(card("", "m1", Kind.MOVIE), card("...", "m2", Kind.MOVIE))
         val merged = SearchLogic.merge(listOf(movies))

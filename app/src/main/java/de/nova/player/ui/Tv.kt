@@ -134,15 +134,31 @@ fun TvTextField(
             // OK on the remote starts the typing. The key is caught before the
             // field handles it, so no keyboard pops up on plain focus.
             .onPreviewKeyEvent { event ->
-                if (isTv && !active && event.type == KeyEventType.KeyDown &&
-                    (event.key == Key.DirectionCenter ||
-                        event.key == Key.Enter ||
-                        event.key == Key.NumPadEnter)
-                ) {
-                    editing = true
-                    true
-                } else {
+                if (!isTv || event.type != KeyEventType.KeyDown) {
                     false
+                } else when {
+                    // OK starts the typing. While typing the field handles the key.
+                    event.key == Key.DirectionCenter ||
+                        event.key == Key.Enter ||
+                        event.key == Key.NumPadEnter -> {
+                        if (!active) {
+                            editing = true
+                            true
+                        } else false
+                    }
+                    // Up and down always leave the field.
+                    event.key == Key.DirectionUp || event.key == Key.DirectionDown -> {
+                        if (active) {
+                            editing = false
+                            keyboard?.hide()
+                        }
+                        false
+                    }
+                    // Left and right leave only an empty field.
+                    event.key == Key.DirectionLeft || event.key == Key.DirectionRight -> {
+                        !active && value.isNotEmpty()
+                    }
+                    else -> false
                 }
             }
             .pointerInput(isTv, active) {

@@ -11,7 +11,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,13 +27,20 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import de.nova.player.NovaApp
+import de.nova.player.core.Errors
+import de.nova.player.data.Diagnose
 import de.nova.player.data.Settings
 import de.nova.player.data.SettingsStore
+import de.nova.player.update.UpdateError
 import de.nova.player.update.UpdateRelease
 import de.nova.player.update.Updater
 import de.nova.player.update.Version
 import kotlinx.coroutines.launch
 import java.io.File
+
+/** Which step "Erneut versuchen" repeats. */
+private enum class Retry { CHECK, DOWNLOAD, INSTALL }
 
 private sealed interface UpdateUi {
     data object Idle : UpdateUi
@@ -44,7 +50,12 @@ private sealed interface UpdateUi {
     data class Downloading(val percent: Int) : UpdateUi
     data class Ready(val release: UpdateRelease, val file: File) : UpdateUi
     data class Blocked(val release: UpdateRelease, val file: File) : UpdateUi
-    data class Failed(val message: String) : UpdateUi
+    data class Failed(
+        val message: String,
+        val retry: Retry = Retry.CHECK,
+        val release: UpdateRelease? = null,
+        val file: File? = null
+    ) : UpdateUi
 }
 
 /** Update from a GitHub release: check, load the APK and start the installer. */
@@ -56,28 +67,32 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
     val settings by store.flow.collectAsState(initial = Settings())
     var repo by remember(settings.updateRepo) { mutableStateOf(settings.updateRepo) }
     var state by remember { mutableStateOf<UpdateUi>(UpdateUi.Idle) }
+    var note by remember { mutableStateOf<String?>(null) }
     val busy = state is UpdateUi.Checking || state is UpdateUi.Downloading
 
-    // The button texts change while a check runs. A remote can lose the focus
-    // when that happens, so the focus comes back here when the check is done.
+    // The texts change while a check or a download runs. A remote can lose the
+    // focus when that happens, so the focus comes back to the button that had it.
     val checkFocus = remember { FocusRequester() }
-    var hadFocus by remember { mutableStateOf(false) }
-    var restoreFocus by remember { mutableStateOf(false) }
+    val greyFocus = remember { FocusRequester() }
+    var checkHadFocus by remember { mutableStateOf(false) }
+    var greyHadFocus by remember { mutableStateOf(false) }
 
     LaunchedEffect(state) {
-        if (restoreFocus && !busy) {
-            restoreFocus = false
-            if (hadFocus) {
-                withFrameNanos { }
-                runCatching { checkFocus.requestFocus() }
-            }
+        if (!busy) {
+            withFrameNanos { }
+            if (checkHadFocus) runCatching { checkFocus.requestFocus() }
+            else if (greyHadFocus) runCatching { greyFocus.requestFocus() }
         }
     }
 
+    fun failText(t: Throwable, fallback: String): String =
+        if (t is UpdateError) t.message ?: fallback else Errors.message(t)
+
     fun installFile(file: File, release: UpdateRelease) {
         if (!Updater.signaturesMatch(context, file)) {
+            Diagnose.log("Update", "Signatur oder Paketname der APK passt nicht")
             state = UpdateUi.Failed(
-                "Die neue APK ist mit einem anderen Schlüssel signiert. " +
+                "Die neue APK passt nicht zu dieser App (anderer Schlüssel oder Paketname). " +
                     "Sie lässt sich nicht über diese App installieren."
             )
             return
@@ -88,7 +103,15 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
         }
         runCatching { Updater.install(context, file) }
             .onSuccess { state = UpdateUi.Ready(release, file) }
-            .onFailure { state = UpdateUi.Failed(it.message ?: "Installer nicht gestartet") }
+            .onFailure { error ->
+                Diagnose.record("Update", error)
+                state = UpdateUi.Failed(
+                    error.message ?: "Installer nicht gestartet",
+                    Retry.INSTALL,
+                    release,
+                    file
+                )
+            }
     }
 
     fun load(release: UpdateRelease) {
@@ -100,26 +123,36 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
                 }
                 installFile(file, release)
             } catch (t: Throwable) {
-                state = UpdateUi.Failed(t.message ?: "Update fehlgeschlagen")
+                Diagnose.record("Update", t)
+                state = UpdateUi.Failed(
+                    failText(t, "Update fehlgeschlagen"),
+                    Retry.DOWNLOAD,
+                    release
+                )
             }
         }
     }
 
-    fun check() {
+    fun check(thenLoad: Boolean = false) {
         scope.launch {
             state = UpdateUi.Checking
-            restoreFocus = true
+            note = null
             val clean = repo.trim()
             runCatching { store.setUpdateRepo(clean) }
             try {
                 val release = Updater.latest(clean)
-                state = if (Version.isNewer(release.tag, currentVersion)) {
-                    UpdateUi.Available(release)
+                if (Version.isNewer(release.tag, currentVersion)) {
+                    state = UpdateUi.Available(release)
+                    if (thenLoad) load(release)
                 } else {
-                    UpdateUi.UpToDate
+                    state = UpdateUi.UpToDate
                 }
             } catch (t: Throwable) {
-                state = UpdateUi.Failed(t.message ?: "Update-Prüfung fehlgeschlagen")
+                Diagnose.record("Update", t)
+                state = UpdateUi.Failed(
+                    failText(t, "Update-Prüfung fehlgeschlagen"),
+                    Retry.CHECK
+                )
             }
         }
     }
@@ -145,6 +178,28 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
             .padding(horizontal = 14.dp, vertical = 6.dp)
     )
 
+    // The grey button is created here in every state, at the same place and
+    // from the same call site. Only its text and its action change. So the
+    // button never disappears under the remote.
+    val grey: Pair<String, () -> Unit> = when (val s = state) {
+        UpdateUi.Idle -> "Laden und installieren" to { check(thenLoad = true) }
+        UpdateUi.Checking -> "Suche läuft…" to {}
+        is UpdateUi.Available -> "Laden und installieren" to { load(s.release) }
+        is UpdateUi.Downloading -> "Lädt … ${s.percent} %" to {}
+        is UpdateUi.Blocked -> "Installieren" to { installFile(s.file, s.release) }
+        is UpdateUi.Ready -> "Installieren" to { installFile(s.file, s.release) }
+        UpdateUi.UpToDate -> "Die App ist aktuell" to {}
+        is UpdateUi.Failed -> "Erneut versuchen" to {
+            when (s.retry) {
+                Retry.CHECK -> check()
+                Retry.DOWNLOAD -> s.release?.let { load(it) }
+                Retry.INSTALL ->
+                    if (s.release != null && s.file != null) installFile(s.file, s.release)
+                    else check()
+            }
+        }
+    }
+
     // Three buttons do not fit in one row on a phone, so FlowRow wraps them.
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -157,7 +212,7 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
             onClick = { if (!busy) check() },
             modifier = Modifier
                 .focusRequester(checkFocus)
-                .onFocusChanged { if (it.isFocused) hadFocus = true }
+                .onFocusChanged { checkHadFocus = it.isFocused }
                 .focusRing(RoundedCornerShape(24.dp))
         ) {
             Text(
@@ -166,24 +221,14 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
                 softWrap = false
             )
         }
-        // One grey button for all states, at the same place and from the same
-        // call site. Only the text and the action change. So the button never
-        // disappears under the remote and the focus stays on it.
-        val action: Pair<String, () -> Unit>? = when (val s = state) {
-            is UpdateUi.Available -> "Laden und installieren" to { load(s.release) }
-            // A click during the download does nothing, but the button stays
-            // enabled so the remote keeps its focus.
-            is UpdateUi.Downloading -> "Lädt … ${s.percent} %" to {}
-            is UpdateUi.Blocked -> "Installieren" to { installFile(s.file, s.release) }
-            is UpdateUi.Ready -> "Installieren" to { installFile(s.file, s.release) }
-            is UpdateUi.Failed -> "Erneut versuchen" to { check() }
-            else -> null
-        }
-        if (action != null) {
-            FilledTonalButton(
-                onClick = action.second,
-                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
-            ) { Text(action.first, maxLines = 1, softWrap = false) }
+        FilledTonalButton(
+            onClick = grey.second,
+            modifier = Modifier
+                .focusRequester(greyFocus)
+                .onFocusChanged { greyHadFocus = it.isFocused }
+                .focusRing(RoundedCornerShape(24.dp))
+        ) {
+            Text(grey.first, maxLines = 1, softWrap = false)
         }
         if (state is UpdateUi.Blocked) {
             FilledTonalButton(
@@ -191,7 +236,30 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
                 modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
             ) { Text("Zu den Einstellungen", maxLines = 1, softWrap = false) }
         }
+        val available = state as? UpdateUi.Available
+        if (available != null) {
+            FilledTonalButton(
+                onClick = {
+                    scope.launch {
+                        store.setUpdateSnoozeUntil(System.currentTimeMillis() + NovaApp.DAY_MS)
+                        note = "24 Stunden kein Hinweis auf dieses Update."
+                    }
+                },
+                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+            ) { Text("Später (24 h)", maxLines = 1, softWrap = false) }
+            FilledTonalButton(
+                onClick = {
+                    scope.launch {
+                        store.setSkippedVersion(available.release.tag)
+                        note = "Version ${available.release.tag} wird nicht mehr vorgeschlagen."
+                    }
+                },
+                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+            ) { Text("Version überspringen", maxLines = 1, softWrap = false) }
+        }
     }
+
+    note?.let { Hint(it) }
 
     when (val s = state) {
         is UpdateUi.Downloading -> {
@@ -203,7 +271,17 @@ fun UpdateSection(store: SettingsStore, currentVersion: String) {
             )
             Hint("Lädt … ${s.percent} %")
         }
-        is UpdateUi.Available -> Hint("Neue Version ${s.release.tag} auf GitHub.")
+        is UpdateUi.Available -> {
+            val notes = s.release.notes.trim()
+            val skipped = settings.skippedVersion == s.release.tag
+            Hint(
+                buildString {
+                    append("Neue Version ${s.release.tag} auf GitHub.")
+                    if (skipped) append(" Diese Version wurde übersprungen. Update ist weiter möglich.")
+                    if (notes.isNotEmpty()) append("\n").append(notes)
+                }
+            )
+        }
         is UpdateUi.UpToDate -> Hint("Die App ist aktuell.")
         is UpdateUi.Ready -> Hint(
             "Der Installer ist geöffnet. Bestätige dort das Update. " +

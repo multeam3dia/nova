@@ -204,11 +204,18 @@ private fun AppNavHost(
     onSeenTitle: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val pendingUpdate by app.pendingUpdate.collectAsState()
     NavHost(navController = nav, startDestination = HOME, modifier = modifier) {
         composable(HOME) {
             HomeScreen(
                 settings = app.settings,
                 library = library,
+                pendingUpdate = pendingUpdate,
+                onOpenSettings = {
+                    app.clearUpdateHint()
+                    nav.goTo(SETTINGS)
+                },
+                onDismissUpdate = { skip -> app.dismissUpdate(skip) },
                 onOpen = { card ->
                     nav.navigate(detailRoute(card.url, card.kind.name, card.poster))
                 },

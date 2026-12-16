@@ -8,6 +8,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import de.nova.player.core.Net
+import de.nova.player.data.Diagnose
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -59,7 +60,8 @@ object Updater {
         } catch (e: UpdateError) {
             throw e
         } catch (t: Throwable) {
-            throw UpdateError("Kein Netz oder GitHub nicht erreichbar: ${t.message}")
+            Diagnose.record("Update", t)
+            throw UpdateError("Kein Netz oder GitHub nicht erreichbar.")
         }
 
         val releases = runCatching { JSONArray(body) }.getOrNull()
@@ -79,6 +81,10 @@ object Updater {
             }
         }
         if (url.isBlank()) throw UpdateError("Das Release hat keine APK-Datei.")
+        // The APK is only loaded over a safe connection.
+        if (!url.startsWith("https://", ignoreCase = true)) {
+            throw UpdateError("Der Download-Link des Releases ist nicht sicher.")
+        }
         UpdateRelease(
             tag = release.optString("tag_name").ifBlank { release.optString("name") },
             name = release.optString("name").ifBlank { release.optString("tag_name") },
@@ -94,6 +100,9 @@ object Updater {
         release: UpdateRelease,
         onProgress: (Int) -> Unit
     ): File = withContext(Dispatchers.IO) {
+        if (!release.apkUrl.startsWith("https://", ignoreCase = true)) {
+            throw UpdateError("Der Download-Link des Releases ist nicht sicher.")
+        }
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val target = File(dir, "nova-update.apk")
@@ -130,7 +139,9 @@ object Updater {
         } catch (e: UpdateError) {
             throw e
         } catch (t: Throwable) {
-            throw UpdateError("Download abgebrochen: ${t.message}")
+            Diagnose.record("Update", t)
+            runCatching { target.delete() }
+            throw UpdateError("Download abgebrochen.")
         }
         if (target.length() < 1024 * 1024) throw UpdateError("Die geladene Datei ist zu klein.")
         target

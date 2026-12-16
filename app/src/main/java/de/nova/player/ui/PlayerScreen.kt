@@ -61,9 +61,12 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import de.nova.player.NovaApp
 import de.nova.player.core.Episode
+import de.nova.player.core.Errors
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
 import de.nova.player.core.Stream
+import de.nova.player.data.Diagnose
+import de.nova.player.data.LibraryLogic
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.Settings
@@ -168,17 +171,21 @@ fun PlayerScreen(
                         last = t
                     }
                 }
-                ready ?: PlayState.Fail(last?.message ?: "Kein Stream gefunden.")
+                ready ?: last?.let { error ->
+                    Diagnose.record("Player", error)
+                    PlayState.Fail(Errors.message(error))
+                } ?: PlayState.Fail("Kein Stream gefunden.")
             }
         } catch (t: Throwable) {
-            PlayState.Fail(t.message ?: "Unbekannter Fehler")
+            Diagnose.record("Player", t)
+            PlayState.Fail(Errors.message(t))
         }
     }
 
     // Remember where the user stopped. A finished episode starts again from zero.
     val resumeMs = remember(now.url) {
         library.progress.value[now.url]
-            ?.takeIf { it.positionMs > 5000 && !it.finished }
+            ?.takeIf { it.positionMs >= LibraryLogic.MIN_PROGRESS_MS && !it.finished }
             ?.positionMs ?: 0L
     }
 
@@ -262,6 +269,7 @@ fun PlayerScreen(
                                             } else null
                                     } else null
                                 } catch (t: Throwable) {
+                                    Diagnose.record("Autoplay", t)
                                     null
                                 }
                                 if (next != null) {

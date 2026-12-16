@@ -51,7 +51,7 @@ object Extractors {
         } ?: generic(html)
 
         if (source == null) {
-            throw IllegalStateException("Kein Stream gefunden ($hoster)")
+            throw IllegalStateException("Kein Stream gefunden.")
         }
 
         val playbackReferer = if (name.contains("voe")) null else url

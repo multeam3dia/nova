@@ -138,4 +138,4 @@ object Net {
     }
 }
 
-class HttpError(val code: Int, val url: String) : Exception("HTTP $code for $url")
+class HttpError(val code: Int, val url: String) : Exception("Die Seite antwortet mit Fehler $code.")
