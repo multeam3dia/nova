@@ -24,11 +24,20 @@ object SearchLogic {
     }
 
     /**
-     * Joins the lists in the given order. The same link stays once. Also the
-     * same title stays once, because a catalog can contain a title of another
-     * catalog under its own link. The first one in the order wins.
+     * Joins the lists in the given order. The same link stays once. The same
+     * title stays once per kind. A movie and a movie-like title of another
+     * kind are different works, so the movie stays. Between anime and series
+     * the anime wins: a series with the same title as an anime is dropped.
      */
     fun merge(lists: List<List<Card>>): List<Card> {
+        val animeTitles = HashSet<String>()
+        for (list in lists) {
+            for (card in list) {
+                if (card.kind != Kind.ANIME) continue
+                val key = titleKey(card.title)
+                if (key.isNotEmpty()) animeTitles.add(key)
+            }
+        }
         val seenUrls = HashSet<String>()
         val seenTitles = HashSet<String>()
         val out = ArrayList<Card>()
@@ -37,7 +46,10 @@ object SearchLogic {
                 if (card.url.isBlank()) continue
                 if (!seenUrls.add(card.url)) continue
                 val key = titleKey(card.title)
-                if (key.isNotEmpty() && !seenTitles.add(key)) continue
+                if (key.isNotEmpty()) {
+                    if (card.kind == Kind.SERIES && key in animeTitles) continue
+                    if (!seenTitles.add(card.kind.name + "|" + key)) continue
+                }
                 out.add(card)
             }
         }

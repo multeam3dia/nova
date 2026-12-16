@@ -35,21 +35,53 @@ class SearchLogicTest {
     }
 
     @Test
-    fun sameTitleInTwoCatalogsStaysOnce() {
+    fun animeWinsOverSeriesWithSameTitle() {
         val movies = listOf(card("One Piece Film", "m1", Kind.MOVIE))
         val series = listOf(card("Naruto", "s1", Kind.SERIES))
         val anime = listOf(card("naruto", "a1", Kind.ANIME))
         val merged = SearchLogic.merge(listOf(movies, series, anime))
-        assertEquals(listOf("m1", "s1"), merged.map { it.url })
-        assertEquals(Kind.SERIES, merged[1].kind)
+        assertEquals(listOf("m1", "a1"), merged.map { it.url })
+        assertEquals(Kind.ANIME, merged[1].kind)
     }
 
     @Test
-    fun sameTitleIgnoresCaseAndPunctuation() {
-        val movies = listOf(card("One-Piece!", "m1", Kind.MOVIE))
+    fun animeTitleMatchIgnoresCaseAndPunctuation() {
+        val series = listOf(card("One-Piece!", "s1", Kind.SERIES))
         val anime = listOf(card("one piece", "a1", Kind.ANIME))
+        val merged = SearchLogic.merge(listOf(series, anime))
+        assertEquals(listOf("a1"), merged.map { it.url })
+    }
+
+    @Test
+    fun filmAndAnimeWithSameTitleBothStay() {
+        val movies = listOf(card("Attack on Titan", "m1", Kind.MOVIE))
+        val anime = listOf(card("Attack on Titan", "a1", Kind.ANIME))
         val merged = SearchLogic.merge(listOf(movies, anime))
-        assertEquals(listOf("m1"), merged.map { it.url })
+        assertEquals(listOf("m1", "a1"), merged.map { it.url })
+    }
+
+    @Test
+    fun filmAndSeriesWithSameTitleBothStay() {
+        val movies = listOf(card("Dune", "m1", Kind.MOVIE))
+        val series = listOf(card("dune", "s1", Kind.SERIES))
+        val merged = SearchLogic.merge(listOf(movies, series))
+        assertEquals(listOf("m1", "s1"), merged.map { it.url })
+    }
+
+    @Test
+    fun filmStaysWhenAnimeReplacesSeries() {
+        val movies = listOf(card("Attack on Titan", "m1", Kind.MOVIE))
+        val series = listOf(card("Attack on Titan", "s1", Kind.SERIES))
+        val anime = listOf(card("attack on titan!", "a1", Kind.ANIME))
+        val merged = SearchLogic.merge(listOf(movies, series, anime))
+        assertEquals(listOf("m1", "a1"), merged.map { it.url })
+    }
+
+    @Test
+    fun sameTitleInOneKindStaysOnce() {
+        val anime = listOf(card("Naruto", "a1", Kind.ANIME), card("naruto", "a2", Kind.ANIME))
+        val merged = SearchLogic.merge(listOf(anime))
+        assertEquals(listOf("a1"), merged.map { it.url })
     }
 
     @Test
