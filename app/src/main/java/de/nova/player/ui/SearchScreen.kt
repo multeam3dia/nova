@@ -48,9 +48,9 @@ fun SearchSection(
     onSearch: (String) -> Unit,
     onClearHistory: () -> Unit,
     onOpen: (Card) -> Unit,
-    /** Index of the chosen filter chip: 0 = Alle, then the categories. */
-    scopeIndex: Int,
-    onPickScope: (Int) -> Unit
+    /** True when the search looks in all three catalogs together. */
+    allCategories: Boolean,
+    onToggleAll: () -> Unit
 ) {
     val isTv = LocalIsTv.current
     // The history shows while the search field or a chip of the history has
@@ -95,11 +95,14 @@ fun SearchSection(
                 }
             }
         }
-        // The search has its own filter row: all three catalogs or one.
+        // One switch under the search field: on looks in all three catalogs
+        // together, off looks only in the category chosen above. The chip
+        // shows a check mark while the global search is on.
         ChipRow(
-            labels = listOf("Alle") + Kind.entries.map { it.label },
-            selected = scopeIndex,
-            onSelect = onPickScope
+            labels = listOf("Alle Kategorien"),
+            selected = if (allCategories) 0 else -1,
+            onSelect = { onToggleAll() },
+            markSelected = true
         )
         // The history stays visible after a search too, so the user always
         // sees the last terms and can pick one with the remote.
@@ -125,7 +128,7 @@ fun SearchSection(
                 is Load.Fail -> ErrorBox(results.message) { onSearch(query) }
                 is Load.Ok -> if (results.value.isEmpty()) {
                     EmptyBox(
-                        if (scopeIndex == 0) "Kein Treffer für „$query“."
+                        if (allCategories) "Kein Treffer für „$query“."
                         else "Kein Treffer für „$query“ in ${kind.label}."
                     )
                 } else {
@@ -138,7 +141,7 @@ fun SearchSection(
                         results.value,
                         onOpen,
                         focusFirst = isTv,
-                        showKind = scopeIndex == 0
+                        showKind = allCategories
                     )
                 }
             }

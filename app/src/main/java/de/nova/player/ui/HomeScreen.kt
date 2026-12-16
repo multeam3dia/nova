@@ -72,9 +72,10 @@ fun HomeScreen(
     // another section and comes back.
     var query by rememberSaveable { mutableStateOf("") }
     var results by remember { mutableStateOf<Load<List<Card>>>(Load.Idle) }
-    // The "Alle" chip is the default, so a search finds titles in every catalog.
-    var searchAll by rememberSaveable { mutableStateOf(true) }
-    // Index of the chosen filter chip: 0 = Alle, then the categories.
+    // Global search is off by default: the search uses the category chosen
+    // above. The switch "Alle Kategorien" turns it on and off.
+    var searchAll by rememberSaveable { mutableStateOf(false) }
+    // 0 = all catalogs (global search), 1 and up = the categories.
     val scopeIndex = if (searchAll) 0 else 1 + Kind.entries.indexOf(kind)
     var searchedKey by remember { mutableStateOf<Int?>(null) }
 
@@ -111,46 +112,36 @@ fun HomeScreen(
         }
     }
 
-    // The search has its own filter row, so the category row stays hidden
-    // there and no two rows show the same labels.
-    val inSearch = section == SEARCH
+    // The category row stays visible in every section, also in the search.
+    // Picking a category turns the global search off.
     val categoryLabels = Kind.entries.map { it.label }
     val categoryIndex = Kind.entries.indexOf(kind)
-    fun pickScope(index: Int) {
-        if (index == 0) {
-            searchAll = true
-        } else {
-            searchAll = false
-            kindName = Kind.entries.getOrNull(index - 1)?.name ?: return
-        }
+    fun pickKind(index: Int) {
+        val next = Kind.entries.getOrNull(index) ?: return
+        kindName = next.name
+        searchAll = false
     }
 
     Column(Modifier.fillMaxSize()) {
-        if (!inSearch) {
-            if (LocalIsTv.current) {
-                // Tabs are hard to reach with a remote, so the TV gets chips.
-                ChipRow(
-                    labels = categoryLabels,
-                    selected = categoryIndex,
-                    onSelect = { index ->
-                        Kind.entries.getOrNull(index)?.let { kindName = it.name }
-                    }
-                )
-            } else {
-                TabRow(
-                    selectedTabIndex = categoryIndex,
-                    containerColor = MaterialTheme.colorScheme.background,
-                    contentColor = MaterialTheme.colorScheme.primary
-                ) {
-                    categoryLabels.forEachIndexed { index, label ->
-                        Tab(
-                            selected = index == categoryIndex,
-                            onClick = {
-                                Kind.entries.getOrNull(index)?.let { kindName = it.name }
-                            },
-                            text = { Text(label) }
-                        )
-                    }
+        if (LocalIsTv.current) {
+            // Tabs are hard to reach with a remote, so the TV gets chips.
+            ChipRow(
+                labels = categoryLabels,
+                selected = categoryIndex,
+                onSelect = { index -> pickKind(index) }
+            )
+        } else {
+            TabRow(
+                selectedTabIndex = categoryIndex,
+                containerColor = MaterialTheme.colorScheme.background,
+                contentColor = MaterialTheme.colorScheme.primary
+            ) {
+                categoryLabels.forEachIndexed { index, label ->
+                    Tab(
+                        selected = index == categoryIndex,
+                        onClick = { pickKind(index) },
+                        text = { Text(label) }
+                    )
                 }
             }
         }
@@ -175,8 +166,8 @@ fun HomeScreen(
                 onSearch = { runSearch(it) },
                 onClearHistory = { scope.launch { settings.clearSearches() } },
                 onOpen = onOpen,
-                scopeIndex = scopeIndex,
-                onPickScope = { pickScope(it) }
+                allCategories = searchAll,
+                onToggleAll = { searchAll = !searchAll }
             )
         }
     }
