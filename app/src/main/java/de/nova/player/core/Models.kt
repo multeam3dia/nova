@@ -4,10 +4,10 @@ import kotlinx.serialization.Serializable
 
 /** The three catalogs the app shows. The source behind them stays hidden in the UI. */
 @Serializable
-enum class Kind(val label: String) {
-    MOVIE("Filme"),
-    SERIES("Serien"),
-    ANIME("Anime")
+enum class Kind(val label: String, val single: String) {
+    MOVIE("Filme", "Film"),
+    SERIES("Serien", "Serie"),
+    ANIME("Anime", "Anime")
 }
 
 @Serializable

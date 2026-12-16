@@ -69,7 +69,9 @@ fun PosterCard(
     onClick: () -> Unit,
     focusRequester: FocusRequester? = null,
     /** Tells the grid that this cover has the focus. */
-    onFocused: (() -> Unit)? = null
+    onFocused: (() -> Unit)? = null,
+    /** A small label on the cover tells a film from a series and an anime. */
+    showKind: Boolean = false
 ) {
     val isTv = LocalIsTv.current
     Column(
@@ -97,6 +99,19 @@ fun PosterCard(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+            if (showKind) {
+                // On the cover, so the card does not get taller.
+                Text(
+                    text = card.kind.single,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(4.dp)
+                        .background(Color(0xB3000000), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                )
+            }
         }
         // The title sits under the cover again. With the smaller covers and
         // the own focus scroll the whole card fits the window, so nothing is
@@ -122,7 +137,9 @@ fun PosterGrid(
     onOpen: (Card) -> Unit,
     footer: (@Composable () -> Unit)? = null,
     /** New results take the focus, so a remote never loses it. */
-    focusFirst: Boolean = false
+    focusFirst: Boolean = false,
+    /** Shows the kind (Film, Serie, Anime) on every cover. */
+    showKind: Boolean = false
 ) {
     val isTv = LocalIsTv.current
     val firstFocus = remember { FocusRequester() }
@@ -194,6 +211,7 @@ fun PosterGrid(
             PosterCard(
                 card = card,
                 onClick = { onOpen(card) },
+                showKind = showKind,
                 focusRequester = if (focusFirst && index == 0) firstFocus else null,
                 onFocused = if (isTv) {
                     {

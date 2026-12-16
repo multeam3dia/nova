@@ -74,7 +74,9 @@ fun HomeScreen(
     var results by remember { mutableStateOf<Load<List<Card>>>(Load.Idle) }
     // The "Alle" chip is the default, so a search finds titles in every catalog.
     var searchAll by rememberSaveable { mutableStateOf(true) }
-    var searchedKey by remember { mutableStateOf<String?>(null) }
+    // Index of the chosen filter chip: 0 = Alle, then the categories.
+    val scopeIndex = if (searchAll) 0 else 1 + Kind.entries.indexOf(kind)
+    var searchedKey by remember { mutableStateOf<Int?>(null) }
 
     // On a phone the keyboard covers the lower part of the results. It closes
     // when a search starts, so the whole grid is visible. The focus stays
@@ -88,7 +90,7 @@ fun HomeScreen(
         if (clean.isEmpty()) return
         val all = searchAll
         val chosen = kind
-        searchedKey = if (all) "ALL" else chosen.name
+        searchedKey = scopeIndex
         results = Load.Loading
         keyboard?.hide()
         scope.launch {
@@ -103,54 +105,52 @@ fun HomeScreen(
     }
 
     // A new search scope needs a new search, otherwise the old results stay.
-    val scopeKey = if (searchAll) "ALL" else kind.name
-    LaunchedEffect(scopeKey, section) {
-        if (section == SEARCH && query.isNotBlank() && searchedKey != scopeKey) {
+    LaunchedEffect(scopeIndex, section) {
+        if (section == SEARCH && query.isNotBlank() && searchedKey != scopeIndex) {
             runSearch(query)
         }
     }
 
-    // In the search section the top row picks the scope. "Alle" searches all
-    // three catalogs.
+    // The search has its own filter row, so the category row stays hidden
+    // there and no two rows show the same labels.
     val inSearch = section == SEARCH
-    val categoryLabels = if (inSearch) listOf("Alle") + Kind.entries.map { it.label }
-    else Kind.entries.map { it.label }
-    val categoryIndex = if (inSearch) {
-        if (searchAll) 0 else 1 + Kind.entries.indexOf(kind)
-    } else Kind.entries.indexOf(kind)
-    fun pickCategory(index: Int) {
-        if (inSearch) {
-            if (index == 0) {
-                searchAll = true
-            } else {
-                searchAll = false
-                kindName = Kind.entries.getOrNull(index - 1)?.name ?: return
-            }
+    val categoryLabels = Kind.entries.map { it.label }
+    val categoryIndex = Kind.entries.indexOf(kind)
+    fun pickScope(index: Int) {
+        if (index == 0) {
+            searchAll = true
         } else {
-            kindName = Kind.entries.getOrNull(index)?.name ?: return
+            searchAll = false
+            kindName = Kind.entries.getOrNull(index - 1)?.name ?: return
         }
     }
 
     Column(Modifier.fillMaxSize()) {
-        if (LocalIsTv.current) {
-            // Tabs are hard to reach with a remote, so the TV gets chips.
-            ChipRow(
-                labels = categoryLabels,
-                selected = categoryIndex,
-                onSelect = { pickCategory(it) }
-            )
-        } else {
-            TabRow(
-                selectedTabIndex = categoryIndex,
-                containerColor = MaterialTheme.colorScheme.background,
-                contentColor = MaterialTheme.colorScheme.primary
-            ) {
-                categoryLabels.forEachIndexed { index, label ->
-                    Tab(
-                        selected = index == categoryIndex,
-                        onClick = { pickCategory(index) },
-                        text = { Text(label) }
-                    )
+        if (!inSearch) {
+            if (LocalIsTv.current) {
+                // Tabs are hard to reach with a remote, so the TV gets chips.
+                ChipRow(
+                    labels = categoryLabels,
+                    selected = categoryIndex,
+                    onSelect = { index ->
+                        Kind.entries.getOrNull(index)?.let { kindName = it.name }
+                    }
+                )
+            } else {
+                TabRow(
+                    selectedTabIndex = categoryIndex,
+                    containerColor = MaterialTheme.colorScheme.background,
+                    contentColor = MaterialTheme.colorScheme.primary
+                ) {
+                    categoryLabels.forEachIndexed { index, label ->
+                        Tab(
+                            selected = index == categoryIndex,
+                            onClick = {
+                                Kind.entries.getOrNull(index)?.let { kindName = it.name }
+                            },
+                            text = { Text(label) }
+                        )
+                    }
                 }
             }
         }
@@ -175,7 +175,8 @@ fun HomeScreen(
                 onSearch = { runSearch(it) },
                 onClearHistory = { scope.launch { settings.clearSearches() } },
                 onOpen = onOpen,
-                allScopes = searchAll
+                scopeIndex = scopeIndex,
+                onPickScope = { pickScope(it) }
             )
         }
     }

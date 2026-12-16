@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -49,8 +48,9 @@ fun SearchSection(
     onSearch: (String) -> Unit,
     onClearHistory: () -> Unit,
     onOpen: (Card) -> Unit,
-    /** True when the search runs in all three categories. */
-    allScopes: Boolean = false
+    /** Index of the chosen filter chip: 0 = Alle, then the categories. */
+    scopeIndex: Int,
+    onPickScope: (Int) -> Unit
 ) {
     val isTv = LocalIsTv.current
     // The history shows while the search field or a chip of the history has
@@ -95,6 +95,12 @@ fun SearchSection(
                 }
             }
         }
+        // The search has its own filter row: all three catalogs or one.
+        ChipRow(
+            labels = listOf("Alle") + Kind.entries.map { it.label },
+            selected = scopeIndex,
+            onSelect = onPickScope
+        )
         // The history stays visible after a search too, so the user always
         // sees the last terms and can pick one with the remote.
         if (history.isNotEmpty() && historyVisible) {
@@ -119,14 +125,21 @@ fun SearchSection(
                 is Load.Fail -> ErrorBox(results.message) { onSearch(query) }
                 is Load.Ok -> if (results.value.isEmpty()) {
                     EmptyBox(
-                        if (allScopes) "Kein Treffer für „$query“."
+                        if (scopeIndex == 0) "Kein Treffer für „$query“."
                         else "Kein Treffer für „$query“ in ${kind.label}."
                     )
                 } else {
                     // On a TV the first hit takes the focus. The history chip
                     // that started the search would leave the remote without
                     // a target otherwise.
-                    PosterGrid(results.value, onOpen, focusFirst = isTv)
+                    // The kind label is only needed when all catalogs are in
+                    // the list. In one category every cover has the same kind.
+                    PosterGrid(
+                        results.value,
+                        onOpen,
+                        focusFirst = isTv,
+                        showKind = scopeIndex == 0
+                    )
                 }
             }
         }
