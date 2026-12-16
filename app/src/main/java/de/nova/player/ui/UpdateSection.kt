@@ -127,7 +127,11 @@ fun UpdateSection(
 
     fun installFile(file: File, release: UpdateRelease) {
         if (!Updater.signaturesMatch(context, file)) {
-            Diagnose.log("Update", "Signatur oder Paketname der APK passt nicht")
+            Diagnose.log(
+                "Update",
+                "Signatur oder Paketname der APK passt nicht. " +
+                    Updater.signatureDetails(context, file)
+            )
             state = UpdateUi.Failed(
                 "Die neue APK passt nicht zu dieser App (anderer Schlüssel oder Paketname). " +
                     "Sie lässt sich nicht über diese App installieren."

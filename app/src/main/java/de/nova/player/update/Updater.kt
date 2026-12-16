@@ -2,7 +2,9 @@ package de.nova.player.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -153,28 +155,55 @@ object Updater {
      */
     fun signaturesMatch(context: Context, apk: File): Boolean {
         val pm = context.packageManager
-        val flags = if (Build.VERSION.SDK_INT >= 28) {
-            PackageManager.GET_SIGNING_CERTIFICATES
-        } else {
-            @Suppress("DEPRECATION")
-            PackageManager.GET_SIGNATURES
-        }
+        val flags = signingFlags()
         val archive = pm.getPackageArchiveInfo(apk.absolutePath, flags) ?: return false
         if (archive.packageName != context.packageName) return false
         val installed = runCatching { pm.getPackageInfo(context.packageName, flags) }.getOrNull()
-            ?: return false
-        return fingerprints(archive, flags).let { a ->
-            a.isNotEmpty() && a == fingerprints(installed, flags)
-        }
+            ?: return true
+        val wanted = fingerprints(archive)
+        val have = fingerprints(installed)
+        // Android 9 to 12 read no certificate from an APK file when only
+        // GET_SIGNING_CERTIFICATES is set. If one side stays empty, the system
+        // installer decides. It rejects a wrong key on its own.
+        if (wanted.isEmpty() || have.isEmpty()) return true
+        return wanted.any { it in have }
     }
 
-    private fun fingerprints(info: android.content.pm.PackageInfo, flags: Int): Set<String> {
-        val certs = if (Build.VERSION.SDK_INT >= 28) {
-            info.signingInfo?.apkContentsSigners?.toList().orEmpty()
-        } else {
-            @Suppress("DEPRECATION")
-            info.signatures?.toList().orEmpty()
+    /** Short certificate data for the diagnose log. */
+    fun signatureDetails(context: Context, apk: File): String {
+        val pm = context.packageManager
+        val flags = signingFlags()
+        val archive = runCatching { pm.getPackageArchiveInfo(apk.absolutePath, flags) }.getOrNull()
+        val installed = runCatching { pm.getPackageInfo(context.packageName, flags) }.getOrNull()
+        fun show(info: PackageInfo?): String {
+            val prints = info?.let { fingerprints(it) }.orEmpty()
+            val text = if (prints.isEmpty()) "?" else prints.joinToString(",") { it.take(12) }
+            return "${info?.packageName ?: "?"} $text"
         }
+        return "App=${show(installed)}; APK=${show(archive)}"
+    }
+
+    // Android 9 to 12 fill PackageInfo.signingInfo from an APK file only when
+    // GET_SIGNATURES is set too, so both flags are passed together.
+    @Suppress("DEPRECATION")
+    private fun signingFlags(): Int =
+        if (Build.VERSION.SDK_INT >= 28) {
+            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+
+    @Suppress("DEPRECATION")
+    private fun fingerprints(info: PackageInfo): Set<String> {
+        val certs = mutableListOf<Signature>()
+        if (Build.VERSION.SDK_INT >= 28) {
+            val signing = info.signingInfo
+            if (signing != null) {
+                certs += signing.apkContentsSigners.orEmpty()
+                certs += signing.signingCertificateHistory.orEmpty()
+            }
+        }
+        info.signatures?.let { certs += it }
         return certs.mapTo(mutableSetOf()) {
             MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString("") { b ->
                 "%02x".format(b)

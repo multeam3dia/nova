@@ -2,7 +2,6 @@ package de.nova.player.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -33,10 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,9 +40,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,8 +61,6 @@ fun PosterCard(
     card: Card,
     onClick: () -> Unit,
     focusRequester: FocusRequester? = null,
-    /** Tells the grid that this cover has the focus. */
-    onFocused: (() -> Unit)? = null,
     /** A small label on the cover tells a film from a series and an anime. */
     showKind: Boolean = false
 ) {
@@ -77,7 +68,6 @@ fun PosterCard(
     Column(
         modifier = Modifier
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .onFocusChanged { if (it.isFocused) onFocused?.invoke() }
             .focusRing(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(if (isTv) 4.dp else 2.dp)
@@ -145,14 +135,6 @@ fun PosterGrid(
     val firstFocus = remember { FocusRequester() }
     // A title twice in one list would break the keys of the items.
     val items = remember(cards) { cards.distinctBy { it.url } }
-    val gridState = rememberLazyGridState()
-    // The gap the focused cover keeps to the upper and the lower edge of the
-    // grid. The upper content padding is the same size, so the first row does
-    // not trigger a scroll.
-    val margin = with(LocalDensity.current) { 12.dp.roundToPx() }
-    // The key of the focused cover and a counter for every new focus.
-    var focusedKey by remember { mutableStateOf<String?>(null) }
-    var focusEvent by remember { mutableStateOf(0) }
 
     LaunchedEffect(focusFirst, items.isEmpty()) {
         if (focusFirst && items.isNotEmpty()) {
@@ -162,32 +144,9 @@ fun PosterGrid(
         }
     }
 
-    // Own focus scroll. A focused cover must be fully visible, title included,
-    // with a gap above and below. Compose alone may line up only the upper
-    // edge. So this runs after the focus change and corrects the position. It
-    // checks for a few frames, because the scroll of Compose may still move.
-    LaunchedEffect(focusEvent, items) {
-        val key = focusedKey ?: return@LaunchedEffect
-        if (!isTv) return@LaunchedEffect
-        repeat(18) {
-            withFrameNanos { }
-            val info = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
-                ?: return@repeat
-            val window = gridState.layoutInfo.viewportEndOffset -
-                gridState.layoutInfo.viewportStartOffset
-            val top = info.offset.y
-            val bottom = top + info.size.height
-            val delta = when {
-                top < margin -> top - margin
-                bottom > window - margin -> bottom - (window - margin)
-                else -> 0
-            }
-            if (delta != 0) gridState.scrollBy(delta.toFloat())
-        }
-    }
-
+    // The grid does the focus scroll itself. An own scroll loop ran against it
+    // for 18 frames and made the covers wobble while moving the focus.
     LazyVerticalGrid(
-        state = gridState,
         modifier = Modifier.fillMaxSize(),
         // On a TV 5 columns per row: the card is about 257 dp tall with the
         // title. The smallest window (search with the history row) has about
@@ -212,13 +171,7 @@ fun PosterGrid(
                 card = card,
                 onClick = { onOpen(card) },
                 showKind = showKind,
-                focusRequester = if (focusFirst && index == 0) firstFocus else null,
-                onFocused = if (isTv) {
-                    {
-                        focusedKey = card.url
-                        focusEvent += 1
-                    }
-                } else null
+                focusRequester = if (focusFirst && index == 0) firstFocus else null
             )
         }
         if (footer != null) {
