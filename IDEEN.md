@@ -788,6 +788,12 @@ Umschalten des Layouts an.
 - Beim App-Start und bei Rückkehr in die App wird geprüft (höchstens alle 5 Minuten); Fire TV alle 30 Minuten, Telefon alle 6 Stunden, auch nach Layoutwechsel.
 - Nach Fehlern: bis zu fünfmal erneut (30 s, dann verdoppelt), danach normaler Abstand.
 
+## Stand 0.9.14 (17.12.2026)
+
+- Beliebt: „Meistgesehen“ bleibt bei Serien und Anime aktiv; der Fokus bleibt auf „Beliebt“.
+- Suche: „und“, „&“ und „and“ gelten als gleich, Umlaute und Akzente werden angeglichen. Beide Schreibweisen werden abgefragt und zusammengeführt.
+- Einstellungen: In Kategorien geteilt (Wiedergabe, Allgemein, Sicherung & Updates, Diagnose & Info); nur die gewählte Kategorie wird gezeigt.
+
 ## Weitere eigene Idee (17.12.2026)
 
 71. **Downloads mit Auswahl**

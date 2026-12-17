@@ -137,7 +137,7 @@ fun HomeScreen(
         val seq = ++searchSeq
         searchJob = scope.launch {
             try {
-                val found = if (all) SearchLogic.all(clean) else Sources.of(chosen).search(clean)
+                val found = if (all) SearchLogic.all(clean) else SearchLogic.one(chosen, clean)
                 if (seq != searchSeq) return@launch
                 val ranked = SearchLogic.relevance(found, clean)
                 results = Load.Ok(ranked)
@@ -351,7 +351,8 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
                 listOf(PopularRow("Beliebt", source.popular()))
             } else found
             // Series and anime open on the current most watched group. Only
-            // the covers of one group load at once, so the focus lands there.
+            // the covers of one group load at once. The group is active, but
+            // the focus stays where it is (on the "Beliebt" section chip).
             if (kind != Kind.MOVIE) {
                 val nonEmpty = loaded.filter { it.cards.isNotEmpty() }
                 val preferred = nonEmpty.indexOfFirst {
@@ -387,8 +388,6 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
             } else {
                 val index = selected.coerceIn(0, groups.lastIndex)
                 val group = groups[index]
-                val startOnMostWatched = LocalIsTv.current && kind != Kind.MOVIE &&
-                    groups.any { it.name.contains("Meistgesehen", ignoreCase = true) }
                 Column(Modifier.fillMaxSize()) {
                     if (groups.size > 1) {
                         ChipRow(
@@ -403,8 +402,7 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
                                     runId++
                                     selected = next
                                 }
-                            },
-                            focusSelected = startOnMostWatched
+                            }
                         )
                     }
                     Box(Modifier.weight(1f)) {
@@ -678,10 +676,13 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
                     .padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 8.dp)
             )
         }
-        // Only an open filter field filters the list.
+        // Only an open filter field filters the list. The same spelling rules
+        // as the search apply, so "und" and "&" find each other.
         val needle = if (filterOpen) filter.trim() else ""
-        val shown = if (needle.isEmpty()) items
-        else items.filter { it.title.contains(needle, ignoreCase = true) }
+        val shown = remember(items, needle) {
+            if (needle.isEmpty()) items
+            else items.filter { SearchLogic.matches(it.title, needle) }
+        }
         Box(Modifier.weight(1f)) {
             when (val s = state) {
                 is Load.Loading, Load.Idle -> LoadingBox()

@@ -2,9 +2,13 @@ package de.nova.player
 
 import de.nova.player.core.Card
 import de.nova.player.core.Kind
+import de.nova.player.core.Net
 import de.nova.player.core.SourceId
 import de.nova.player.data.SearchLogic
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SearchLogicTest {
@@ -121,5 +125,99 @@ class SearchLogicTest {
         val movies = listOf(card("", "m1", Kind.MOVIE), card("...", "m2", Kind.MOVIE))
         val merged = SearchLogic.merge(listOf(movies))
         assertEquals(listOf("m1", "m2"), merged.map { it.url })
+    }
+
+    @Test
+    fun spellingRulesTreatAmpersandConnectorAndUmlautsAlike() {
+        assertEquals(SearchLogic.titleKey("Dick und Doof"), SearchLogic.titleKey("Dick & Doof"))
+        assertEquals(SearchLogic.titleKey("Dick und Doof"), SearchLogic.titleKey("Dick and Doof"))
+        assertEquals(SearchLogic.titleKey("Ärger"), SearchLogic.titleKey("Aerger"))
+        assertEquals("pokemon", SearchLogic.titleKey("Pokémon"))
+        assertEquals("strasse", SearchLogic.titleKey("Straße"))
+        assertEquals("spiderman", SearchLogic.titleKey("Spider-Man"))
+    }
+
+    @Test
+    fun queriesAddTheOtherConnectorSpelling() {
+        assertEquals(
+            listOf("Dick und Doof", "Dick & Doof", "Dick and Doof"),
+            SearchLogic.queries("Dick und Doof")
+        )
+        assertEquals(
+            listOf("Dick & Doof", "Dick und Doof", "Dick and Doof"),
+            SearchLogic.queries(" Dick & Doof ")
+        )
+        assertEquals(
+            listOf("Beauty and the Beast", "Beauty & the Beast", "Beauty und the Beast"),
+            SearchLogic.queries("Beauty and the Beast")
+        )
+        assertEquals(listOf("Naruto"), SearchLogic.queries("Naruto"))
+        assertEquals(emptyList<String>(), SearchLogic.queries("  "))
+        // A lone connector word must not turn into a pointless symbol search.
+        assertEquals(listOf("und"), SearchLogic.queries("und"))
+        assertEquals(listOf("&"), SearchLogic.queries("&"))
+    }
+
+    @Test
+    fun spellingVariantsMatchAndRankTogether() {
+        val cards = listOf(
+            card("Dick & Doof", "1", Kind.SERIES),
+            card("Dick und Doof", "2", Kind.MOVIE),
+            card("Andere Serie", "3", Kind.SERIES)
+        )
+        val byUnd = SearchLogic.relevance(cards, "Dick und Doof")
+        assertEquals(setOf("1", "2"), byUnd.map { it.url }.toSet())
+        assertEquals(2, byUnd.size)
+        val byAmp = SearchLogic.relevance(cards, "Dick & Doof")
+        assertEquals(setOf("1", "2"), byAmp.map { it.url }.toSet())
+        // Without the connector the words still match both spellings.
+        val short = SearchLogic.relevance(cards, "Dick Doof")
+        assertEquals(setOf("1", "2"), short.map { it.url }.toSet())
+    }
+
+    @Test
+    fun mergeTreatsBothSpellingsAsTheSameTitle() {
+        val series = listOf(
+            card("Dick und Doof", "s1", Kind.SERIES),
+            card("Dick & Doof", "s2", Kind.SERIES)
+        )
+        assertEquals(listOf("s1"), SearchLogic.merge(listOf(series)).map { it.url })
+    }
+
+    @Test
+    fun matchesUsesTheSameRulesAsSearch() {
+        assertTrue(SearchLogic.matches("Dick & Doof", "Dick und Doof"))
+        assertTrue(SearchLogic.matches("Dick und Doof", "dick & doof"))
+        assertTrue(SearchLogic.matches("Pokémon", "pokemon"))
+        assertFalse(SearchLogic.matches("Dick & Doof", "Naruto"))
+        assertTrue(SearchLogic.matches("Dick & Doof", " & "))
+    }
+
+    @Test
+    fun oneSearchCombinesBothSpellingsFromTheSource() = runBlocking {
+        Net.transport = { url ->
+            when {
+                url.contains("term=Dick+und+Doof") ->
+                    """<a href="/anime/dick-und-doof"><img alt="Dick und Doof" src="https://x/1.jpg"></a>"""
+                url.contains("term=Dick+%26+Doof") ->
+                    """<a href="/anime/dick-und-doof-special"><img alt="Dick und Doof Special" src="https://x/2.jpg"></a>"""
+                url.contains("term=Dick+and+Doof") ->
+                    """<a href="/anime/dick-and-doof-folgen"><img alt="Dick and Doof Folgen" src="https://x/3.jpg"></a>"""
+                else -> ""
+            }
+        }
+        try {
+            val found = SearchLogic.one(Kind.ANIME, "Dick und Doof")
+            assertEquals(
+                listOf(
+                    "https://aniworld.to/anime/dick-und-doof",
+                    "https://aniworld.to/anime/dick-und-doof-special",
+                    "https://aniworld.to/anime/dick-and-doof-folgen"
+                ),
+                found.map { it.url }
+            )
+        } finally {
+            Net.transport = null
+        }
     }
 }
