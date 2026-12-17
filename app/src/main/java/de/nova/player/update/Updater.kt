@@ -92,7 +92,7 @@ object Updater {
             name = release.optString("name").ifBlank { release.optString("tag_name") },
             apkUrl = url,
             apkSize = size,
-            notes = release.optString("body").take(600)
+            notes = release.optString("body").take(ReleaseNotes.MAX_RAW_CHARS)
         )
     }
 

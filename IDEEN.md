@@ -771,6 +771,11 @@ erscheint erst nach dem Verlassen des Players. Auf TV-Geräten (Android TV / Fir
 30 Minuten, auf dem Telefon weiter alle 6 Stunden; die Wartezeit passt sich beim
 Umschalten des Layouts an.
 
+## Stand 0.9.11 (17.12.2026)
+
+- Suche: Der Suchtext und die Treffer bleiben nur in der aktuellen Ansicht. Beim Wechsel der Kategorie (Filme, Serien, Anime) oder des Bereichs (Beliebt, A–Z, Genre, Suche) wird das Suchfeld geleert.
+- Update-Dialog: Kurze Zusammenfassung der Neuerungen, sauber dargestellt und auf kleinen Bildschirmen scrollbar. Titel und Knöpfe bleiben sichtbar.
+
 ## Weitere eigene Idee (17.12.2026)
 
 71. **Downloads mit Auswahl**

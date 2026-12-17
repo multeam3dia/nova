@@ -80,8 +80,8 @@ fun HomeScreen(
     val prefs by settings.flow.collectAsState(initial = Settings())
     val progress by library.progress.collectAsState()
 
-    // The search state lives here, so the results stay when the user looks at
-    // another section and comes back.
+    // The search state lives here while the user stays in the search view.
+    // A category or section change clears text and results.
     var query by rememberSaveable { mutableStateOf("") }
     var results by remember { mutableStateOf<Load<List<Card>>>(Load.Idle) }
     // Global search is off by default: the search uses the category chosen
@@ -98,6 +98,20 @@ fun HomeScreen(
     // when a search starts, so the whole grid is visible. The focus stays
     // where it is: the results take it on a TV (see SearchSection).
     val keyboard = LocalSoftwareKeyboardController.current
+
+    // A new view starts with an empty search field. The text and the results
+    // belong to the view they were made in, not to the other categories or
+    // sections.
+    fun clearSearch() {
+        searchJob?.cancel()
+        searchJob = null
+        // Bump the number, so a late answer of the old search is dropped.
+        searchSeq += 1
+        query = ""
+        results = Load.Idle
+        searchedKey = null
+        keyboard?.hide()
+    }
 
     fun runSearch(text: String) {
         // The field keeps exactly what the user typed. Only the request uses
@@ -131,7 +145,8 @@ fun HomeScreen(
         }
     }
 
-    // A new search scope needs a new search, otherwise the old results stay.
+    // A new search scope ("Alle Kategorien") needs a new search, otherwise the
+    // old results stay.
     LaunchedEffect(scopeIndex, section) {
         if (section == SEARCH && query.isNotBlank() && searchedKey != scopeIndex) {
             runSearch(query)
@@ -144,6 +159,8 @@ fun HomeScreen(
     val categoryIndex = Kind.entries.indexOf(kind)
     fun pickKind(index: Int) {
         val next = Kind.entries.getOrNull(index) ?: return
+        // A category switch is a view change: drop the old search.
+        clearSearch()
         kindName = next.name
         searchAll = false
         // The "Weiterschauen" row lives in "Beliebt", so a new category
@@ -178,7 +195,13 @@ fun HomeScreen(
         ChipRow(
             labels = listOf("Beliebt", "A–Z", "Genre", "Suche"),
             selected = section,
-            onSelect = { section = it },
+            onSelect = { next ->
+                if (next != section) {
+                    // Leaving the search section is a view change too.
+                    clearSearch()
+                    section = next
+                }
+            },
             focusSelected = LocalIsTv.current && sectionFocus > 0,
             focusTrigger = sectionFocus
         )
