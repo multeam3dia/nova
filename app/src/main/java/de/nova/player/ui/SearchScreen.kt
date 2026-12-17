@@ -72,6 +72,13 @@ fun SearchSection(
             historyVisible = false
         }
     }
+    // Going down to the covers closes the history right away, also on a phone
+    // where the focus stays on the search field while scrolling.
+    fun closeHistory() {
+        historyVisible = false
+        // The covers hold the focus now, so the field is no longer active.
+        fieldFocused = false
+    }
 
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -142,9 +149,13 @@ fun SearchSection(
                     // the list. In one category every cover has the same kind.
                     PosterGrid(
                         results.value,
-                        onOpen,
+                        onOpen = { card ->
+                            closeHistory()
+                            onOpen(card)
+                        },
                         focusFirst = isTv,
-                        showKind = allCategories
+                        showKind = allCategories,
+                        onItemFocus = { closeHistory() }
                     )
                 }
             }

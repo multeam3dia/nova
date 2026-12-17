@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -426,12 +427,7 @@ fun ChipFlow(
     /** A new value takes the focus again, also when focusSelected stays true. */
     focusTrigger: Int = 0,
     /** The chosen chip gets bold text, so the choice is clear. */
-    markSelected: Boolean = false,
-    /**
-     * Optional button in the first slot of the second row, directly under the
-     * first chip. The chips of that row move one place to the right.
-     */
-    secondRowStart: (@Composable () -> Unit)? = null
+    markSelected: Boolean = false
 ) {
     val requester = remember { FocusRequester() }
     LaunchedEffect(focusSelected, focusTrigger, selected, labels.size) {
@@ -440,7 +436,13 @@ fun ChipFlow(
             runCatching { requester.requestFocus() }
         }
     }
-    val chips: @Composable () -> Unit = {
+    FlowRow(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
         labels.forEachIndexed { index, label ->
             ChoiceChip(
                 label = label,
@@ -453,98 +455,21 @@ fun ChipFlow(
             )
         }
     }
-    if (secondRowStart == null) {
-        FlowRow(
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            chips()
-        }
-    } else {
-        ChipFlowWithSecondRowStart(
-            modifier = modifier,
-            secondRowStart = secondRowStart,
-            content = chips
-        )
-    }
 }
 
-/**
- * The same wrapping as [ChipFlow], with one extra button placed at the start
- * of the second row, directly under the first chip. The chips after the first
- * row start to the right of that button.
- */
+/** The colors of the filled orange buttons, with black text. */
 @Composable
-private fun ChipFlowWithSecondRowStart(
-    modifier: Modifier,
-    secondRowStart: @Composable () -> Unit,
-    content: @Composable () -> Unit
-) {
-    Layout(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp),
-        content = {
-            content()
-            secondRowStart()
-        }
-    ) { measurables, constraints ->
-        val gapX = 8.dp.roundToPx()
-        val gapY = 4.dp.roundToPx()
-        val bounded = constraints.hasBoundedWidth
-        val maxWidth = if (bounded) constraints.maxWidth else Constraints.Infinity
-        val measured = measurables.map { it.measure(Constraints(maxWidth = maxWidth)) }
-        val button = measured.last()
-        val chips = measured.dropLast(1)
-        if (chips.isEmpty()) {
-            layout(button.width, button.height) {
-                button.placeRelative(0, 0)
-            }
-        } else {
-            val chipX = IntArray(chips.size)
-            val chipY = IntArray(chips.size)
-            var x = 0
-            var y = 0
-            var rowHeight = 0
-            var row = 0
-            var firstRowHeight = 0
-            var usedWidth = button.width
-            chips.forEachIndexed { index, chip ->
-                val startX = if (row == 1) button.width + gapX else 0
-                if (index > 0 && x > startX && x + chip.width > maxWidth) {
-                    y += rowHeight + gapY
-                    if (row == 0) firstRowHeight = rowHeight
-                    row += 1
-                    rowHeight = 0
-                    x = if (row == 1) button.width + gapX else 0
-                }
-                chipX[index] = x
-                chipY[index] = y
-                usedWidth = maxOf(usedWidth, x + chip.width)
-                x += chip.width + gapX
-                rowHeight = maxOf(rowHeight, chip.height)
-            }
-            // The button stays at the left edge of the second row, under the
-            // first chip. Without a wrapped chip it starts that row itself.
-            val buttonY = if (row == 0) rowHeight + gapY else firstRowHeight + gapY
-            val totalHeight = maxOf(y + rowHeight, buttonY + button.height)
-            val width = if (bounded) constraints.maxWidth else usedWidth
-            layout(width, totalHeight) {
-                chips.forEachIndexed { index, chip ->
-                    chip.placeRelative(chipX[index], chipY[index])
-                }
-                button.placeRelative(0, buttonY)
-            }
-        }
-    }
-}
+private fun orangeChipColors() = FilterChipDefaults.filterChipColors(
+    containerColor = MaterialTheme.colorScheme.primary,
+    labelColor = MaterialTheme.colorScheme.onPrimary,
+    selectedContainerColor = MaterialTheme.colorScheme.primary,
+    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+)
 
 /**
- * The "Mehr"/"Weniger" chip. A filled chip with an arrow stands out from the
- * plain genre chips, so it is not taken for a genre.
+ * The "Mehr"/"Weniger" chip. A filled orange chip with an arrow stands out
+ * from the plain genre chips, so it is not taken for a genre. The text and
+ * arrow are black, like the other orange buttons.
  */
 @Composable
 private fun ToggleChip(label: String, expanded: Boolean, onClick: () -> Unit) {
@@ -556,25 +481,44 @@ private fun ToggleChip(label: String, expanded: Boolean, onClick: () -> Unit) {
             Icon(
                 imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                tint = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier.size(18.dp)
             )
         },
-        colors = FilterChipDefaults.filterChipColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            labelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-        ),
+        colors = orangeChipColors(),
         modifier = Modifier.focusRing(CircleShape)
     )
 }
 
 /**
- * Wrapping chips limited to two rows. When more chips do not fit into two
- * rows, a toggle chip at the end expands the full list and collapses it again.
- * The chosen chip stays visible in both states, so no genre is lost. Unplaced
- * chips are not focusable with a remote.
+ * The A–Z filter chip in the same orange look as "Mehr". It opens and closes
+ * the "Im Verzeichnis filtern" field.
+ */
+@Composable
+fun FilterToggleChip(active: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = active,
+        onClick = onClick,
+        label = { Text(text = "Filter", fontWeight = FontWeight.SemiBold) },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Default.FilterAlt,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(18.dp)
+            )
+        },
+        colors = orangeChipColors(),
+        modifier = Modifier.focusRing(CircleShape)
+    )
+}
+
+/**
+ * Wrapping chips limited to [maxRows] rows. When more chips do not fit into
+ * that many rows, a toggle chip at the end expands the full list and collapses
+ * it again. The chosen chip stays visible in both states, so no genre is lost.
+ * Unplaced chips are not focusable with a remote. [trailing] adds one more
+ * chip after the labels, before the toggle.
  */
 @Composable
 fun CollapsibleChipFlow(
@@ -583,9 +527,12 @@ fun CollapsibleChipFlow(
     onSelect: (Int) -> Unit,
     expanded: Boolean,
     onToggle: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    maxRows: Int = 2,
+    trailing: (@Composable () -> Unit)? = null
 ) {
     val toggleLabel = if (expanded) "Weniger" else "Mehr"
+    val toggleIndex = labels.size + if (trailing != null) 1 else 0
     Layout(
         modifier = modifier
             .fillMaxWidth()
@@ -599,6 +546,7 @@ fun CollapsibleChipFlow(
                     markSelected = false
                 )
             }
+            trailing?.invoke()
             ToggleChip(
                 label = toggleLabel,
                 expanded = expanded,
@@ -618,8 +566,9 @@ fun CollapsibleChipFlow(
             gapX = gapX,
             maxWidth = maxWidth,
             selected = selected,
-            toggleIndex = labels.size,
-            expanded = expanded
+            toggleIndex = toggleIndex,
+            expanded = expanded,
+            maxRows = maxRows
         )
         val rows = ChipFlowLogic.rows(widths, order, gapX, maxWidth)
         val rowHeights = rows.map { row -> row.maxOf { heights[it] } }

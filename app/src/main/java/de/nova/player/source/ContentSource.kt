@@ -54,6 +54,9 @@ interface ContentSource {
 object Letters {
     val all: List<String> = listOf("0-9") + ('A'..'Z').map { it.toString() }
 
+    /** The A–Z bar of the start screen: A to Z first, then "0-9" ("#"). */
+    val bar: List<String> = ('A'..'Z').map { it.toString() } + "0-9"
+
     fun label(letter: String): String = if (letter == "0-9") "#" else letter
 }
 

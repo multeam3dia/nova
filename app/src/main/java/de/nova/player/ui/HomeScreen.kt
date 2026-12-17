@@ -10,17 +10,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.FilterAlt
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Tab
@@ -325,6 +318,8 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
     var rows by remember(kind) { mutableStateOf<Load<List<PopularRow>>>(Load.Loading) }
     var attempt by remember(kind) { mutableStateOf(0) }
     var selected by rememberSaveable(kind) { mutableStateOf(0) }
+    // The group bar shows one row and expands on demand, so no group is lost.
+    var groupsExpanded by remember(kind) { mutableStateOf(false) }
     // The pages behind the first one, group by group.
     var extra by remember(kind, selected) { mutableStateOf<List<Card>>(emptyList()) }
     // 0 means: no page of the full list is shown yet. The first press of
@@ -389,7 +384,7 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
                 val group = groups[index]
                 Column(Modifier.fillMaxSize()) {
                     if (groups.size > 1) {
-                        ChipRow(
+                        CollapsibleChipFlow(
                             labels = groups.map { it.name },
                             selected = index,
                             onSelect = { next ->
@@ -401,13 +396,20 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
                                     runId++
                                     selected = next
                                 }
-                            }
+                            },
+                            expanded = groupsExpanded,
+                            onToggle = { groupsExpanded = !groupsExpanded },
+                            maxRows = 1
                         )
                     }
                     Box(Modifier.weight(1f)) {
                         PosterGrid(
                             cards = group.cards + extra,
-                            onOpen = onOpen,
+                            onOpen = { card ->
+                                if (groupsExpanded) groupsExpanded = false
+                                onOpen(card)
+                            },
+                            onItemFocus = { if (groupsExpanded) groupsExpanded = false },
                             footer = {
                                 if (group.moreUrl != null && !moreDone) {
                                     // The button stays in place while it loads.
@@ -483,30 +485,6 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
 }
 
 /**
- * Opens and closes the "Im Verzeichnis filtern" field. The funnel sits in the
- * letter bar under # and is orange while the field is open.
- */
-@Composable
-private fun DirectoryFilterButton(active: Boolean, onToggle: () -> Unit) {
-    FilterChip(
-        selected = active,
-        onClick = onToggle,
-        label = {
-            Icon(
-                imageVector = Icons.Default.FilterAlt,
-                contentDescription = "Im Verzeichnis filtern",
-                modifier = Modifier.size(18.dp)
-            )
-        },
-        colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = MaterialTheme.colorScheme.primary,
-            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-        ),
-        modifier = Modifier.focusRing(CircleShape)
-    )
-}
-
-/**
  * A–Z browsing. One letter loads one page at a time, so the list starts fast
  * and shows covers. The letter bar stays above the grid and is always one
  * press away, also on a TV.
@@ -526,6 +504,8 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
     // fresh, with no restored open field for a frame.
     var filter by remember(kind, letter) { mutableStateOf("") }
     var filterOpen by remember(kind, letter) { mutableStateOf(false) }
+    // The letter bar shows two rows and expands on demand, so no letter is lost.
+    var lettersExpanded by remember(kind) { mutableStateOf(false) }
     // Not keyed by kind: a job of the old category must still be found and
     // cancelled when the category changes.
     var moreJob by remember { mutableStateOf<Job?>(null) }
@@ -633,12 +613,22 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
         }
     }
 
+    fun closeBars() {
+        if (lettersExpanded) lettersExpanded = false
+        if (filterOpen) {
+            // Closing the field also drops its text, so no hidden filter
+            // stays active.
+            filterOpen = false
+            filter = ""
+        }
+    }
+
     Column(Modifier.fillMaxSize()) {
-        ChipFlow(
-            labels = Letters.all.map { Letters.label(it) },
-            selected = Letters.all.indexOf(letter),
+        CollapsibleChipFlow(
+            labels = Letters.bar.map { Letters.label(it) },
+            selected = Letters.bar.indexOf(letter),
             onSelect = { index ->
-                val next = Letters.all[index]
+                val next = Letters.bar[index]
                 if (next != letter) {
                     // Stop a running "Mehr laden" right away. The effect below
                     // stays as a backup.
@@ -648,11 +638,11 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
                     letter = next
                 }
             },
-            secondRowStart = {
-                DirectoryFilterButton(active = filterOpen) {
+            expanded = lettersExpanded,
+            onToggle = { lettersExpanded = !lettersExpanded },
+            trailing = {
+                FilterToggleChip(active = filterOpen) {
                     if (filterOpen) {
-                        // Closing the field also drops its text, so no hidden
-                        // filter stays active.
                         filterOpen = false
                         filter = ""
                     } else {
@@ -702,7 +692,11 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
                     shown.isEmpty() -> EmptyBox("Unter „${Letters.label(letter)}“ steht nichts.")
                     else -> PosterGrid(
                         cards = shown,
-                        onOpen = onOpen,
+                        onOpen = { card ->
+                            closeBars()
+                            onOpen(card)
+                        },
+                        onItemFocus = { closeBars() },
                         footer = {
                             if (!allLoaded) {
                                 LoadMoreButton(
@@ -853,6 +847,7 @@ private fun GenreSection(
                         is Load.Ok -> PosterGrid(
                             cards = c.value + more,
                             onOpen = { card ->
+                                if (expanded) expanded = false
                                 confirmUse()
                                 onOpen(card)
                             },

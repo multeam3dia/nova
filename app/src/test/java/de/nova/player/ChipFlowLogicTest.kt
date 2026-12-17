@@ -73,6 +73,24 @@ class ChipFlowLogicTest {
     }
 
     @Test
+    fun oneRowShowsToggleWhenMoreThanOneRowNeeded() {
+        // Two chips of width 45 fit into one row, so 5 chips need 3 rows.
+        val widths = List(5) { 45 } + 40
+        val order = ChipFlowLogic.visibleOrder(
+            widths = widths,
+            gapX = gap,
+            maxWidth = width,
+            selected = 0,
+            toggleIndex = 5,
+            expanded = false,
+            maxRows = 1
+        )
+        val rows = ChipFlowLogic.rows(widths, order, gap, width)
+        assertTrue(rows.size <= 1)
+        assertEquals(5, order.last())
+    }
+
+    @Test
     fun expandedShowsAllChipsAndToggle() {
         val widths = List(8) { 45 } + 40
         val order = ChipFlowLogic.visibleOrder(

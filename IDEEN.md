@@ -822,6 +822,12 @@ Umschalten des Layouts an.
 - Genres: „Mehr“ ist als gefüllter Knopf mit Pfeil hervorgehoben; beim Navigieren zu den Covern klappt die Liste zu, das gewählte Genre rutscht hoch.
 - Genres: pro Profil und Kategorie stehen häufige Genres oben; gezählt wird erst nach Wahl und Navigation zu den Covern.
 
+## Stand 0.9.19 (17.12.2026)
+
+- „Mehr“ und Filter sind orange mit schwarzer Schrift; Filter klappt wie „Mehr“ bei den Covern zu.
+- A–Z: A bis Z, dann #, dann Filter; über zwei Reihen klappt „Mehr“ ein, bei Beliebt schon über einer Reihe.
+- Suchverlauf schließt, sobald die Cover angewählt werden.
+
 ## Weitere eigene Idee (17.12.2026)
 
 71. **Downloads mit Auswahl**
