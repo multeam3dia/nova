@@ -152,6 +152,10 @@ fun UpdateSection(
             return
         }
         if (!Updater.canInstall(context)) {
+            Diagnose.log(
+                "Update",
+                "Installer nicht gestartet: Apps aus unbekannten Quellen sind nicht erlaubt."
+            )
             state = UpdateUi.Blocked(release, file)
             return
         }
@@ -454,6 +458,10 @@ fun UpdateDialog(
             return
         }
         if (!Updater.canInstall(context)) {
+            Diagnose.log(
+                "Update",
+                "Installer nicht gestartet: Apps aus unbekannten Quellen sind nicht erlaubt."
+            )
             state = InstallUi.Blocked(file)
             return
         }

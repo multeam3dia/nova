@@ -3,8 +3,11 @@ package de.nova.player.ui
 import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.util.TypedValue
+import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageButton
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -78,6 +81,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import de.nova.player.NovaApp
+import de.nova.player.R
 import de.nova.player.core.Episode
 import de.nova.player.core.Errors
 import de.nova.player.core.Kind
@@ -91,6 +95,7 @@ import de.nova.player.data.Settings
 import de.nova.player.data.SubtitleOptions
 import de.nova.player.player.DynamicRangeCompressor
 import de.nova.player.player.PlaybackChoice
+import de.nova.player.player.PlayerResize
 import de.nova.player.source.ContentSource
 import de.nova.player.source.Sources
 import kotlinx.coroutines.delay
@@ -151,6 +156,14 @@ fun PlayerScreen(
     // with the selected track again.
     var fallbackChosen by rememberSaveable(now.url) { mutableStateOf(false) }
     var trackMissing by remember(now.url) { mutableStateOf<String?>(null) }
+    // The aspect ratio chosen with the player button. Null until the stored one is known.
+    val isTv = LocalIsTv.current
+    var aspectName by rememberSaveable { mutableStateOf<String?>(null) }
+    val storedAspect = PlayerResize.parse(aspectName ?: prefs.playerResize)
+    // A TV uses the SurfaceView and therefore only the three resize modes.
+    val aspect = if (isTv && storedAspect !in PlayerResize.tvModes) PlayerResize.FIT
+    else storedAspect
+    val aspectModes = if (isTv) PlayerResize.tvModes else PlayerResize.entries
 
     // A pause always brings the title back, and it stays while the film is paused.
     LaunchedEffect(paused) {
@@ -294,6 +307,13 @@ fun PlayerScreen(
                     subtitleOutline = prefs.subtitleOutline,
                     subtitleBottomPadding = SubtitleOptions.bottomPadding(prefs.subtitlePosition),
                     nightAudio = prefs.nightAudio,
+                    resize = aspect,
+                    onCycleResize = {
+                        val next = aspect.next(aspectModes)
+                        aspectName = next.name
+                        Toast.makeText(context, next.label, Toast.LENGTH_SHORT).show()
+                        scope.launch { app.settings.setPlayerResize(next.name) }
+                    },
                     onProgress = { position, duration ->
                         saveProgress(position, duration, false)
                     },
@@ -678,6 +698,10 @@ private fun VideoSurface(
     subtitleBottomPadding: Float = 0.08f,
     /** Night mode makes dialog louder and loud action quieter. */
     nightAudio: Boolean = false,
+    /** Aspect ratio of the video surface. */
+    resize: PlayerResize = PlayerResize.FIT,
+    /** The aspect ratio button in the player controls was pressed. */
+    onCycleResize: () -> Unit = {},
     /** A new value takes the focus back to the player, e.g. after a cancel. */
     focusRequest: Int = 0
 ) {
@@ -761,9 +785,13 @@ private fun VideoSurface(
         }
     }
 
+    val isTv = LocalIsTv.current
     AndroidView(
         factory = { ctx ->
-            PlayerView(ctx).apply {
+            // The phone uses TextureView, so the stretch modes are visible too.
+            // The TV keeps the SurfaceView, like Streamflix.
+            val layout = if (isTv) R.layout.view_nova_player_tv else R.layout.view_nova_player
+            (LayoutInflater.from(ctx).inflate(layout, null) as PlayerView).apply {
                 playerView = this
                 setPlayer(null)
                 useController = true
@@ -791,6 +819,14 @@ private fun VideoSurface(
         },
         update = { view ->
             view.player = player
+            view.resizeMode = resize.resizeMode
+            view.videoSurfaceView?.let { surface ->
+                surface.scaleX = resize.scaleX
+                surface.scaleY = resize.scaleY
+            }
+            view.findViewById<ImageButton>(R.id.btn_aspect_ratio)?.setOnClickListener {
+                onCycleResize()
+            }
             view.subtitleView?.apply {
                 setApplyEmbeddedFontSizes(false)
                 setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp)

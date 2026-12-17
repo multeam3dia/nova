@@ -19,6 +19,7 @@ data class BackupSettings(
     val subtitleOutline: Boolean? = null,
     val subtitlePosition: String? = null,
     val nightAudio: Boolean? = null,
+    val playerResize: String? = null,
     val newEpisodesCheck: String? = null,
     val newEpisodesHours: Int? = null
 )
@@ -71,6 +72,7 @@ object BackupLogic {
         subtitleOutline = settings.subtitleOutline,
         subtitlePosition = settings.subtitlePosition,
         nightAudio = settings.nightAudio,
+        playerResize = settings.playerResize,
         newEpisodesCheck = settings.newEpisodesCheck,
         newEpisodesHours = settings.newEpisodesHours
     )

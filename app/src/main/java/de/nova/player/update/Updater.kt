@@ -236,6 +236,11 @@ object Updater {
         } else {
             Uri.fromFile(apk)
         }
+        Diagnose.log(
+            "Update",
+            "Installer-Start: APK=${apk.name}, ${apk.length()} Bytes, Android ${Build.VERSION.SDK_INT}, " +
+                "Uri=$uri"
+        )
         fun installIntent(action: String) = Intent(action)
             .setDataAndType(uri, APK_MIME)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -243,10 +248,34 @@ object Updater {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             .putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
             .also { if (Build.VERSION.SDK_INT >= 24) it.clipData = ClipData.newRawUri("", uri) }
+
+        fun tryStart(action: String, label: String): Throwable? {
+            val intent = installIntent(action)
+            val handler = runCatching {
+                intent.resolveActivity(context.packageManager)
+                    ?.packageName ?: "keiner"
+            }.getOrNull() ?: "keiner"
+            val error = runCatching { context.startActivity(intent) }.exceptionOrNull()
+            if (error == null) {
+                Diagnose.log(
+                    "Update",
+                    "Installer gestartet: $label, Handler=$handler, Flags=${intent.flags}, " +
+                        "Extras=${intent.extras?.keySet()?.joinToString(",").orEmpty()}"
+                )
+            } else {
+                Diagnose.log(
+                    "Update",
+                    "Installer nicht gestartet: $label, Handler=$handler, " +
+                        "${error.javaClass.simpleName}: ${error.message.orEmpty()}"
+                )
+            }
+            return error
+        }
+
         // Some Fire TV versions do not answer ACTION_VIEW. The package
         // installer intent is the fallback, like in Streamflix.
-        if (runCatching { context.startActivity(installIntent(Intent.ACTION_VIEW)) }.isSuccess) return
-        if (runCatching { context.startActivity(installIntent(Intent.ACTION_INSTALL_PACKAGE)) }.isSuccess) return
+        if (tryStart(Intent.ACTION_VIEW, "ACTION_VIEW") == null) return
+        if (tryStart(Intent.ACTION_INSTALL_PACKAGE, "ACTION_INSTALL_PACKAGE") == null) return
         throw UpdateError("Der Fire TV hat keinen Installer für APK-Dateien gefunden.")
     }
 }

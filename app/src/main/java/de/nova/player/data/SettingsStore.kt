@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import de.nova.player.player.PlayerResize
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,6 +29,7 @@ data class Settings(
     val subtitleOutline: Boolean = true,
     val subtitlePosition: String = SubtitleOptions.DEFAULT_POSITION,
     val nightAudio: Boolean = false,
+    val playerResize: String = PlayerResize.FIT.name,
     val profile: String = LibraryStore.DEFAULT_PROFILE,
     val profiles: List<String> = listOf(LibraryStore.DEFAULT_PROFILE),
     val updateRepo: String = "multeam3dia/nova",
@@ -62,6 +64,7 @@ class SettingsStore(private val context: Context) {
     private val keySubtitleOutline = booleanPreferencesKey("subtitle_outline")
     private val keySubtitlePosition = stringPreferencesKey("subtitle_position")
     private val keyNightAudio = booleanPreferencesKey("night_audio")
+    private val keyPlayerResize = stringPreferencesKey("player_resize")
     private val keyProfile = stringPreferencesKey("profile")
     private val keyProfiles = stringPreferencesKey("profiles")
     private val keyRepo = stringPreferencesKey("update_repo")
@@ -93,6 +96,7 @@ class SettingsStore(private val context: Context) {
                 ?.takeIf { it in SubtitleOptions.positions }
                 ?: SubtitleOptions.DEFAULT_POSITION,
             nightAudio = prefs[keyNightAudio] ?: false,
+            playerResize = PlayerResize.parse(prefs[keyPlayerResize]).name,
             profile = prefs[keyProfile]?.takeIf { it in profiles }
                 ?: LibraryStore.DEFAULT_PROFILE,
             profiles = profiles,
@@ -153,6 +157,10 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[keyNightAudio] = value }
     }
 
+    suspend fun setPlayerResize(value: String) {
+        context.dataStore.edit { it[keyPlayerResize] = PlayerResize.parse(value).name }
+    }
+
     /**
      * Takes over the settings of a backup file. Only values that are present
      * and valid are written; everything else stays as it is. Returns how many
@@ -201,6 +209,12 @@ class SettingsStore(private val context: Context) {
             backup.nightAudio?.let {
                 prefs[keyNightAudio] = it
                 applied++
+            }
+            backup.playerResize?.let { raw ->
+                PlayerResize.entries.firstOrNull { it.name == raw }?.let {
+                    prefs[keyPlayerResize] = it.name
+                    applied++
+                }
             }
             backup.newEpisodesCheck?.let { raw ->
                 CheckMode.entries.firstOrNull { it.name == raw }?.let {

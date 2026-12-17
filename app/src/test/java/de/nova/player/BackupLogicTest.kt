@@ -120,6 +120,7 @@ class BackupLogicTest {
             subtitleOutline = false,
             subtitlePosition = "Mitte",
             nightAudio = true,
+            playerResize = "ZOOM",
             newEpisodesHours = 6
         )
         val text = BackupLogic.encode(

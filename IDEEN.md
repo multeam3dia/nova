@@ -842,6 +842,11 @@ Umschalten des Layouts an.
 - Update-Dialog startet den Installer jetzt direkt mit den Fire-TV-Zusatzoptionen aus Streamflix.
 - Fallback auf den Paket-Installer und Manifest-Abfrage ergänzt.
 
+## Stand 0.9.23 (17.12.2026)
+
+- Update: Der Installer-Start wird im Diagnose-Protokoll festgehalten, samt gewählter Aktion, Handler und Fehler.
+- Player: Neuer Seitenverhältnis-Knopf in der Steuerung, wie bei Streamflix. Er wechselt zwischen 6 Modi am Handy und 3 Modi am TV.
+
 ## Weitere eigene Idee (17.12.2026)
 
 71. **Downloads mit Auswahl**
