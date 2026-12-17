@@ -34,6 +34,9 @@ import de.nova.player.core.Card
 import de.nova.player.core.Kind
 import kotlinx.coroutines.delay
 
+// About one third shorter than before (5 s).
+private const val HISTORY_HIDE_MS = 3_300L
+
 /**
  * The search part of the start screen. The state lives in [HomeScreen], so the
  * results stay when the user looks at another section and comes back.
@@ -54,8 +57,8 @@ fun SearchSection(
 ) {
     val isTv = LocalIsTv.current
     // The history shows while the search field or a chip of the history has
-    // the focus. After the focus leaves, it stays about five seconds, so the
-    // user has time to move to a chip and pick a term.
+    // the focus. After the focus leaves, it stays a few seconds, so the user
+    // has time to move to a chip and pick a term.
     var fieldFocused by remember { mutableStateOf(false) }
     var historyFocused by remember { mutableStateOf(false) }
     var historyVisible by remember { mutableStateOf(false) }
@@ -65,7 +68,7 @@ fun SearchSection(
         } else if (fieldFocused || historyFocused) {
             historyVisible = true
         } else {
-            delay(5000)
+            delay(HISTORY_HIDE_MS)
             historyVisible = false
         }
     }

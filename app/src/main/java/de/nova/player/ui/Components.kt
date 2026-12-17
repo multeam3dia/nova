@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import de.nova.player.core.Card
@@ -403,7 +405,12 @@ fun ChipFlow(
     /** A new value takes the focus again, also when focusSelected stays true. */
     focusTrigger: Int = 0,
     /** The chosen chip gets a check mark and bold text, so the choice is clear. */
-    markSelected: Boolean = false
+    markSelected: Boolean = false,
+    /**
+     * Optional button in the first slot of the second row, directly under the
+     * first chip. The chips of that row move one place to the right.
+     */
+    secondRowStart: (@Composable () -> Unit)? = null
 ) {
     val requester = remember { FocusRequester() }
     LaunchedEffect(focusSelected, focusTrigger, selected, labels.size) {
@@ -412,13 +419,7 @@ fun ChipFlow(
             runCatching { requester.requestFocus() }
         }
     }
-    FlowRow(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
+    val chips: @Composable () -> Unit = {
         labels.forEachIndexed { index, label ->
             ChoiceChip(
                 label = label,
@@ -429,6 +430,93 @@ fun ChipFlow(
                     Modifier.focusRequester(requester)
                 } else Modifier
             )
+        }
+    }
+    if (secondRowStart == null) {
+        FlowRow(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            chips()
+        }
+    } else {
+        ChipFlowWithSecondRowStart(
+            modifier = modifier,
+            secondRowStart = secondRowStart,
+            content = chips
+        )
+    }
+}
+
+/**
+ * The same wrapping as [ChipFlow], with one extra button placed at the start
+ * of the second row, directly under the first chip. The chips after the first
+ * row start to the right of that button.
+ */
+@Composable
+private fun ChipFlowWithSecondRowStart(
+    modifier: Modifier,
+    secondRowStart: @Composable () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Layout(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+        content = {
+            content()
+            secondRowStart()
+        }
+    ) { measurables, constraints ->
+        val gapX = 8.dp.roundToPx()
+        val gapY = 4.dp.roundToPx()
+        val bounded = constraints.hasBoundedWidth
+        val maxWidth = if (bounded) constraints.maxWidth else Constraints.Infinity
+        val measured = measurables.map { it.measure(Constraints(maxWidth = maxWidth)) }
+        val button = measured.last()
+        val chips = measured.dropLast(1)
+        if (chips.isEmpty()) {
+            layout(button.width, button.height) {
+                button.placeRelative(0, 0)
+            }
+        } else {
+            val chipX = IntArray(chips.size)
+            val chipY = IntArray(chips.size)
+            var x = 0
+            var y = 0
+            var rowHeight = 0
+            var row = 0
+            var firstRowHeight = 0
+            var usedWidth = button.width
+            chips.forEachIndexed { index, chip ->
+                val startX = if (row == 1) button.width + gapX else 0
+                if (index > 0 && x > startX && x + chip.width > maxWidth) {
+                    y += rowHeight + gapY
+                    if (row == 0) firstRowHeight = rowHeight
+                    row += 1
+                    rowHeight = 0
+                    x = if (row == 1) button.width + gapX else 0
+                }
+                chipX[index] = x
+                chipY[index] = y
+                usedWidth = maxOf(usedWidth, x + chip.width)
+                x += chip.width + gapX
+                rowHeight = maxOf(rowHeight, chip.height)
+            }
+            // The button stays at the left edge of the second row, under the
+            // first chip. Without a wrapped chip it starts that row itself.
+            val buttonY = if (row == 0) rowHeight + gapY else firstRowHeight + gapY
+            val totalHeight = maxOf(y + rowHeight, buttonY + button.height)
+            val width = if (bounded) constraints.maxWidth else usedWidth
+            layout(width, totalHeight) {
+                chips.forEachIndexed { index, chip ->
+                    chip.placeRelative(chipX[index], chipY[index])
+                }
+                button.placeRelative(0, buttonY)
+            }
         }
     }
 }

@@ -776,6 +776,12 @@ Umschalten des Layouts an.
 - Suche: Der Suchtext und die Treffer bleiben nur in der aktuellen Ansicht. Beim Wechsel der Kategorie (Filme, Serien, Anime) oder des Bereichs (Beliebt, A–Z, Genre, Suche) wird das Suchfeld geleert.
 - Update-Dialog: Kurze Zusammenfassung der Neuerungen, sauber dargestellt und auf kleinen Bildschirmen scrollbar. Titel und Knöpfe bleiben sichtbar.
 
+## Stand 0.9.12 (17.12.2026)
+
+- Genre: Die Genre-Auswahl bricht auf die Bildschirmbreite um, statt seitlich zu scrollen.
+- A–Z: Der Filter „Im Verzeichnis filtern“ ist eingeklappt und öffnet sich über einen Trichter-Knopf in der Buchstabenleiste. Aktiv ist der Knopf orange; beim Wechsel von Kategorie, Bereich oder Buchstabe schließt er sich.
+- Suche: Der Suchverlauf bleibt etwa ein Drittel kürzer sichtbar.
+
 ## Weitere eigene Idee (17.12.2026)
 
 71. **Downloads mit Auswahl**

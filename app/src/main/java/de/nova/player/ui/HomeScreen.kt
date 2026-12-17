@@ -10,10 +10,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Tab
@@ -479,6 +486,30 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
 }
 
 /**
+ * Opens and closes the "Im Verzeichnis filtern" field. The funnel sits in the
+ * letter bar under # and is orange while the field is open.
+ */
+@Composable
+private fun DirectoryFilterButton(active: Boolean, onToggle: () -> Unit) {
+    FilterChip(
+        selected = active,
+        onClick = onToggle,
+        label = {
+            Icon(
+                imageVector = Icons.Default.FilterAlt,
+                contentDescription = "Im Verzeichnis filtern",
+                modifier = Modifier.size(18.dp)
+            )
+        },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+        ),
+        modifier = Modifier.focusRing(CircleShape)
+    )
+}
+
+/**
  * A–Z browsing. One letter loads one page at a time, so the list starts fast
  * and shows covers. The letter bar stays above the grid and is always one
  * press away, also on a TV.
@@ -493,7 +524,11 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
     var more by remember(kind, letter) { mutableStateOf(false) }
     var allLoaded by remember(kind, letter) { mutableStateOf(false) }
     var loadingAll by remember(kind, letter) { mutableStateOf(false) }
-    var filter by rememberSaveable(kind, letter) { mutableStateOf("") }
+    // The filter starts collapsed and empty on every view. Plain remember: a
+    // category, section or letter change (and leaving the section) starts
+    // fresh, with no restored open field for a frame.
+    var filter by remember(kind, letter) { mutableStateOf("") }
+    var filterOpen by remember(kind, letter) { mutableStateOf(false) }
     // Not keyed by kind: a job of the old category must still be found and
     // cancelled when the category changes.
     var moreJob by remember { mutableStateOf<Job?>(null) }
@@ -562,7 +597,6 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
         moreJob?.cancel()
         moreJob = null
         val run = ++runId
-        filter = ""
         loadFirst(run)
     }
 
@@ -616,21 +650,36 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
                     runId++
                     letter = next
                 }
+            },
+            secondRowStart = {
+                DirectoryFilterButton(active = filterOpen) {
+                    if (filterOpen) {
+                        // Closing the field also drops its text, so no hidden
+                        // filter stays active.
+                        filterOpen = false
+                        filter = ""
+                    } else {
+                        filterOpen = true
+                    }
+                }
             }
         )
-        // The keyboard opens only after OK on the field, also on a TV.
-        TvTextField(
-            value = filter,
-            onValueChange = { filter = it },
-            label = "Im Verzeichnis filtern",
-            modifier = Modifier
-                .fillMaxWidth()
-                // No fixed height: the field takes the height it needs for
-                // the label and the text. A fixed height cut the text off at
-                // the bottom.
-                .padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 8.dp)
-        )
-        val needle = filter.trim()
+        if (filterOpen) {
+            // The keyboard opens only after OK on the field, also on a TV.
+            TvTextField(
+                value = filter,
+                onValueChange = { filter = it },
+                label = "Im Verzeichnis filtern",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    // No fixed height: the field takes the height it needs for
+                    // the label and the text. A fixed height cut the text off at
+                    // the bottom.
+                    .padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 8.dp)
+            )
+        }
+        // Only an open filter field filters the list.
+        val needle = if (filterOpen) filter.trim() else ""
         val shown = if (needle.isEmpty()) items
         else items.filter { it.title.contains(needle, ignoreCase = true) }
         Box(Modifier.weight(1f)) {
@@ -742,7 +791,7 @@ private fun GenreSection(kind: Kind, onOpen: (Card) -> Unit) {
         when (val g = genres) {
             is Load.Loading, Load.Idle -> LoadingBox()
             is Load.Fail -> ErrorBox(g.message) { genreAttempt++ }
-            is Load.Ok -> ChipRow(
+            is Load.Ok -> ChipFlow(
                 labels = listOf("Alle Genres") + g.value.map { it.name },
                 selected = g.value.indexOfFirst { it.slug == selected?.slug } + 1,
                 onSelect = { index ->
