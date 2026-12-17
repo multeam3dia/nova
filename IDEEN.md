@@ -22,6 +22,12 @@ Notiert am 16.12.2026. Diese Liste ist für spätere Versionen gedacht.
    Fire-TV-Sticks schwach sind. `lossless.dll` ist nur Frame Generation
    (Zwischenbilder), kein Upscaling. Der Android-Port braucht Vulkan 1.2 und neue
    Adreno-GPUs und ist damit für Fire TV und Android 5.1 ungeeignet.
+   Erster Ausbau: Zielauflösung höchstens 1080p. FSR 1 nur laufen lassen, wenn die
+   Quelle kleiner als die Ausgabe ist (z. B. 720p oder 540p auf 1080p). Bei 1080p
+   auf 1080p EASU überspringen; Schärfe (RCAS) allein eventuell später als Option.
+   Schärfe niedrig halten (sumi nimmt 50 %). Läuft es nicht flüssig, fällt Nova auf
+   normale Skalierung zurück. 1080p hat 4-mal weniger Pixel als 4K und passt besser
+   zu schwachen Fire-TV-Sticks. Eigene Messung auf dem Stick steht noch aus.
 
 ## Ideen aus anderen Apps (Code geprüft)
 
