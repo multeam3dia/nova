@@ -746,6 +746,12 @@ Position; keine Live-Vorschau und kein Versatz) und Idee 57 („Bis hierher
 gesehen“ über frühere Staffeln und die gewählte Folge; die 50/80/90-Marken im
 Player fehlen noch). Offen bleiben Downloads (21, 71) und der Rest der Liste.
 
+## Stand 0.9.8 (17.12.2026)
+
+Detailseiten: Die Staffelleiste bricht auf die Bildschirmbreite um, statt seitlich
+zu scrollen. Beim Öffnen liegt der Fokus auf der zuletzt gesehenen Staffel, sonst
+auf Staffel 1; die Auswahl wartet auf den gespeicherten Fortschritt.
+
 ## Weitere eigene Idee (17.12.2026)
 
 71. **Downloads mit Auswahl**

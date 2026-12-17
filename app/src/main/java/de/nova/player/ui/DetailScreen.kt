@@ -98,11 +98,16 @@ fun DetailScreen(
     var pickedBlock by remember(url, seasonIndex) { mutableStateOf<Int?>(null) }
     var restoreEpisode by remember(url) { mutableStateOf<String?>(null) }
     var controlsFocus by remember(url) { mutableStateOf(0) }
+    // The chosen season chip takes the focus on TV when the screen opens.
+    var seasonFocus by remember(url) { mutableStateOf(0) }
+    var seasonFocusDone by remember(url) { mutableStateOf(false) }
     // Loading earlier seasons for "Bis hierher" can take a moment.
     var markBusy by remember(url) { mutableStateOf(false) }
     var markNote by remember(url) { mutableStateOf<String?>(null) }
     val progress by library.progress.collectAsState()
+    val progressLoaded by library.progressLoaded.collectAsState()
     val settings by settingsStore.flow.collectAsState(initial = Settings())
+    val isTv = LocalIsTv.current
     val scope = rememberCoroutineScope()
 
     // Opening the title counts as seen, so it leaves the "Neue Folgen" list.
@@ -141,11 +146,12 @@ fun DetailScreen(
         }
     }
 
-    // Start on the season of the last episode, else on season 1.
-    LaunchedEffect(loaded?.url, progress) {
+    // Start on the season of the last episode, else on season 1. Wait for the
+    // stored progress, so the screen never opens on season 1 by mistake.
+    LaunchedEffect(loaded?.url, progressLoaded) {
         val d = loaded ?: return@LaunchedEffect
-        if (seasonIndex != null) return@LaunchedEffect
-        seasonIndex = startSeasonIndex(d, progress)
+        if (seasonIndex != null || !progressLoaded) return@LaunchedEffect
+        seasonIndex = WatchLogic.startSeasonIndex(d, progress)
     }
 
     LaunchedEffect(loaded?.url, seasonIndex, episodeAttempt) {
@@ -218,6 +224,29 @@ fun DetailScreen(
                         }
                     }
                 }
+                // On TV the chosen season takes the focus when the screen opens.
+                // When the season row is below the visible part, scroll to it first.
+                val chosenSeason = seasonIndex
+                LaunchedEffect(d.url, isTv, chosenSeason) {
+                    if (!isTv || chosenSeason == null || d.single || d.seasons.isEmpty() ||
+                        seasonFocusDone
+                    ) return@LaunchedEffect
+                    withFrameNanos { }
+                    val visible = listState.layoutInfo.visibleItemsInfo
+                        .any { it.key == "seasons" }
+                    if (!visible) {
+                        try {
+                            listState.scrollToItem(1)
+                        } catch (t: CancellationException) {
+                            throw t
+                        } catch (_: Throwable) {
+                            // Without the scroll the chip can still take the focus.
+                        }
+                        withFrameNanos { }
+                    }
+                    seasonFocusDone = true
+                    seasonFocus++
+                }
                 Box(Modifier.fillMaxSize()) {
                     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                     item(key = "header") {
@@ -225,20 +254,25 @@ fun DetailScreen(
                     }
                     if (!d.single && d.seasons.isNotEmpty()) {
                         item(key = "seasons") {
-                            ChipRow(
-                                labels = d.seasons.map { it.label },
-                                selected = seasonIndex ?: 0,
-                                onSelect = { index ->
-                                    // A second press on the same season reloads the
-                                    // list after an error.
-                                    if (index == seasonIndex) episodeAttempt++
-                                    else {
-                                        seasonIndex = index
-                                        episodeAttempt = 0
-                                    }
-                                },
-                                focusSelected = LocalIsTv.current
-                            )
+                            if (chosenSeason == null) {
+                                Spacer(Modifier.height(48.dp))
+                            } else {
+                                ChipFlow(
+                                    labels = d.seasons.map { it.label },
+                                    selected = chosenSeason,
+                                    onSelect = { index ->
+                                        // A second press on the same season reloads the
+                                        // list after an error.
+                                        if (index == chosenSeason) episodeAttempt++
+                                        else {
+                                            seasonIndex = index
+                                            episodeAttempt = 0
+                                        }
+                                    },
+                                    focusSelected = isTv,
+                                    focusTrigger = seasonFocus
+                                )
+                            }
                         }
                     }
                     when (val e = episodes) {
@@ -817,15 +851,4 @@ private fun resumeLabel(d: Details, entry: ProgressEntry): String {
     return if (parts.isEmpty()) "Weiterspielen" else "Weiterspielen (${parts.joinToString(" · ")})"
 }
 
-private fun startSeasonIndex(d: Details, progress: Map<String, ProgressEntry>): Int {
-    if (d.seasons.isEmpty()) return 0
-    val watched = WatchLogic.lastPlayedSeason(d, progress)
-    if (watched != null && watched > 0) {
-        val index = d.seasons.indexOfFirst { it.number == watched }
-        if (index >= 0) return index
-    }
-    val first = d.seasons.indexOfFirst { it.number == 1 }
-    if (first >= 0) return first
-    return d.seasons.indexOfFirst { it.number != null }.takeIf { it >= 0 } ?: 0
-}
 

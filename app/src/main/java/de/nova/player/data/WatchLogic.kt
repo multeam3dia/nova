@@ -86,6 +86,27 @@ object WatchLogic {
     }
 
     /**
+     * The season to show when a title opens: the season of the episode the
+     * "Weiterspielen" button continues, else the season of the last watched
+     * episode, else "Staffel 1". "Filme" never wins: the user picks the films
+     * by hand. Falls back to the first numbered season, then to the first entry.
+     */
+    fun startSeasonIndex(details: Details, progress: Map<String, ProgressEntry>): Int {
+        if (details.seasons.isEmpty()) return 0
+        val wanted = listOfNotNull(
+            resumeEntry(details, progress)?.season?.takeIf { it > 0 },
+            lastPlayedSeason(details, progress)?.takeIf { it > 0 }
+        ).distinct()
+        for (season in wanted) {
+            val index = details.seasons.indexOfFirst { it.number == season }
+            if (index >= 0) return index
+        }
+        val first = details.seasons.indexOfFirst { it.number == 1 }
+        if (first >= 0) return first
+        return details.seasons.indexOfFirst { it.number != null }.takeIf { it >= 0 } ?: 0
+    }
+
+    /**
      * Episodes of all seasons before [seasonIndex], for "Bis hierher gesehen".
      * Uses the cache first and loads a missing season with [fetch]. Returns
      * null when a season cannot be read, so nothing is marked by half.

@@ -191,6 +191,87 @@ class EpisodeFeatureLogicTest {
     }
 
     @Test
+    fun startSeasonUsesLastWatchedSeason() {
+        val d = details().copy(
+            seasons = listOf(
+                Season("Staffel 1", "s1", 1),
+                Season("Staffel 2", "s2", 2),
+                Season("Staffel 3", "s3", 3)
+            )
+        )
+        val map = mapOf("ep25" to progress("ep25", 100, season = 2))
+        assertEquals(1, WatchLogic.startSeasonIndex(d, map))
+    }
+
+    @Test
+    fun startSeasonPrefersResumeEpisodeOverLaterFinishedEpisode() {
+        val d = details().copy(
+            seasons = listOf(
+                Season("Staffel 1", "s1", 1),
+                Season("Staffel 2", "s2", 2),
+                Season("Staffel 3", "s3", 3)
+            )
+        )
+        val map = mapOf(
+            "ep31" to progress("ep31", 100, season = 3),
+            "ep210" to progress("ep210", 500, season = 2, positionMs = 1_440_000)
+        )
+        assertEquals(2, WatchLogic.startSeasonIndex(d, map))
+    }
+
+    @Test
+    fun startSeasonFallsBackToSeasonOneWithoutProgress() {
+        val d = details().copy(
+            seasons = listOf(
+                Season("Filme", "f", null),
+                Season("Staffel 2", "s2", 2),
+                Season("Staffel 1", "s1", 1)
+            )
+        )
+        assertEquals(2, WatchLogic.startSeasonIndex(d, emptyMap()))
+        assertEquals(0, WatchLogic.startSeasonIndex(details(), emptyMap()))
+    }
+
+    @Test
+    fun startSeasonSkipsFilmsWhenNoSeasonOneExists() {
+        val onlyNamed = details().copy(seasons = listOf(Season("Filme", "f", null)))
+        assertEquals(0, WatchLogic.startSeasonIndex(onlyNamed, emptyMap()))
+        val numbered = details().copy(
+            seasons = listOf(
+                Season("Filme", "f", null),
+                Season("Staffel 5", "s5", 5),
+                Season("Staffel 4", "s4", 4)
+            )
+        )
+        assertEquals(1, WatchLogic.startSeasonIndex(numbered, emptyMap()))
+    }
+
+    @Test
+    fun startSeasonUsesManualWatchWhenNothingWasPlayed() {
+        val d = details().copy(
+            seasons = listOf(
+                Season("Staffel 1", "s1", 1),
+                Season("Staffel 2", "s2", 2)
+            )
+        )
+        val manual = WatchLogic.watchedEntry(d, Episode("Folge 3", "ep3", 3, 2), null, 500)
+        assertEquals(1, WatchLogic.startSeasonIndex(d, mapOf("ep3" to manual)))
+    }
+
+    @Test
+    fun startSeasonIgnoresEntriesOfOtherTitles() {
+        val d = details().copy(
+            seasons = listOf(
+                Season("Staffel 1", "s1", 1),
+                Season("Staffel 2", "s2", 2)
+            )
+        )
+        val other = progress("x", 500, season = 2)
+            .copy(showTitle = "Andere", url = "other")
+        assertEquals(0, WatchLogic.startSeasonIndex(d, mapOf("x" to other)))
+    }
+
+    @Test
     fun earlierEpisodesUsesCacheAndFetchesMissingSeason() = runBlocking {
         val store = arrayOfNulls<String>(1)
         val cache = ContentCache(

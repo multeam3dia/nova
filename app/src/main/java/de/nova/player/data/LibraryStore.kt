@@ -7,6 +7,7 @@ import de.nova.player.data.db.LibraryDao
 import de.nova.player.data.db.NovaDatabase
 import de.nova.player.data.db.ProgressEntity
 import de.nova.player.data.db.WatchEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -142,6 +143,11 @@ class LibraryStore(
     private val _watchlist = MutableStateFlow<Map<String, WatchEntry>>(emptyMap())
     val watchlist: StateFlow<Map<String, WatchEntry>> = _watchlist.asStateFlow()
 
+    // False until the first read of the progress table, so a detail screen
+    // never picks season 1 while the stored progress is still loading.
+    private val _progressLoaded = MutableStateFlow(false)
+    val progressLoaded: StateFlow<Boolean> = _progressLoaded.asStateFlow()
+
     // False until the first read from the database, so a check at app start
     // never runs on an empty watchlist.
     private val _loaded = MutableStateFlow(false)
@@ -149,14 +155,28 @@ class LibraryStore(
 
     init {
         scope.launch {
-            dao.progress(profile).collect { rows ->
-                _progress.value = rows.associate { it.episodeKey to it.toDomain() }
+            // The old JSON file belongs to the default profile. Import it before
+            // the first read, so the first progress value is already complete.
+            if (profile == DEFAULT_PROFILE) {
+                try {
+                    load()
+                } catch (t: CancellationException) {
+                    throw t
+                } catch (t: Throwable) {
+                    Diagnose.record("Altdatei", t)
+                }
             }
-        }
-        scope.launch {
-            dao.watchlist(profile).collect { rows ->
-                _watchlist.value = rows.associate { it.url to it.toDomain() }
-                _loaded.value = true
+            launch {
+                dao.progress(profile).collect { rows ->
+                    _progress.value = rows.associate { it.episodeKey to it.toDomain() }
+                    _progressLoaded.value = true
+                }
+            }
+            launch {
+                dao.watchlist(profile).collect { rows ->
+                    _watchlist.value = rows.associate { it.url to it.toDomain() }
+                    _loaded.value = true
+                }
             }
         }
     }

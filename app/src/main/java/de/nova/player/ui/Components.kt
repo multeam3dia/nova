@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -313,6 +315,39 @@ fun EmptyBox(message: String) {
 }
 
 @Composable
+private fun ChoiceChip(
+    label: String,
+    chosen: Boolean,
+    onClick: () -> Unit,
+    markSelected: Boolean,
+    modifier: Modifier = Modifier
+) {
+    FilterChip(
+        selected = chosen,
+        onClick = onClick,
+        label = {
+            Text(
+                text = label,
+                fontWeight = if (markSelected && chosen) FontWeight.Bold
+                else FontWeight.Normal
+            )
+        },
+        leadingIcon = if (markSelected && chosen) {
+            {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        } else null,
+        modifier = Modifier
+            .focusRing(CircleShape)
+            .then(modifier)
+    )
+}
+
+@Composable
 fun ChipRow(
     labels: List<String>,
     selected: Int,
@@ -342,32 +377,57 @@ fun ChipRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         itemsIndexed(labels) { index, label ->
-            val chosen = index == selected
-            FilterChip(
-                selected = chosen,
+            ChoiceChip(
+                label = label,
+                chosen = index == selected,
                 onClick = { onSelect(index) },
-                label = {
-                    Text(
-                        text = label,
-                        fontWeight = if (markSelected && chosen) FontWeight.Bold
-                        else FontWeight.Normal
-                    )
-                },
-                leadingIcon = if (markSelected && chosen) {
-                    {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                } else null,
-                modifier = Modifier
-                    .focusRing(CircleShape)
-                    .then(
-                        if (focusSelected && index == selected) Modifier.focusRequester(requester)
-                        else Modifier
-                    )
+                markSelected = markSelected,
+                modifier = if (focusSelected && index == selected) {
+                    Modifier.focusRequester(requester)
+                } else Modifier
+            )
+        }
+    }
+}
+
+/** Many choices wrap into several rows, so a long season list needs no sideways scroll. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ChipFlow(
+    labels: List<String>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    /** With a remote the chosen chip takes the focus right away. */
+    focusSelected: Boolean = false,
+    /** A new value takes the focus again, also when focusSelected stays true. */
+    focusTrigger: Int = 0,
+    /** The chosen chip gets a check mark and bold text, so the choice is clear. */
+    markSelected: Boolean = false
+) {
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(focusSelected, focusTrigger, selected, labels.size) {
+        if (focusSelected && labels.isNotEmpty()) {
+            withFrameNanos { }
+            runCatching { requester.requestFocus() }
+        }
+    }
+    FlowRow(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        labels.forEachIndexed { index, label ->
+            ChoiceChip(
+                label = label,
+                chosen = index == selected,
+                onClick = { onSelect(index) },
+                markSelected = markSelected,
+                modifier = if (focusSelected && index == selected) {
+                    Modifier.focusRequester(requester)
+                } else Modifier
             )
         }
     }
