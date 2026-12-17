@@ -13,10 +13,10 @@ import de.nova.player.data.SettingsStore
 import de.nova.player.data.isTelevision
 import de.nova.player.source.Sources
 import de.nova.player.update.UpdateCheckResult
+import de.nova.player.update.UpdateDecision
 import de.nova.player.update.UpdateRelease
 import de.nova.player.update.UpdateScheduler
 import de.nova.player.update.Updater
-import de.nova.player.update.Version
 import de.nova.player.work.NewEpisodesScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -32,7 +33,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
 import java.util.Collections
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class NovaApp : Application() {
@@ -53,6 +57,10 @@ class NovaApp : Application() {
     /** A newer release that the app found at start, unless it is skipped or snoozed. */
     val pendingUpdate: StateFlow<UpdateRelease?> = _pendingUpdate.asStateFlow()
 
+    private val _lastUpdateResult = MutableStateFlow("")
+    /** Last automatic check result with time, shown under Updates. */
+    val lastUpdateResult: StateFlow<String> = _lastUpdateResult.asStateFlow()
+
     // One writer thread keeps the files in order.
     private val cacheWriter = Executors.newSingleThreadExecutor()
     private val checkLock = Mutex()
@@ -64,6 +72,10 @@ class NovaApp : Application() {
         super.onCreate()
         Diagnose.init(this)
         settings = SettingsStore(this)
+        scope.launch {
+            _lastUpdateResult.value =
+                runCatching { settings.updateLastResult() }.getOrDefault("")
+        }
         val cacheFile = File(filesDir, "content_cache.json")
         cache = ContentCache(
             read = {
@@ -106,9 +118,21 @@ class NovaApp : Application() {
             scope = scope,
             check = { checkUpdate() },
             isTv = { tvLayout() },
-            now = { SystemClock.elapsedRealtime() }
+            enabled = { autoUpdateEnabled() },
+            now = { SystemClock.elapsedRealtime() },
+            wallNow = { System.currentTimeMillis() },
+            lastAttemptAt = { settings.lastAutoUpdateCheck() },
+            markAttempt = { time -> settings.setLastAutoUpdateCheck(time) }
         )
         updateScheduler.start()
+        // Switching the automatic check on in the settings asks for a check now.
+        scope.launch {
+            settings.flow
+                .map { it.autoUpdateCheck }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { updateScheduler.wake() }
+        }
     }
 
     /**
@@ -119,32 +143,75 @@ class NovaApp : Application() {
      */
     suspend fun checkUpdate(): UpdateCheckResult = withContext(Dispatchers.IO) {
         updateLock.withLock {
-            if (_pendingUpdate.value != null) return@withLock UpdateCheckResult.SKIPPED
+            val current = Updater.currentVersion(this@NovaApp)
+            // A "Später" or skipped version from an older app version must not
+            // hide the next update forever.
+            runCatching { settings.prepareUpdateVersion(current) }
             val prefs = try {
                 settings.flow.first()
             } catch (t: Throwable) {
                 Diagnose.record("Update-Hinweis", t)
+                noteUpdate("Fehler beim Lesen der Einstellungen")
                 return@withLock UpdateCheckResult.FAILED
             }
-            if (System.currentTimeMillis() < prefs.updateSnoozeUntil) {
-                return@withLock UpdateCheckResult.SKIPPED
+            val start = UpdateDecision.beforeCheck(
+                autoEnabled = prefs.autoUpdateCheck,
+                hasPending = _pendingUpdate.value != null,
+                snoozeUntil = prefs.updateSnoozeUntil,
+                now = System.currentTimeMillis()
+            )
+            when (start) {
+                UpdateDecision.Start.DISABLED -> return@withLock UpdateCheckResult.SKIPPED
+                UpdateDecision.Start.PENDING -> {
+                    noteUpdate("Hinweis wird bereits angezeigt")
+                    return@withLock UpdateCheckResult.SKIPPED
+                }
+                UpdateDecision.Start.SNOOZED -> {
+                    noteUpdate("Pause bis ${formatUpdateTime(prefs.updateSnoozeUntil)}")
+                    return@withLock UpdateCheckResult.SKIPPED
+                }
+                UpdateDecision.Start.CHECK -> Unit
             }
             try {
                 val release = Updater.latest(prefs.updateRepo)
-                if (!Version.isNewer(release.tag, Updater.currentVersion(this@NovaApp))) {
-                    return@withLock UpdateCheckResult.CHECKED
+                when (UpdateDecision.afterFetch(release.tag, current, prefs.skippedVersion)) {
+                    UpdateDecision.Result.UP_TO_DATE -> {
+                        noteUpdate("Aktuell (installiert $current, neueste ${release.tag})")
+                        return@withLock UpdateCheckResult.CHECKED
+                    }
+                    UpdateDecision.Result.SKIPPED_VERSION -> {
+                        noteUpdate("Version ${release.tag} übersprungen")
+                        return@withLock UpdateCheckResult.CHECKED
+                    }
+                    UpdateDecision.Result.SHOW -> Unit
                 }
-                if (release.tag == prefs.skippedVersion) {
-                    return@withLock UpdateCheckResult.CHECKED
+                // The switch may be turned off while GitHub is answering.
+                val now = runCatching { settings.flow.first() }.getOrNull()
+                if (now != null && !now.autoUpdateCheck) {
+                    noteUpdate("Automatische Prüfung ausgeschaltet")
+                    return@withLock UpdateCheckResult.SKIPPED
                 }
                 _pendingUpdate.value = release
+                noteUpdate("Neue Version ${release.tag} gefunden (installiert $current)")
                 UpdateCheckResult.CHECKED
             } catch (t: Throwable) {
                 Diagnose.record("Update-Hinweis", t)
+                noteUpdate("Fehler: ${t.message ?: t.javaClass.simpleName}")
                 UpdateCheckResult.FAILED
             }
         }
     }
+
+    /** Writes the result of one automatic check to the log and the settings. */
+    private suspend fun noteUpdate(text: String) {
+        Diagnose.log("Update-Hinweis", text)
+        val line = formatUpdateTime(System.currentTimeMillis()) + " " + text
+        _lastUpdateResult.value = line
+        runCatching { settings.setUpdateLastResult(line) }
+    }
+
+    private suspend fun autoUpdateEnabled(): Boolean =
+        runCatching { settings.flow.first().autoUpdateCheck }.getOrDefault(true)
 
     /** A return to the app or a layout change asks for a check soon. */
     fun checkUpdateOnForeground() {
@@ -158,18 +225,18 @@ class NovaApp : Application() {
         return LayoutMode.usesTv(layout, detected)
     }
 
-    /** Hides the banner after the user opened the update area. */
-    fun clearUpdateHint() {
-        _pendingUpdate.value = null
-    }
-
     /** "Später" hides the hint for 24 hours, "Überspringen" hides this version. */
     fun dismissUpdate(skip: Boolean) {
         val release = _pendingUpdate.value ?: return
         _pendingUpdate.value = null
         scope.launch {
-            if (skip) settings.setSkippedVersion(release.tag)
-            else settings.setUpdateSnoozeUntil(System.currentTimeMillis() + DAY_MS)
+            if (skip) {
+                settings.setSkippedVersion(release.tag)
+                Diagnose.log("Update-Hinweis", "Im Dialog übersprungen: ${release.tag}")
+            } else {
+                settings.setUpdateSnoozeUntil(System.currentTimeMillis() + DAY_MS)
+                Diagnose.log("Update-Hinweis", "Im Dialog auf Später geklickt (24 h)")
+            }
         }
     }
 
@@ -207,3 +274,6 @@ class NovaApp : Application() {
         const val DAY_MS = 24L * 60L * 60L * 1000L
     }
 }
+
+private fun formatUpdateTime(time: Long): String =
+    SimpleDateFormat("dd.MM. HH:mm", Locale.GERMANY).format(Date(time))

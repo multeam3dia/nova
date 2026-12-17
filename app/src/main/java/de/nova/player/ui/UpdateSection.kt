@@ -83,13 +83,14 @@ fun UpdateSection(
     initial: UpdateRelease? = null
 ) {
     val context = LocalContext.current
+    val app = context.applicationContext as NovaApp
     val scope = rememberCoroutineScope()
     val settings by store.flow.collectAsState(initial = Settings())
+    val lastResult by app.lastUpdateResult.collectAsState()
     var repo by remember(settings.updateRepo) { mutableStateOf(settings.updateRepo) }
     var state by remember {
         mutableStateOf<UpdateUi>(initial?.let { UpdateUi.Available(it) } ?: UpdateUi.Idle)
     }
-    var note by remember { mutableStateOf<String?>(null) }
     val busy = state is UpdateUi.Checking || state is UpdateUi.Downloading
 
     // The texts change while a check or a download runs. A remote can lose the
@@ -188,12 +189,14 @@ fun UpdateSection(
     fun check(thenLoad: Boolean = false) {
         scope.launch {
             state = UpdateUi.Checking
-            note = null
             val clean = repo.trim()
             runCatching { store.setUpdateRepo(clean) }
             try {
                 val release = Updater.latest(clean)
                 if (Version.isNewer(release.tag, currentVersion)) {
+                    // The manual check wins over "Später" and "Überspringen"
+                    // from the dialog, so clear those blocks.
+                    runCatching { store.clearUpdateBlocks() }
                     state = UpdateUi.Available(release)
                     if (thenLoad) load(release)
                 } else {
@@ -220,6 +223,29 @@ fun UpdateSection(
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 4.dp)
     )
+    Text(
+        text = "Automatische Prüfung: " + if (settings.autoUpdateCheck) "An" else "Aus",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    ChipRow(
+        labels = listOf("An", "Aus"),
+        selected = if (settings.autoUpdateCheck) 0 else 1,
+        onSelect = { index ->
+            scope.launch { store.setAutoUpdateCheck(index == 0) }
+        }
+    )
+    Text(
+        text = "Bei An prüft die App beim Start, bei Rückkehr in die App und " +
+            "regelmäßig. Der Knopf unten prüft immer, auch bei Aus.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    if (lastResult.isNotBlank()) {
+        Hint("Letzte automatische Prüfung: $lastResult")
+    }
 
     TvTextField(
         value = repo,
@@ -305,49 +331,8 @@ fun UpdateSection(
                     )
                 }
             }
-            val available = state as? UpdateUi.Available
-            if (available != null) {
-                FilledTonalButton(
-                    onClick = {
-                        scope.launch {
-                            store.setUpdateSnoozeUntil(System.currentTimeMillis() + NovaApp.DAY_MS)
-                            note = "24 Stunden kein Hinweis auf dieses Update."
-                        }
-                    },
-                    modifier = Modifier
-                        .widthIn(max = maxButton)
-                        .focusRing(RoundedCornerShape(24.dp))
-                ) {
-                    Text(
-                        "Später (24 h)",
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                FilledTonalButton(
-                    onClick = {
-                        scope.launch {
-                            store.setSkippedVersion(available.release.tag)
-                            note = "Version ${available.release.tag} wird nicht mehr vorgeschlagen."
-                        }
-                    },
-                    modifier = Modifier
-                        .widthIn(max = maxButton)
-                        .focusRing(RoundedCornerShape(24.dp))
-                ) {
-                    Text(
-                        "Version überspringen",
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
         }
     }
-
-    note?.let { Hint(it) }
 
     when (val s = state) {
         is UpdateUi.Downloading -> {

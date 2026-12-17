@@ -5,11 +5,17 @@ object UpdatePolicy {
     /** While the app stays open, a phone looks for a new release this often. */
     const val PHONE_INTERVAL_MS = 6L * 60L * 60L * 1000L
 
-    /** A TV checks more often while the app is open. */
-    const val TV_INTERVAL_MS = 30L * 60L * 1000L
+    /**
+     * A TV checks more often while the app is open. 5 minutes is the current
+     * test value and can be raised again later.
+     */
+    const val TV_INTERVAL_MS = 5L * 60L * 1000L
 
-    /** A return to the app asks once more at most this often. */
-    const val RESUME_MIN_GAP_MS = 5L * 60L * 1000L
+    /**
+     * On a phone two automatic checks are at least this far apart, also across
+     * an app restart. On a TV there is no such lock.
+     */
+    const val PHONE_MIN_GAP_MS = 2L * 60L * 1000L
 
     /** Shortest wait after a failed check. Each further failure doubles it. */
     const val RETRY_MIN_MS = 30L * 1000L

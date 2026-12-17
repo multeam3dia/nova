@@ -794,6 +794,12 @@ Umschalten des Layouts an.
 - Suche: „und“, „&“ und „and“ gelten als gleich, Umlaute und Akzente werden angeglichen. Beide Schreibweisen werden abgefragt und zusammengeführt.
 - Einstellungen: In Kategorien geteilt (Wiedergabe, Allgemein, Sicherung & Updates, Diagnose & Info); nur die gewählte Kategorie wird gezeigt.
 
+## Stand 0.9.15 (17.12.2026)
+
+- Update-Prüfung: Schalter für automatische Suche; TV alle 5 Minuten und bei Rückkehr ohne Sperre, Handy höchstens alle 2 Minuten (auch nach Neustart).
+- Update-Dialog: „Später“/„Überspringen“ nur im Dialog; alte Blocker werden beim Update zurückgesetzt. Manuelle Suche umgeht beides und zeigt das Update immer; letzte Prüfung sichtbar.
+- Diagnose: Jeder automatische Check wird protokolliert.
+
 ## Weitere eigene Idee (17.12.2026)
 
 71. **Downloads mit Auswahl**

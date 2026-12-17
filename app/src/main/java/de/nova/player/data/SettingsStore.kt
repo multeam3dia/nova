@@ -4,9 +4,11 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "nova_settings")
@@ -27,6 +29,7 @@ data class Settings(
     val updateRepo: String = "multeam3dia/nova",
     val skippedVersion: String = "",
     val updateSnoozeUntil: Long = 0,
+    val autoUpdateCheck: Boolean = true,
     /** Search history per scope: 0 = all categories, 1..3 = the categories. */
     val searches: Map<Int, List<String>> = emptyMap(),
     val layout: String = LayoutMode.AUTO.name,
@@ -57,6 +60,10 @@ class SettingsStore(private val context: Context) {
     private val keyRepo = stringPreferencesKey("update_repo")
     private val keySkipped = stringPreferencesKey("update_skipped")
     private val keySnooze = stringPreferencesKey("update_snooze_until")
+    private val keyAutoUpdate = booleanPreferencesKey("update_auto_check")
+    private val keyLastResult = stringPreferencesKey("update_last_result")
+    private val keyLastCheck = longPreferencesKey("update_last_auto_check")
+    private val keySeenVersion = stringPreferencesKey("update_seen_version")
     private fun keySearches(scope: Int) = stringPreferencesKey("searches_$scope")
     private val keyLayout = stringPreferencesKey("layout")
     private val keyCheck = stringPreferencesKey("new_episodes_check")
@@ -84,6 +91,7 @@ class SettingsStore(private val context: Context) {
             updateRepo = prefs[keyRepo] ?: "multeam3dia/nova",
             skippedVersion = prefs[keySkipped].orEmpty(),
             updateSnoozeUntil = prefs[keySnooze]?.toLongOrNull() ?: 0L,
+            autoUpdateCheck = prefs[keyAutoUpdate] ?: true,
             searches = (0..3).mapNotNull { i ->
                 val list = SearchHistory.decode(prefs[keySearches(i)])
                 if (list.isEmpty()) null else i to list
@@ -235,6 +243,48 @@ class SettingsStore(private val context: Context) {
     /** No update hint before this time. */
     suspend fun setUpdateSnoozeUntil(time: Long) {
         context.dataStore.edit { it[keySnooze] = time.toString() }
+    }
+
+    /** Turns automatic update checks on or off. The manual check always works. */
+    suspend fun setAutoUpdateCheck(value: Boolean) {
+        context.dataStore.edit { it[keyAutoUpdate] = value }
+    }
+
+    /** A manual check wins: pause and skipped version no longer block hints. */
+    suspend fun clearUpdateBlocks() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(keySnooze)
+            prefs.remove(keySkipped)
+        }
+    }
+
+    suspend fun setUpdateLastResult(text: String) {
+        context.dataStore.edit { it[keyLastResult] = text.take(240) }
+    }
+
+    suspend fun updateLastResult(): String =
+        context.dataStore.data.first()[keyLastResult].orEmpty()
+
+    /**
+     * A new app version starts fresh: a "Später" or skipped version left over
+     * from the previous version must not hide the next update forever.
+     */
+    suspend fun prepareUpdateVersion(version: String) {
+        context.dataStore.edit { prefs ->
+            if (prefs[keySeenVersion] != version) {
+                prefs.remove(keySnooze)
+                prefs.remove(keySkipped)
+                prefs[keySeenVersion] = version
+            }
+        }
+    }
+
+    /** Wall-clock time of the last automatic check attempt, 0 if none. */
+    suspend fun lastAutoUpdateCheck(): Long =
+        context.dataStore.data.first()[keyLastCheck] ?: 0L
+
+    suspend fun setLastAutoUpdateCheck(time: Long) {
+        context.dataStore.edit { it[keyLastCheck] = time }
     }
 
     suspend fun addSearch(scope: Int, text: String) {

@@ -9,10 +9,15 @@ import org.junit.Test
 class UpdatePolicyTest {
 
     @Test
-    fun tvChecksMoreOftenThanPhone() {
+    fun tvChecksEveryFiveMinutesAndPhoneEverySixHours() {
         assertEquals(6L * 60L * 60L * 1000L, UpdatePolicy.intervalMs(isTv = false))
-        assertEquals(30L * 60L * 1000L, UpdatePolicy.intervalMs(isTv = true))
+        assertEquals(5L * 60L * 1000L, UpdatePolicy.intervalMs(isTv = true))
         assertTrue(UpdatePolicy.TV_INTERVAL_MS < UpdatePolicy.PHONE_INTERVAL_MS)
+    }
+
+    @Test
+    fun phoneKeepsTwoMinutesBetweenChecks() {
+        assertEquals(2L * 60L * 1000L, UpdatePolicy.PHONE_MIN_GAP_MS)
     }
 
     @Test
