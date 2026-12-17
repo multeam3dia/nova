@@ -828,6 +828,11 @@ Umschalten des Layouts an.
 - A–Z: A bis Z, dann #, dann Filter; über zwei Reihen klappt „Mehr“ ein, bei Beliebt schon über einer Reihe.
 - Suchverlauf schließt, sobald die Cover angewählt werden.
 
+## Stand 0.9.20 (17.12.2026)
+
+- Update-Dialog (TV): Der Dialog schließt zuerst, danach startet der Installer aus der App wie über den Knopf in den Einstellungen. Fehler zeigen „Erneut versuchen“.
+- Beliebt: Die Gruppenreihe füllt den Platz bis „Mehr“ mit allen Knöpfen, die passen; „Mehr“ sitzt am rechten Ende.
+
 ## Weitere eigene Idee (17.12.2026)
 
 71. **Downloads mit Auswahl**

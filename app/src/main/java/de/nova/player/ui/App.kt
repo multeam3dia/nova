@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -20,11 +21,15 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -44,10 +49,13 @@ import de.nova.player.data.CheckInterval
 import de.nova.player.data.CheckMode
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.NewEpisodeInfo
+import de.nova.player.data.Diagnose
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.Settings
 import de.nova.player.update.UpdatePolicy
+import de.nova.player.update.Updater
 import kotlinx.coroutines.delay
+import java.io.File
 
 private const val HOME = "home"
 private const val LIBRARY = "library"
@@ -92,6 +100,11 @@ fun NovaRoot() {
     val onMain = route in mainRoutes
     val inPlayer = route?.startsWith("player") == true
     val pendingUpdate by app.pendingUpdate.collectAsState()
+    // A file to install after the update dialog has closed. The installer
+    // starts from this activity, so no dialog window is in front of it.
+    var installFile by remember { mutableStateOf<File?>(null) }
+    var installAttempt by remember { mutableStateOf(0) }
+    var installError by remember { mutableStateOf<String?>(null) }
 
     // "Neue Folgen": the check at app start runs always once. While the app
     // stays open, it checks again after the chosen time. The background
@@ -136,6 +149,23 @@ fun NovaRoot() {
     LaunchedEffect(lifecycleOwner, isTv) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             app.checkUpdateOnForeground()
+        }
+    }
+
+    // The dialog is already gone when this runs. Wait one more frame and a
+    // short moment, so its window cannot fight the system installer for the
+    // foreground on Fire TV. Launch errors stay visible with a retry button.
+    LaunchedEffect(pendingUpdate, installFile, installAttempt) {
+        val file = installFile ?: return@LaunchedEffect
+        if (pendingUpdate != null) return@LaunchedEffect
+        withFrameNanos { }
+        delay(50)
+        val error = runCatching { Updater.install(context, file) }.exceptionOrNull()
+        if (error != null) {
+            Diagnose.record("Update", error)
+            installError = error.message ?: "Installer nicht gestartet"
+        } else {
+            installFile = null
         }
     }
 
@@ -213,7 +243,32 @@ fun NovaRoot() {
             release = release,
             onLater = { app.dismissUpdate(false) },
             onSkip = { app.dismissUpdate(true) },
-            onInstallStarted = { app.markUpdateInstallStarted(release) }
+            onInstallStarted = { file ->
+                app.markUpdateInstallStarted(release)
+                installFile = file
+            }
+        )
+    }
+    installError?.let { message ->
+        AlertDialog(
+            onDismissRequest = {
+                installError = null
+                installFile = null
+            },
+            title = { Text("Installation nicht gestartet") },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = {
+                    installError = null
+                    installAttempt += 1
+                }) { Text("Erneut versuchen") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    installError = null
+                    installFile = null
+                }) { Text("Schließen") }
+            }
         )
     }
 }

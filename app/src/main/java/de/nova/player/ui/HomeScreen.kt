@@ -399,7 +399,8 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
                             },
                             expanded = groupsExpanded,
                             onToggle = { groupsExpanded = !groupsExpanded },
-                            maxRows = 1
+                            maxRows = 1,
+                            skipTooWide = true
                         )
                     }
                     Box(Modifier.weight(1f)) {

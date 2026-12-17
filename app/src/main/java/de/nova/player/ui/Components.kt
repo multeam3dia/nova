@@ -529,7 +529,8 @@ fun CollapsibleChipFlow(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
     maxRows: Int = 2,
-    trailing: (@Composable () -> Unit)? = null
+    trailing: (@Composable () -> Unit)? = null,
+    skipTooWide: Boolean = false
 ) {
     val toggleLabel = if (expanded) "Weniger" else "Mehr"
     val toggleIndex = labels.size + if (trailing != null) 1 else 0
@@ -568,7 +569,8 @@ fun CollapsibleChipFlow(
             selected = selected,
             toggleIndex = toggleIndex,
             expanded = expanded,
-            maxRows = maxRows
+            maxRows = maxRows,
+            skipTooWide = skipTooWide
         )
         val rows = ChipFlowLogic.rows(widths, order, gapX, maxWidth)
         val rowHeights = rows.map { row -> row.maxOf { heights[it] } }
@@ -582,8 +584,13 @@ fun CollapsibleChipFlow(
             rows.forEachIndexed { rowIndex, row ->
                 var x = 0
                 row.forEach { index ->
-                    measured[index].placeRelative(x, y)
-                    x += widths[index] + gapX
+                    if (index == toggleIndex) {
+                        // The toggle sits at the right end of its row.
+                        measured[index].placeRelative((width - widths[index]).coerceAtLeast(0), y)
+                    } else {
+                        measured[index].placeRelative(x, y)
+                        x += widths[index] + gapX
+                    }
                 }
                 y += rowHeights[rowIndex] + gapY
             }

@@ -423,7 +423,7 @@ fun UpdateDialog(
     release: UpdateRelease,
     onLater: () -> Unit,
     onSkip: () -> Unit,
-    onInstallStarted: () -> Unit
+    onInstallStarted: (File) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -453,19 +453,9 @@ fun UpdateDialog(
             state = InstallUi.Blocked(file)
             return
         }
-        runCatching { Updater.install(context, file) }
-            .onSuccess {
-                state = InstallUi.Ready(file)
-                // Close the dialog before the system installer takes over.
-                onInstallStarted()
-            }
-            .onFailure { error ->
-                Diagnose.record("Update", error)
-                state = InstallUi.Failed(
-                    error.message ?: "Installer nicht gestartet",
-                    retryDownload = false
-                )
-            }
+        // The app closes this dialog first, then starts the installer from
+        // the activity, like the button in the settings.
+        onInstallStarted(file)
     }
 
     fun load() {

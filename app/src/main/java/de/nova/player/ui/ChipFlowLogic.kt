@@ -47,11 +47,28 @@ internal object ChipFlowLogic {
         selected: Int,
         toggleIndex: Int,
         expanded: Boolean,
-        maxRows: Int = 2
+        maxRows: Int = 2,
+        /**
+         * Fill the visible rows with every chip that fits, also when a chip
+         * in between is too wide. The selected chip always stays visible.
+         */
+        skipTooWide: Boolean = false
     ): List<Int> {
         val all = (0 until toggleIndex).toList()
         if (rows(widths, all, gapX, maxWidth).size <= maxRows) return all
         if (expanded) return all + toggleIndex
+        if (skipTooWide) {
+            val shown = mutableListOf<Int>()
+            if (selected in all) shown.add(selected)
+            for (index in all) {
+                if (index in shown) continue
+                if (rows(widths, shown + index + toggleIndex, gapX, maxWidth).size <= maxRows) {
+                    shown.add(index)
+                }
+            }
+            shown.sort()
+            return shown + toggleIndex
+        }
         val shown = mutableListOf<Int>()
         for (index in all) {
             if (rows(widths, shown + index, gapX, maxWidth).size <= maxRows) {

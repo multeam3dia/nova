@@ -1,5 +1,6 @@
 package de.nova.player.update
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
@@ -234,6 +235,7 @@ object Updater {
             Intent(Intent.ACTION_VIEW)
                 .setDataAndType(uri, APK_MIME)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                .also { it.clipData = ClipData.newRawUri("", uri) }
         } else {
             @Suppress("DEPRECATION")
             Intent(Intent.ACTION_VIEW).setDataAndType(Uri.fromFile(apk), APK_MIME)

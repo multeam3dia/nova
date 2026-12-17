@@ -21,8 +21,8 @@ android {
         minSdk = 22
         targetSdk = 34
         // The release workflow passes the version from the git tag.
-        versionCode = (project.findProperty("VER_CODE") as String?)?.toIntOrNull() ?: 30
-        versionName = (project.findProperty("VER_NAME") as String?) ?: "0.9.19"
+        versionCode = (project.findProperty("VER_CODE") as String?)?.toIntOrNull() ?: 31
+        versionName = (project.findProperty("VER_NAME") as String?) ?: "0.9.20"
     }
 
     // A fixed key is needed: Android installs an update only from the same key.
