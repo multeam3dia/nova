@@ -1,6 +1,7 @@
 package de.nova.player
 
 import de.nova.player.data.BackupLogic
+import de.nova.player.data.BackupSettings
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.WatchEntry
 import org.junit.Assert.assertEquals
@@ -109,6 +110,61 @@ class BackupLogicTest {
         assertNotNull(backup)
         assertEquals(listOf("k"), backup!!.progress.map { it.key })
         assertEquals(listOf("m2"), backup.watchlist.map { it.url })
+    }
+
+    @Test
+    fun settingsTravelWithTheBackup() {
+        val settings = BackupSettings(
+            track = "Englisch",
+            subtitleSize = "Groß",
+            subtitleOutline = false,
+            subtitlePosition = "Mitte",
+            nightAudio = true,
+            newEpisodesHours = 6
+        )
+        val text = BackupLogic.encode(
+            listOf(progress("e1")),
+            listOf(watch("m1")),
+            now = 1L,
+            settings = settings
+        )
+        val backup = BackupLogic.parse(text)
+        assertNotNull(backup)
+        assertEquals(settings, backup!!.settings)
+    }
+
+    @Test
+    fun mergeTakesOnlyNewerOrNewProgress() {
+        val local = mapOf(
+            "a" to progress("a").copy(updatedAt = 200),
+            "b" to progress("b").copy(updatedAt = 100),
+            "d" to progress("d").copy(updatedAt = 100)
+        )
+        val incoming = listOf(
+            progress("a").copy(updatedAt = 150),
+            progress("b").copy(updatedAt = 300),
+            progress("b").copy(updatedAt = 250),
+            progress("c").copy(updatedAt = 50),
+            progress("d").copy(updatedAt = 100)
+        )
+        val merged = BackupLogic.mergeProgress(local, incoming)
+        assertEquals(setOf("b", "c"), merged.map { it.key }.toSet())
+        assertEquals(300L, merged.first { it.key == "b" }.updatedAt)
+    }
+
+    @Test
+    fun mergeTakesOnlyNewerOrNewWatchlistTitles() {
+        val local = mapOf(
+            "m1" to watch("m1").copy(addedAt = 200)
+        )
+        val incoming = listOf(
+            watch("m1").copy(addedAt = 150),
+            watch("m2").copy(addedAt = 50)
+        )
+        assertEquals(
+            listOf("m2"),
+            BackupLogic.mergeWatchlist(local, incoming).map { it.url }
+        )
     }
 
     @Test

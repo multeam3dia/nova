@@ -1,5 +1,6 @@
 package de.nova.player.ui
 
+import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.util.TypedValue
 import android.view.View
@@ -54,8 +55,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
@@ -71,6 +76,7 @@ import de.nova.player.data.LibraryStore
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.Settings
 import de.nova.player.data.SubtitleOptions
+import de.nova.player.player.DynamicRangeCompressor
 import de.nova.player.source.ContentSource
 import de.nova.player.source.Sources
 import kotlinx.coroutines.delay
@@ -108,7 +114,10 @@ fun PlayerScreen(
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as NovaApp
-    val prefs by app.settings.flow.collectAsState(initial = Settings())
+    // Null until the stored settings are there. The player waits for them, so
+    // the night mode and subtitle values never start with defaults.
+    val prefsState by app.settings.flow.collectAsState(initial = null)
+    val prefs = prefsState ?: Settings()
     val kind = runCatching { Kind.valueOf(kindName) }.getOrDefault(Kind.ANIME)
     val scope = rememberCoroutineScope()
     var now by remember(pageUrl) { mutableStateOf(NowPlaying(pageUrl, title, season, number)) }
@@ -236,7 +245,7 @@ fun PlayerScreen(
             }
     ) {
         val current = state
-        if (current is PlayState.Ready) {
+        if (current is PlayState.Ready && prefsState != null) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
@@ -250,6 +259,9 @@ fun PlayerScreen(
                     onUserInteraction = { chrome = true },
                     subtitleSizeSp = SubtitleOptions.sizeSp(prefs.subtitleSize),
                     subtitleBackground = prefs.subtitleBackground,
+                    subtitleOutline = prefs.subtitleOutline,
+                    subtitleBottomPadding = SubtitleOptions.bottomPadding(prefs.subtitlePosition),
+                    nightAudio = prefs.nightAudio,
                     onProgress = { position, duration ->
                         saveProgress(position, duration, false)
                     },
@@ -293,14 +305,7 @@ fun PlayerScreen(
                 contentAlignment = Alignment.Center
             ) {
                 when (current) {
-                    PlayState.Loading -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                        Text(
-                            text = "Stream wird vorbereitet …",
-                            color = Color.White,
-                            modifier = Modifier.padding(top = 12.dp)
-                        )
-                    }
+                    PlayState.Loading -> PlayerLoading("Stream wird vorbereitet …")
                     is PlayState.Fail -> Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.padding(24.dp)
@@ -319,7 +324,8 @@ fun PlayerScreen(
                         )
                         TextButton(onClick = { attempt++ }) { Text("Andere Quelle versuchen") }
                     }
-                    else -> Unit
+                    // Ready, but the stored settings are still on their way.
+                    else -> PlayerLoading("Wird vorbereitet …")
                 }
             }
         }
@@ -392,6 +398,18 @@ fun PlayerScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PlayerLoading(text: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+        Text(
+            text = text,
+            color = Color.White,
+            modifier = Modifier.padding(top = 12.dp)
+        )
     }
 }
 
@@ -500,6 +518,7 @@ internal suspend fun nextSeasonEpisode(source: ContentSource, pageUrl: String, s
         .minByOrNull { it.number }
 }
 
+@UnstableApi
 @Composable
 private fun VideoSurface(
     stream: Stream,
@@ -512,6 +531,12 @@ private fun VideoSurface(
     subtitleSizeSp: Float = 24f,
     /** A dark box behind the subtitles makes them easier to read. */
     subtitleBackground: Boolean = true,
+    /** A dark line around the letters keeps them readable on bright scenes. */
+    subtitleOutline: Boolean = true,
+    /** Bottom padding fraction: a small gap or lifted toward the middle. */
+    subtitleBottomPadding: Float = 0.08f,
+    /** Night mode makes dialog louder and loud action quieter. */
+    nightAudio: Boolean = false,
     /** A new value takes the focus back to the player, e.g. after a cancel. */
     focusRequest: Int = 0
 ) {
@@ -527,7 +552,23 @@ private fun VideoSurface(
             .setUserAgent(Net.UA)
             .setDefaultRequestProperties(headers)
             .setAllowCrossProtocolRedirects(true)
+        val renderers = if (nightAudio) {
+            object : DefaultRenderersFactory(context) {
+                override fun buildAudioSink(
+                    context: Context,
+                    enableFloatOutput: Boolean,
+                    enableAudioTrackPlaybackParams: Boolean
+                ): AudioSink = DefaultAudioSink.Builder(context)
+                    .setAudioProcessors(arrayOf(DynamicRangeCompressor()))
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .build()
+            }
+        } else {
+            DefaultRenderersFactory(context)
+        }
         ExoPlayer.Builder(context)
+            .setRenderersFactory(renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(dataSource))
             .build()
             .apply {
@@ -618,11 +659,13 @@ private fun VideoSurface(
                         if (subtitleBackground) AndroidColor.argb(150, 0, 0, 0)
                         else AndroidColor.TRANSPARENT,
                         AndroidColor.TRANSPARENT,
-                        CaptionStyleCompat.EDGE_TYPE_OUTLINE,
-                        AndroidColor.BLACK,
+                        if (subtitleOutline) CaptionStyleCompat.EDGE_TYPE_OUTLINE
+                        else CaptionStyleCompat.EDGE_TYPE_NONE,
+                        if (subtitleOutline) AndroidColor.BLACK else AndroidColor.TRANSPARENT,
                         null
                     )
                 )
+                setBottomPaddingFraction(subtitleBottomPadding)
             }
         },
         modifier = Modifier.fillMaxSize()

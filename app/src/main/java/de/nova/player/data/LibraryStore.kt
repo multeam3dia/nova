@@ -131,6 +131,7 @@ class LibraryStore(
     private val dao: LibraryDao = NovaDatabase.get(context).libraryDao()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val importLock = Mutex()
+    private val progressLock = Mutex()
 
     @Volatile
     private var imported = false
@@ -180,7 +181,15 @@ class LibraryStore(
     }
 
     suspend fun saveProgress(entry: ProgressEntry) = withContext(Dispatchers.IO) {
-        dao.upsertProgress(entry.toEntity(profile))
+        progressLock.withLock { dao.upsertProgress(entry.toEntity(profile)) }
+    }
+
+    /** Saves several progress entries at once, e.g. a whole season as watched. */
+    suspend fun saveProgress(entries: List<ProgressEntry>) = withContext(Dispatchers.IO) {
+        if (entries.isEmpty()) return@withContext
+        progressLock.withLock {
+            dao.upsertProgress(entries.map { it.toEntity(profile) })
+        }
     }
 
     suspend fun progressFor(key: String): ProgressEntry? =
@@ -214,32 +223,45 @@ class LibraryStore(
         val old = _progress.value
         if (!old.containsKey(key)) return
         _progress.value = old - key
-        scope.launch { dao.deleteProgress(profile, key) }
+        scope.launch { progressLock.withLock { dao.deleteProgress(profile, key) } }
+    }
+
+    /** Removes several progress entries at once, e.g. a season set to unwatched. */
+    fun removeProgress(keys: Collection<String>) {
+        val unique = keys.distinct().filter { _progress.value.containsKey(it) }
+        if (unique.isEmpty()) return
+        _progress.value = _progress.value - unique.toSet()
+        scope.launch { progressLock.withLock { dao.deleteProgress(profile, unique) } }
     }
 
     fun isWatched(url: String): Boolean = _watchlist.value.containsKey(url)
 
-    /** The entries of this profile as backup file text. */
-    fun exportBackup(now: Long): String =
-        BackupLogic.encode(_progress.value.values, _watchlist.value.values, now)
+    /** The entries of this profile as backup file text, plus the app settings. */
+    fun exportBackup(now: Long, settings: BackupSettings? = null): String =
+        BackupLogic.encode(_progress.value.values, _watchlist.value.values, now, settings)
 
     /**
-     * Adds the entries of a backup to this profile. Existing entries with the
-     * same key are replaced. Returns the number of progress and watchlist entries.
+     * Merges the entries of a backup into this profile. A local entry stays
+     * when it is newer; only new or newer backup entries are written. Returns
+     * the number of progress and watchlist entries that were taken over.
      */
     suspend fun importBackup(backup: LibraryBackup): Pair<Int, Int> =
         withContext(Dispatchers.IO) {
             val progress = backup.progress.filter { it.key.isNotBlank() && it.url.isNotBlank() }
             val watchlist = backup.watchlist.filter { it.url.isNotBlank() && it.title.isNotBlank() }
-            if (progress.isNotEmpty()) {
-                dao.upsertProgress(progress.map { it.toEntity(profile) })
-                _progress.value = _progress.value + progress.associateBy { it.key }
+            val newerProgress = BackupLogic.mergeProgress(_progress.value, progress)
+            val newerWatch = BackupLogic.mergeWatchlist(_watchlist.value, watchlist)
+            if (newerProgress.isNotEmpty()) {
+                progressLock.withLock {
+                    dao.upsertProgress(newerProgress.map { it.toEntity(profile) })
+                }
+                _progress.value = _progress.value + newerProgress.associateBy { it.key }
             }
-            if (watchlist.isNotEmpty()) {
-                dao.upsertWatch(watchlist.map { it.toEntity(profile) })
-                _watchlist.value = _watchlist.value + watchlist.associateBy { it.url }
+            if (newerWatch.isNotEmpty()) {
+                dao.upsertWatch(newerWatch.map { it.toEntity(profile) })
+                _watchlist.value = _watchlist.value + newerWatch.associateBy { it.url }
             }
-            progress.size to watchlist.size
+            newerProgress.size to newerWatch.size
         }
 
     companion object {

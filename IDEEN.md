@@ -109,6 +109,7 @@ Hikari, Anikku, Animiru und stremio-core. Nach Wert sortiert.
 21. **Offline-Downloads**
     Cloudstream (`DownloadQueueManager.kt`) und Hikari (`DownloadEngine.kt`) laden mit
     Warteschlange, Pause, Fortsetzen und HLS. Großer Aufwand, viel Speicher und Rechte.
+    Auswahl der Folgen siehe Idee 71.
 
 22. **Chromecast**
     Sozo (`cast_controller.dart`) sendet über einen kleinen Proxy auf dem Handy, weil
@@ -713,21 +714,42 @@ Beim Lesen des Nova-Codes gefunden; noch nicht umgesetzt.
    Such-Job wird nicht abgebrochen, eine späte Antwort kann neue Ergebnisse
    überschreiben. Ergebnisse werden nicht nach Relevanz sortiert oder auf die
    Anfrage geprüft; nur `SearchLogic.merge` entfernt Dubletten.
-8. **Sicherung und Prüfstatus zu grob.** `LibraryStore.importBackup` überschreibt
-   vorhandene Einträge immer, auch ältere (`LibraryStore.kt:226-244`); Einstellungen
-   sind nicht in der Sicherung. `NovaApp.runCheck` setzt `lastCheckAt` auch, wenn
-   alle Abrufe scheitern, und merkt sich den Fehler nicht (`NovaApp.kt:103-119`).
-   Ein Film-Detail wird doppelt geladen (`DetailScreen.kt:119-130` +
-   `FilmoSource.kt:105`), der 6-h-Cache wird nie im Hintergrund aufgefrischt.
+8. **Sicherung zusammengeführt, Prüfstatus noch grob.** Seit 0.9.7 führt
+   `LibraryStore.importBackup` Einträge zusammen (nur neuere/neue) und sichert die
+   Einstellungen mit (ohne geräteweites Layout). `NovaApp.runCheck` setzt
+   `lastCheckAt` weiterhin auch, wenn alle Abrufe scheitern, und merkt sich den
+   Fehler nicht (`NovaApp.kt:103-119`). Ein Film-Detail wird doppelt geladen
+   (`DetailScreen.kt:119-130` + `FilmoSource.kt:105`), der 6-h-Cache wird nie im
+   Hintergrund aufgefrischt.
 9. **Uneinheitliche Fortschrittsschwelle.** Gespeichert wird ab 10 s
    (`LibraryLogic.kt:19`), fortgesetzt aber schon ab 5 s (`PlayerScreen.kt:181`).
 
-Teilweise umgesetzt sind von den Ideen 1–49 bereits: 5 (Hoster-Schleife und
-„Andere Quelle versuchen“, aber ohne Fehlerarten/Gedächtnis), 9 (automatisch gesehen
-ab 94 %, kein manuelles Abhaken), 11 (Suchverlauf, keine gespeicherten Suchen),
-12 (Reiter „Neue Folgen“, keine Gruppierung/Fehler/Meldungen), 15 (JSON-Sicherung,
-kein Zusammenführen/Einstellungen), 19 (Suchverlauf, keine lokalen Vorschläge),
-24 (globale Suche führt zusammen, kein Umziehen), 25 (Referer/UA, keine Cookies),
-32 (6-h-Cache, kein Hintergrund-Auffrischen), 37 (Signatur-/Paketprüfung, kein
-Überspringen), 40 (OK/Enter im Suchfeld, kein Entprellen), 42 (10-s-Countdown,
-kein Vorladen), 44 (Staffeln sortieren, kein Dub/Sub-Falten). Der Rest ist offen.
+Von den Ideen 1–49 sind bereits umgesetzt oder angefangen: 5 (Hoster-Schleife und
+„Andere Quelle versuchen“, aber ohne Fehlerarten/Gedächtnis), 9 (umgesetzt:
+automatisch gesehen ab 94 %, manuell je Folge, Staffel und „bis hierher“), 11
+(Suchverlauf, keine gespeicherten Suchen), 12 (Reiter „Neue Folgen“, keine
+Gruppierung/Fehler/Meldungen), 15 (JSON-Sicherung; Zusammenführen und Einstellungen
+seit 0.9.7), 19 (Suchverlauf, keine lokalen Vorschläge), 24 (globale Suche führt
+zusammen, kein Umziehen), 25 (Referer/UA, keine Cookies), 32 (6-h-Cache, kein
+Hintergrund-Auffrischen), 37 (Signatur-/Paketprüfung, kein Überspringen), 40
+(OK/Enter im Suchfeld, kein Entprellen), 42 (10-s-Countdown, kein Vorladen), 44
+(Staffeln sortieren, kein Dub/Sub-Falten). Der Rest ist offen.
+
+## Stand 0.9.7 (17.12.2026)
+
+Umgesetzt: Abgleich-Punkt 8 (Sicherung zusammenführen, Einstellungen ohne
+geräteweites Layout mitsichern), Idee 9 (Folgen einzeln und Staffel als
+gesehen/ungesehen), Idee 30 (Nachtmodus für Ton), Idee 35 (Folgenblöcke bei
+langen Staffeln), Idee 44 (Staffelsortierung: nummerierte, benannte, Specials
+zuletzt). In Teilen umgesetzt: Idee 54 (fünf Größen, Kontur, Hintergrund,
+Position; keine Live-Vorschau und kein Versatz) und Idee 57 („Bis hierher
+gesehen“ über frühere Staffeln und die gewählte Folge; die 50/80/90-Marken im
+Player fehlen noch). Offen bleiben Downloads (21, 71) und der Rest der Liste.
+
+## Weitere eigene Idee (17.12.2026)
+
+71. **Downloads mit Auswahl**
+    Ergänzt Idee 21 (Offline-Downloads). Vor dem Download wählt man: einzelne
+    Folge oder Film, ganze Staffel, alle noch nicht gesehenen Folgen einer Staffel
+    oder die ganze Serie. Am Fire TV gelten Speicherplatz und Rechte als Grenze.
+    Noch nicht umgesetzt.

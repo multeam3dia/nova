@@ -45,6 +45,7 @@ import de.nova.player.data.LayoutMode
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.Profiles
 import de.nova.player.data.Settings
+import de.nova.player.data.SettingsChoices
 import de.nova.player.data.SettingsStore
 import de.nova.player.data.SubtitleOptions
 import de.nova.player.update.UpdateRelease
@@ -97,7 +98,7 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
         )
-        val tracks = listOf("Deutsch", "Untertitel", "Englisch")
+        val tracks = SettingsChoices.tracks
         val trackIndex = tracks.indexOfFirst { it.equals(settings.track, true) }.coerceAtLeast(0)
         ChipRow(tracks, trackIndex, onSelect = {
             scope.launch { store.setTrack(tracks[it]) }
@@ -107,7 +108,7 @@ fun SettingsScreen(
 
         SectionTitle("Untertitel")
         Text(
-            text = "Größe und Hintergrund der Untertitel im Player. " +
+            text = "Größe, Kontur, Hintergrund und Position der Untertitel im Player. " +
                 "Welche Untertitel es gibt, hängt vom Video ab.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -130,6 +131,29 @@ fun SettingsScreen(
             if (settings.subtitleBackground) 0 else 1,
             onSelect = { scope.launch { store.setSubtitleBackground(it == 0) } }
         )
+        Text(
+            text = "Kontur: Eine dunkle Linie um die Buchstaben hält sie auf hellen Szenen lesbar.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+        ChipRow(
+            SubtitleOptions.outlines,
+            if (settings.subtitleOutline) 0 else 1,
+            onSelect = { scope.launch { store.setSubtitleOutline(it == 0) } }
+        )
+        Text(
+            text = "Position: Unten wie gewohnt oder höher in der Mitte des Bildes.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+        val positionIndex = SubtitleOptions.positions
+            .indexOfFirst { it.equals(settings.subtitlePosition, true) }
+            .coerceAtLeast(0)
+        ChipRow(SubtitleOptions.positions, positionIndex, onSelect = {
+            scope.launch { store.setSubtitlePosition(SubtitleOptions.positions[it]) }
+        })
 
         Divider(Modifier.padding(vertical = 8.dp))
 
@@ -140,7 +164,7 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
         )
-        val hosters = listOf("VOE", "Filemoon", "Vidmoly", "Doodstream")
+        val hosters = SettingsChoices.hosters
         val hosterIndex = hosters.indexOfFirst { it.equals(settings.hoster, true) }.coerceAtLeast(0)
         ChipRow(hosters, hosterIndex, onSelect = {
             scope.launch { store.setHoster(hosters[it]) }
@@ -169,6 +193,20 @@ fun SettingsScreen(
         )
         ChipRow(autoplay, if (settings.autoplayNextSeason) 0 else 1, onSelect = {
             scope.launch { store.setAutoplayNextSeason(it == 0) }
+        })
+
+        Divider(Modifier.padding(vertical = 8.dp))
+
+        SectionTitle("Nachtmodus")
+        Text(
+            text = "Hebt leise Stimmen an und senkt laute Actionszenen ab. " +
+                "Gilt für die nächste Wiedergabe.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+        ChipRow(autoplay, if (settings.nightAudio) 0 else 1, onSelect = {
+            scope.launch { store.setNightAudio(it == 0) }
         })
 
         Divider(Modifier.padding(vertical = 8.dp))
@@ -328,8 +366,10 @@ fun SettingsScreen(
         SectionTitle("Sicherung")
         Text(
             text = "Erstellt eine Datei mit Favoritenliste und Fortschritt des Profils " +
-                "„${Profiles.label(settings.profile)}“. Beim Einlesen werden die " +
-                "Einträge der Datei zu diesem Profil hinzugefügt.",
+                "„${Profiles.label(settings.profile)}“ sowie den Einstellungen. Beim " +
+                "Einlesen werden die Einträge zusammengeführt: neuere Stände gewinnen, " +
+                "ältere bleiben draußen. Einstellungen aus der Datei ersetzen die " +
+                "vorhandenen Werte.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
@@ -367,7 +407,12 @@ fun SettingsScreen(
                         backupNote = "Die Datei ist keine gültige Sicherung."
                     } else {
                         val (progress, watchlist) = library.importBackup(backup)
-                        backupNote = "Übernommen: $progress Fortschritte und $watchlist Titel in der Favoritenliste."
+                        val applied = backup.settings?.let { store.applyBackup(it) } ?: 0
+                        val settingsNote = if (applied > 0) {
+                            " $applied Einstellungen übernommen."
+                        } else ""
+                        backupNote = "Übernommen: $progress Fortschritte und " +
+                            "$watchlist Titel in der Favoritenliste (neuere Stände).$settingsNote"
                     }
                 }
             }
@@ -380,7 +425,8 @@ fun SettingsScreen(
             FilledTonalButton(
                 onClick = {
                     val now = System.currentTimeMillis()
-                    pendingExport.value = library.exportBackup(now)
+                    pendingExport.value =
+                        library.exportBackup(now, BackupLogic.settingsOf(settings))
                     backupNote = null
                     runCatching { exportLauncher.launch(BackupLogic.fileName(now)) }
                         .onFailure {

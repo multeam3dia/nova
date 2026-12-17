@@ -6,12 +6,30 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** App settings that travel with a backup. A missing value keeps the local one. */
+@Serializable
+data class BackupSettings(
+    val track: String? = null,
+    val hoster: String? = null,
+    val autoplayNext: Boolean? = null,
+    val autoplayNextSeason: Boolean? = null,
+    val hideWatched: Boolean? = null,
+    val subtitleSize: String? = null,
+    val subtitleBackground: Boolean? = null,
+    val subtitleOutline: Boolean? = null,
+    val subtitlePosition: String? = null,
+    val nightAudio: Boolean? = null,
+    val newEpisodesCheck: String? = null,
+    val newEpisodesHours: Int? = null
+)
+
 @Serializable
 data class LibraryBackup(
     val format: Int,
     val exportedAt: Long = 0,
     val progress: List<ProgressEntry> = emptyList(),
-    val watchlist: List<WatchEntry> = emptyList()
+    val watchlist: List<WatchEntry> = emptyList(),
+    val settings: BackupSettings? = null
 )
 
 /** Reads and writes the backup file with watchlist and progress. */
@@ -28,16 +46,61 @@ object BackupLogic {
     fun encode(
         progress: Collection<ProgressEntry>,
         watchlist: Collection<WatchEntry>,
-        now: Long
+        now: Long,
+        settings: BackupSettings? = null
     ): String = json.encodeToString(
         LibraryBackup.serializer(),
         LibraryBackup(
             format = FORMAT,
             exportedAt = now,
             progress = progress.sortedBy { it.key },
-            watchlist = watchlist.sortedBy { it.url }
+            watchlist = watchlist.sortedBy { it.url },
+            settings = settings
         )
     )
+
+    /** The values of [settings] that a backup carries. */
+    fun settingsOf(settings: Settings): BackupSettings = BackupSettings(
+        track = settings.track,
+        hoster = settings.hoster,
+        autoplayNext = settings.autoplayNext,
+        autoplayNextSeason = settings.autoplayNextSeason,
+        hideWatched = settings.hideWatched,
+        subtitleSize = settings.subtitleSize,
+        subtitleBackground = settings.subtitleBackground,
+        subtitleOutline = settings.subtitleOutline,
+        subtitlePosition = settings.subtitlePosition,
+        nightAudio = settings.nightAudio,
+        newEpisodesCheck = settings.newEpisodesCheck,
+        newEpisodesHours = settings.newEpisodesHours
+    )
+
+    /**
+     * Progress entries from a backup that are new or newer than the local
+     * entry. An older or equal entry never replaces the local one.
+     */
+    fun mergeProgress(
+        local: Map<String, ProgressEntry>,
+        incoming: Collection<ProgressEntry>
+    ): List<ProgressEntry> = incoming
+        .groupBy { it.key }
+        .mapNotNull { (key, entries) ->
+            val best = entries.maxByOrNull { it.updatedAt } ?: return@mapNotNull null
+            val old = local[key]
+            if (old == null || best.updatedAt > old.updatedAt) best else null
+        }
+
+    /** Watchlist entries from a backup that are new or newer than the local one. */
+    fun mergeWatchlist(
+        local: Map<String, WatchEntry>,
+        incoming: Collection<WatchEntry>
+    ): List<WatchEntry> = incoming
+        .groupBy { it.url }
+        .mapNotNull { (url, entries) ->
+            val best = entries.maxByOrNull { it.addedAt } ?: return@mapNotNull null
+            val old = local[url]
+            if (old == null || best.addedAt > old.addedAt) best else null
+        }
 
     /**
      * Reads a backup file. Entries without a link or title are dropped. The old

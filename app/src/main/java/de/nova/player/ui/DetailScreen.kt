@@ -22,7 +22,10 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -39,9 +42,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -60,7 +67,10 @@ import de.nova.player.data.ProgressEntry
 import de.nova.player.data.Settings
 import de.nova.player.data.SettingsStore
 import de.nova.player.data.WatchEntry
+import de.nova.player.data.WatchLogic
 import de.nova.player.source.Sources
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -83,6 +93,14 @@ fun DetailScreen(
     var seasonIndex by remember(url) { mutableStateOf<Int?>(null) }
     var attempt by remember(url) { mutableStateOf(0) }
     var episodeAttempt by remember(url) { mutableStateOf(0) }
+    // The chosen block of a long season list, the row that takes the focus
+    // after a watched row disappears, and the focus back on the controls.
+    var pickedBlock by remember(url, seasonIndex) { mutableStateOf<Int?>(null) }
+    var restoreEpisode by remember(url) { mutableStateOf<String?>(null) }
+    var controlsFocus by remember(url) { mutableStateOf(0) }
+    // Loading earlier seasons for "Bis hierher" can take a moment.
+    var markBusy by remember(url) { mutableStateOf(false) }
+    var markNote by remember(url) { mutableStateOf<String?>(null) }
     val progress by library.progress.collectAsState()
     val settings by settingsStore.flow.collectAsState(initial = Settings())
     val scope = rememberCoroutineScope()
@@ -108,10 +126,18 @@ fun DetailScreen(
     }
 
     val loaded = (details as? Load.Ok)?.value
-    // The last started episode or film of this title, if it is not finished.
-    val resume = loaded?.let { d ->
-        lastProgressFor(d, progress)?.takeIf {
-            it.positionMs >= LibraryLogic.MIN_PROGRESS_MS && !it.finished
+    // The newest unfinished episode or film of this title.
+    val resume = loaded?.let { d -> WatchLogic.resumeEntry(d, progress) }
+
+    LaunchedEffect(seasonIndex) {
+        markNote = null
+        restoreEpisode = null
+    }
+    // An error note goes away by itself so it does not cover the list forever.
+    LaunchedEffect(markNote) {
+        if (markNote != null) {
+            delay(5000)
+            markNote = null
         }
     }
 
@@ -178,7 +204,22 @@ fun DetailScreen(
                         scope.launch { listState.scrollToItem(0) }
                     }
                 }
-                LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                // When marking leaves no episode row, the controls must be in
+                // the list again before they can take the focus.
+                LaunchedEffect(controlsFocus) {
+                    if (controlsFocus > 0) {
+                        val controlsIndex = if (!d.single && d.seasons.isNotEmpty()) 2 else 1
+                        try {
+                            listState.animateScrollToItem(controlsIndex)
+                        } catch (t: CancellationException) {
+                            throw t
+                        } catch (_: Throwable) {
+                            // A scroll that cannot run must not break the screen.
+                        }
+                    }
+                }
+                Box(Modifier.fillMaxSize()) {
+                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                     item(key = "header") {
                         Header(d, posterFallback, library, resume, onPlay, onFocus = toTop)
                     }
@@ -223,6 +264,108 @@ fun DetailScreen(
                         }
                         is Load.Ok -> {
                             val list = e.value
+                            val blocks = LibraryLogic.episodeBlocks(list)
+                            val defaultBlock = LibraryLogic.blockIndexFor(list, progress)
+                            val activeBlock = (pickedBlock ?: defaultBlock)
+                                .coerceIn(0, (blocks.size - 1).coerceAtLeast(0))
+                            val block = blocks.getOrNull(activeBlock)
+                            val inBlock = if (block != null && !d.single) {
+                                list.subList(block.start, block.end)
+                            } else list
+                            val seasonAllWatched = LibraryLogic.allWatched(list, progress)
+                            val shown = when {
+                                d.single -> list
+                                settings.hideWatched -> LibraryLogic.unwatched(inBlock, progress)
+                                else -> inBlock
+                            }
+                            // When a watched row leaves the list, the next row in
+                            // the block takes the focus. If none is left, the
+                            // controls take it.
+                            val focusAfterRemoval: (Episode, List<Episode>) -> Unit = { target, removed ->
+                                if (!d.single && settings.hideWatched) {
+                                    val index = shown.indexOfFirst { it.url == target.url }
+                                    val next = shown.drop(index + 1)
+                                        .firstOrNull { candidate ->
+                                            removed.none { it.url == candidate.url }
+                                        }
+                                    if (next != null) {
+                                        restoreEpisode = next.url
+                                    } else {
+                                        controlsFocus += 1
+                                    }
+                                }
+                            }
+                            val markWatched: (Episode) -> Unit = { episode ->
+                                if (!markBusy) {
+                                    markNote = null
+                                    val entry = progress[episode.url]
+                                    if (entry?.finished == true) {
+                                        library.removeProgress(episode.url)
+                                    } else {
+                                        focusAfterRemoval(episode, listOf(episode))
+                                        scope.launch {
+                                            library.saveProgress(
+                                                WatchLogic.watchedEntries(
+                                                    d, listOf(episode), library.progress.value,
+                                                    System.currentTimeMillis()
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            val markUpTo: (Episode) -> Unit = { target ->
+                                if (!markBusy) {
+                                    markBusy = true
+                                    markNote = null
+                                    scope.launch {
+                                        try {
+                                            val earlier = WatchLogic.earlierEpisodes(
+                                                d.seasons, seasonIndex ?: 0, cache
+                                            ) { seasonUrl -> source.episodes(seasonUrl) }
+                                            if (earlier == null) {
+                                                markNote = "Frühere Staffeln konnten nicht " +
+                                                    "geladen werden. Bitte nochmal versuchen."
+                                            } else {
+                                                val upToCurrent =
+                                                    LibraryLogic.episodesUpTo(list, target)
+                                                val all = earlier + upToCurrent
+                                                val current = library.progress.value
+                                                if (LibraryLogic.allWatched(all, current)) {
+                                                    library.removeProgress(all.map { it.url })
+                                                } else {
+                                                    focusAfterRemoval(target, upToCurrent)
+                                                    library.saveProgress(
+                                                        WatchLogic.watchedEntries(
+                                                            d, all, current,
+                                                            System.currentTimeMillis()
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        } finally {
+                                            markBusy = false
+                                        }
+                                    }
+                                }
+                            }
+                            val toggleSeason: () -> Unit = {
+                                if (!markBusy) {
+                                    markNote = null
+                                    if (seasonAllWatched) {
+                                        library.removeProgress(list.map { it.url })
+                                    } else {
+                                        scope.launch {
+                                            library.saveProgress(
+                                                WatchLogic.watchedEntries(
+                                                    d, list, library.progress.value,
+                                                    System.currentTimeMillis()
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             if (!d.single && list.isNotEmpty()) {
                                 val watched = LibraryLogic.watchedCount(list, progress)
                                 val next = LibraryLogic.nextUnwatched(list, progress)
@@ -232,24 +375,36 @@ fun DetailScreen(
                                         total = list.size,
                                         next = next,
                                         hideWatched = settings.hideWatched,
+                                        allWatched = seasonAllWatched,
+                                        focusTrigger = controlsFocus,
                                         onToggleHide = {
                                             scope.launch {
                                                 settingsStore.setHideWatched(!settings.hideWatched)
                                             }
                                         },
+                                        onToggleSeason = toggleSeason,
                                         onPlay = { onPlay(d, it) }
                                     )
                                 }
-                            }
-                            val shown = when {
-                                d.single -> list
-                                settings.hideWatched -> LibraryLogic.unwatched(list, progress)
-                                else -> list
+                                if (blocks.size > 1) {
+                                    item(key = "episode-blocks") {
+                                        ChipRow(
+                                            labels = blocks.map { it.label },
+                                            selected = activeBlock,
+                                            onSelect = {
+                                                pickedBlock = it
+                                                restoreEpisode = null
+                                            },
+                                            markSelected = true
+                                        )
+                                    }
+                                }
                             }
                             if (!d.single && list.isNotEmpty() && shown.isEmpty()) {
                                 item(key = "all-watched") {
                                     Text(
-                                        text = "Alle Folgen gesehen.",
+                                        text = if (seasonAllWatched) "Alle Folgen gesehen."
+                                        else "In diesem Bereich sind alle Folgen gesehen.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
@@ -263,12 +418,38 @@ fun DetailScreen(
                                     progress = entry?.takeIf { !it.finished }
                                         ?.percent?.takeIf { it > 0f },
                                     watched = entry?.finished == true,
-                                    onClick = { onPlay(d, episode) }
+                                    showUpTo = !d.single,
+                                    restoreFocus = restoreEpisode == episode.url,
+                                    onRestored = { restoreEpisode = null },
+                                    onClick = { onPlay(d, episode) },
+                                    onToggleWatched = { markWatched(episode) },
+                                    onWatchUpTo = { markUpTo(episode) }
                                 )
                             }
                         }
                     }
                     item(key = "bottom-space") { Spacer(Modifier.height(24.dp)) }
+                    }
+                    // Busy and error notes stay visible at any scroll position.
+                    if (markBusy || markNote != null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(16.dp)
+                                .background(
+                                    MaterialTheme.colorScheme.surfaceVariant,
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = if (markBusy) "Wird markiert …" else markNote.orEmpty(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (markBusy) MaterialTheme.colorScheme.onSurfaceVariant
+                                else MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -441,9 +622,19 @@ private fun EpisodeControls(
     total: Int,
     next: Episode?,
     hideWatched: Boolean,
+    allWatched: Boolean,
+    focusTrigger: Int = 0,
     onToggleHide: () -> Unit,
+    onToggleSeason: () -> Unit,
     onPlay: (Episode) -> Unit
 ) {
+    val buttonFocus = remember { FocusRequester() }
+    LaunchedEffect(focusTrigger) {
+        if (focusTrigger > 0) {
+            withFrameNanos { }
+            runCatching { buttonFocus.requestFocus() }
+        }
+    }
     Column(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -488,6 +679,21 @@ private fun EpisodeControls(
                 }
             }
         }
+        Row(modifier = Modifier.padding(top = 6.dp)) {
+            FilledTonalButton(
+                onClick = onToggleSeason,
+                modifier = Modifier
+                    .focusRequester(buttonFocus)
+                    .focusRing(RoundedCornerShape(24.dp))
+            ) {
+                Icon(
+                    if (allWatched) Icons.Filled.CheckCircle else Icons.Filled.DoneAll,
+                    contentDescription = null
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(if (allWatched) "Staffel als ungesehen" else "Staffel als gesehen")
+            }
+        }
     }
 }
 
@@ -496,44 +702,93 @@ private fun EpisodeRow(
     episode: Episode,
     progress: Float?,
     watched: Boolean = false,
-    onClick: () -> Unit
+    showUpTo: Boolean = true,
+    restoreFocus: Boolean = false,
+    onRestored: () -> Unit = {},
+    onClick: () -> Unit,
+    onToggleWatched: () -> Unit,
+    onWatchUpTo: () -> Unit
 ) {
+    val rowFocus = remember { FocusRequester() }
+    val watchFocus = remember { FocusRequester() }
+    val upToFocus = remember { FocusRequester() }
+    LaunchedEffect(restoreFocus) {
+        if (restoreFocus) {
+            withFrameNanos { }
+            runCatching { rowFocus.requestFocus() }
+            onRestored()
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .focusRing(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(end = 6.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = if (episode.isMovie) "Film" else "E${episode.number}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(46.dp)
-            )
-            Text(
-                text = episode.title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            if (watched) {
-                Icon(
-                    Icons.Filled.Check,
-                    contentDescription = "Gesehen",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRing(RoundedCornerShape(8.dp))
+                    .focusRequester(rowFocus)
+                    .focusProperties { right = watchFocus }
+                    .clickable(onClick = onClick)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (episode.isMovie) "Film" else "E${episode.number}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.width(46.dp)
                 )
-            } else {
-                Icon(
-                    Icons.Default.PlayArrow,
-                    contentDescription = "Abspielen",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
+                Text(
+                    text = episode.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+            }
+            // Two separate targets for the remote: watched on/off and all
+            // episodes up to this one.
+            IconButton(
+                onClick = onToggleWatched,
+                modifier = Modifier
+                    .focusRing(CircleShape)
+                    .focusRequester(watchFocus)
+                    .focusProperties {
+                        left = rowFocus
+                        if (showUpTo) right = upToFocus
+                    }
+            ) {
+                Icon(
+                    if (watched) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
+                    contentDescription = if (watched) "Als ungesehen markieren"
+                    else "Als gesehen markieren",
+                    tint = if (watched) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            if (showUpTo) {
+                IconButton(
+                    onClick = onWatchUpTo,
+                    modifier = Modifier
+                        .focusRing(CircleShape)
+                        .focusRequester(upToFocus)
+                        .focusProperties { left = watchFocus }
+                ) {
+                    Icon(
+                        Icons.Filled.DoneAll,
+                        contentDescription = "Bis hierher gesehen",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
             }
         }
         if (progress != null) {
@@ -541,7 +796,7 @@ private fun EpisodeRow(
                 progress = { progress },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp)
+                    .padding(start = 14.dp, end = 14.dp, top = 6.dp)
                     .height(3.dp),
                 color = MaterialTheme.colorScheme.primary
             )
@@ -553,15 +808,6 @@ private fun EpisodeRow(
  * The season of the last watched episode, else season 1. "Filme" never wins:
  * the user picks the films by hand.
  */
-/** The newest progress entry that belongs to this title. */
-private fun lastProgressFor(d: Details, progress: Map<String, ProgressEntry>): ProgressEntry? {
-    val prefix = d.url.trimEnd('/') + "/"
-    return progress.values
-        .filter { it.kind == d.kind.name }
-        .filter { it.showTitle == d.title || it.url == d.url || it.url.startsWith(prefix) }
-        .maxByOrNull { it.updatedAt }
-}
-
 private fun resumeLabel(d: Details, entry: ProgressEntry): String {
     if (d.single) return "Weiterspielen"
     val parts = listOfNotNull(
@@ -573,7 +819,7 @@ private fun resumeLabel(d: Details, entry: ProgressEntry): String {
 
 private fun startSeasonIndex(d: Details, progress: Map<String, ProgressEntry>): Int {
     if (d.seasons.isEmpty()) return 0
-    val watched = lastProgressFor(d, progress)?.season
+    val watched = WatchLogic.lastPlayedSeason(d, progress)
     if (watched != null && watched > 0) {
         val index = d.seasons.indexOfFirst { it.number == watched }
         if (index >= 0) return index

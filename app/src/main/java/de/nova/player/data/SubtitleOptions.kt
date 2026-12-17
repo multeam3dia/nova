@@ -4,12 +4,21 @@ package de.nova.player.data
 object SubtitleOptions {
 
     const val DEFAULT = "Normal"
-    val sizes = listOf("Klein", "Normal", "Groß")
+    const val DEFAULT_POSITION = "Unten"
+    val sizes = listOf("Sehr klein", "Klein", "Normal", "Groß", "Sehr groß")
     val backgrounds = listOf("An", "Aus")
+    val outlines = listOf("An", "Aus")
+    val positions = listOf("Unten", "Mitte")
 
     fun sizeSp(name: String): Float = when (name) {
+        "Sehr klein" -> 14f
         "Klein" -> 18f
+        "Normal" -> 24f
         "Groß" -> 30f
+        "Sehr groß" -> 38f
         else -> 24f
     }
+
+    /** Bottom padding of the subtitle view: a little room or lifted to the middle. */
+    fun bottomPadding(name: String): Float = if (name == "Mitte") 0.35f else 0.08f
 }

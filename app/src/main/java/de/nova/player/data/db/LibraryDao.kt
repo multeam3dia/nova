@@ -32,6 +32,9 @@ interface LibraryDao {
     @Query("DELETE FROM progress WHERE profile = :profile AND episode_key = :episodeKey")
     suspend fun deleteProgress(profile: String, episodeKey: String)
 
+    @Query("DELETE FROM progress WHERE profile = :profile AND episode_key IN (:keys)")
+    suspend fun deleteProgress(profile: String, keys: List<String>)
+
     @Query("DELETE FROM watchlist WHERE profile = :profile AND url = :url")
     suspend fun deleteWatch(profile: String, url: String)
 

@@ -6,6 +6,9 @@ import java.text.Collator
 import java.text.Normalizer
 import java.util.Locale
 
+/** One block of an episode list, [start] inclusive and [end] exclusive. */
+data class EpisodeBlock(val start: Int, val end: Int, val label: String)
+
 /** Pure list helpers for the library screen. A unit test can check them. */
 object LibraryLogic {
 
@@ -17,6 +20,12 @@ object LibraryLogic {
 
     /** The home screen row shows the same number as the section in "Meine Liste". */
     const val HOME_CONTINUE_LIMIT = 30
+
+    /** Episodes per block in a long season list. */
+    const val EPISODE_BLOCK_SIZE = 20
+
+    /** A season with more episodes than this is split into blocks. */
+    const val EPISODE_BLOCK_THRESHOLD = 30
 
     /** Every started episode or film, newest first. */
     fun started(progress: Map<String, ProgressEntry>): List<ProgressEntry> =
@@ -117,6 +126,48 @@ object LibraryLogic {
     /** The first episode of a season that is not finished, or null when all are done. */
     fun nextUnwatched(episodes: List<Episode>, progress: Map<String, ProgressEntry>): Episode? =
         episodes.firstOrNull { progress[it.url]?.finished != true }
+
+    /** True when every episode of the list is marked or played as watched. */
+    fun allWatched(episodes: List<Episode>, progress: Map<String, ProgressEntry>): Boolean =
+        episodes.isNotEmpty() && episodes.all { progress[it.url]?.finished == true }
+
+    /**
+     * Blocks for a long season list, e.g. "1–20", "21–40". A short list stays
+     * one single block.
+     */
+    fun episodeBlocks(episodes: List<Episode>): List<EpisodeBlock> {
+        if (episodes.isEmpty()) return emptyList()
+        if (episodes.size <= EPISODE_BLOCK_THRESHOLD) {
+            return listOf(EpisodeBlock(0, episodes.size, blockLabel(episodes, 0, episodes.size)))
+        }
+        return (episodes.indices step EPISODE_BLOCK_SIZE).map { start ->
+            val end = (start + EPISODE_BLOCK_SIZE).coerceAtMost(episodes.size)
+            EpisodeBlock(start, end, blockLabel(episodes, start, end))
+        }
+    }
+
+    /** The block with the newest progress entry, else the first block. */
+    fun blockIndexFor(episodes: List<Episode>, progress: Map<String, ProgressEntry>): Int {
+        if (episodes.isEmpty()) return 0
+        val newest = episodes.indices
+            .filter { progress[episodes[it].url] != null }
+            .maxByOrNull { progress[episodes[it].url]?.updatedAt ?: 0L }
+            ?: return 0
+        return newest / EPISODE_BLOCK_SIZE
+    }
+
+    /** Every episode from the start of the list up to and including [target]. */
+    fun episodesUpTo(episodes: List<Episode>, target: Episode): List<Episode> {
+        val index = episodes.indexOfFirst { it.url == target.url }
+        if (index >= 0) return episodes.take(index + 1)
+        return episodes.filter { it.number <= target.number }
+    }
+
+    private fun blockLabel(episodes: List<Episode>, start: Int, end: Int): String {
+        val first = episodes.getOrNull(start)?.number?.takeIf { it > 0 } ?: (start + 1)
+        val last = episodes.getOrNull(end - 1)?.number?.takeIf { it > 0 } ?: end
+        return if (first == last) "$first" else "$first–$last"
+    }
 
     /**
      * First letter of a title for the A–Z bar. "0-9" covers digits and symbols.

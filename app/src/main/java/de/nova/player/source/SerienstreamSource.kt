@@ -11,6 +11,7 @@ import de.nova.player.core.PopularRow
 import de.nova.player.core.Season
 import de.nova.player.core.SourceId
 import de.nova.player.core.Stream
+import de.nova.player.data.SeasonOrder
 import de.nova.player.stream.Extractors
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -112,7 +113,7 @@ class SerienstreamSource : ContentSource {
             year = year,
             genres = genres,
             rating = fsk?.let { if (it == "NA") null else "FSK $it" },
-            seasons = seasons.values.sortedBy { it.number ?: 0 }
+            seasons = SeasonOrder.sort(seasons.values)
         )
     }
 

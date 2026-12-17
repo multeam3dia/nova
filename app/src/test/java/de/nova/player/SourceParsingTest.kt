@@ -99,8 +99,9 @@ class SourceParsingTest {
             details.poster?.contains("/media/images/channel/") == true
         )
         assertTrue("no seasons", details.seasons.isNotEmpty())
-        // Season 0 is the film list and comes first under the name "Filme".
-        assertEquals("Filme", details.seasons.first().label)
+        // Numbered seasons come first, the film list "Filme" comes last.
+        assertEquals("Staffel 1", details.seasons.first().label)
+        assertEquals("Filme", details.seasons.last().label)
 
         val season = details.seasons.first { it.number == 1 }
         val episodes = source.episodes(season.url)

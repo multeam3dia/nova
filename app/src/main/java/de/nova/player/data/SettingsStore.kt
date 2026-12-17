@@ -19,6 +19,9 @@ data class Settings(
     val hideWatched: Boolean = false,
     val subtitleSize: String = SubtitleOptions.DEFAULT,
     val subtitleBackground: Boolean = true,
+    val subtitleOutline: Boolean = true,
+    val subtitlePosition: String = SubtitleOptions.DEFAULT_POSITION,
+    val nightAudio: Boolean = false,
     val profile: String = LibraryStore.DEFAULT_PROFILE,
     val profiles: List<String> = listOf(LibraryStore.DEFAULT_PROFILE),
     val updateRepo: String = "multeam3dia/nova",
@@ -31,6 +34,12 @@ data class Settings(
     val newEpisodesHours: Int = CheckInterval.DEFAULT_HOURS
 )
 
+/** Values the settings screen offers and a backup may restore. */
+object SettingsChoices {
+    val tracks = listOf("Deutsch", "Untertitel", "Englisch")
+    val hosters = listOf("VOE", "Filemoon", "Vidmoly", "Doodstream")
+}
+
 class SettingsStore(private val context: Context) {
 
     private val keyTrack = stringPreferencesKey("track")
@@ -40,6 +49,9 @@ class SettingsStore(private val context: Context) {
     private val keyHideWatched = booleanPreferencesKey("hide_watched")
     private val keySubtitleSize = stringPreferencesKey("subtitle_size")
     private val keySubtitleBackground = booleanPreferencesKey("subtitle_background")
+    private val keySubtitleOutline = booleanPreferencesKey("subtitle_outline")
+    private val keySubtitlePosition = stringPreferencesKey("subtitle_position")
+    private val keyNightAudio = booleanPreferencesKey("night_audio")
     private val keyProfile = stringPreferencesKey("profile")
     private val keyProfiles = stringPreferencesKey("profiles")
     private val keyRepo = stringPreferencesKey("update_repo")
@@ -53,14 +65,19 @@ class SettingsStore(private val context: Context) {
     val flow: Flow<Settings> = context.dataStore.data.map { prefs ->
         val profiles = Profiles.decode(prefs[keyProfiles])
         Settings(
-            track = prefs[keyTrack] ?: "Deutsch",
-            hoster = prefs[keyHoster] ?: "VOE",
+            track = prefs[keyTrack]?.takeIf { it in SettingsChoices.tracks } ?: "Deutsch",
+            hoster = prefs[keyHoster]?.takeIf { it in SettingsChoices.hosters } ?: "VOE",
             autoplayNext = prefs[keyAutoplay] ?: true,
             autoplayNextSeason = prefs[keyAutoplaySeason] ?: true,
             hideWatched = prefs[keyHideWatched] ?: false,
             subtitleSize = prefs[keySubtitleSize]
                 ?.takeIf { it in SubtitleOptions.sizes } ?: SubtitleOptions.DEFAULT,
             subtitleBackground = prefs[keySubtitleBackground] ?: true,
+            subtitleOutline = prefs[keySubtitleOutline] ?: true,
+            subtitlePosition = prefs[keySubtitlePosition]
+                ?.takeIf { it in SubtitleOptions.positions }
+                ?: SubtitleOptions.DEFAULT_POSITION,
+            nightAudio = prefs[keyNightAudio] ?: false,
             profile = prefs[keyProfile]?.takeIf { it in profiles }
                 ?: LibraryStore.DEFAULT_PROFILE,
             profiles = profiles,
@@ -105,6 +122,82 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setSubtitleBackground(value: Boolean) {
         context.dataStore.edit { it[keySubtitleBackground] = value }
+    }
+
+    suspend fun setSubtitleOutline(value: Boolean) {
+        context.dataStore.edit { it[keySubtitleOutline] = value }
+    }
+
+    suspend fun setSubtitlePosition(value: String) {
+        if (value !in SubtitleOptions.positions) return
+        context.dataStore.edit { it[keySubtitlePosition] = value }
+    }
+
+    suspend fun setNightAudio(value: Boolean) {
+        context.dataStore.edit { it[keyNightAudio] = value }
+    }
+
+    /**
+     * Takes over the settings of a backup file. Only values that are present
+     * and valid are written; everything else stays as it is. Returns how many
+     * settings were taken over.
+     */
+    suspend fun applyBackup(backup: BackupSettings): Int {
+        var applied = 0
+        context.dataStore.edit { prefs ->
+            applied = 0
+            backup.track?.trim()?.takeIf { it in SettingsChoices.tracks }?.let {
+                prefs[keyTrack] = it
+                applied++
+            }
+            backup.hoster?.trim()?.takeIf { it in SettingsChoices.hosters }?.let {
+                prefs[keyHoster] = it
+                applied++
+            }
+            backup.autoplayNext?.let {
+                prefs[keyAutoplay] = it
+                applied++
+            }
+            backup.autoplayNextSeason?.let {
+                prefs[keyAutoplaySeason] = it
+                applied++
+            }
+            backup.hideWatched?.let {
+                prefs[keyHideWatched] = it
+                applied++
+            }
+            backup.subtitleSize?.takeIf { it in SubtitleOptions.sizes }?.let {
+                prefs[keySubtitleSize] = it
+                applied++
+            }
+            backup.subtitleBackground?.let {
+                prefs[keySubtitleBackground] = it
+                applied++
+            }
+            backup.subtitleOutline?.let {
+                prefs[keySubtitleOutline] = it
+                applied++
+            }
+            backup.subtitlePosition?.takeIf { it in SubtitleOptions.positions }?.let {
+                prefs[keySubtitlePosition] = it
+                applied++
+            }
+            backup.nightAudio?.let {
+                prefs[keyNightAudio] = it
+                applied++
+            }
+            backup.newEpisodesCheck?.let { raw ->
+                CheckMode.entries.firstOrNull { it.name == raw }?.let {
+                    prefs[keyCheck] = it.name
+                    applied++
+                }
+            }
+            backup.newEpisodesHours?.let {
+                prefs[keyCheckHours] = CheckInterval.clamp(it)
+                applied++
+            }
+        }
+        return applied
     }
 
     /** Switches to an existing profile. An unknown name is ignored. */

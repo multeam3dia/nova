@@ -11,6 +11,7 @@ import de.nova.player.core.PopularRow
 import de.nova.player.core.Season
 import de.nova.player.core.SourceId
 import de.nova.player.core.Stream
+import de.nova.player.data.SeasonOrder
 import de.nova.player.stream.Extractors
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -126,10 +127,8 @@ class AniworldSource : ContentSource {
             year = year,
             genres = genres,
             rating = doc.selectFirst("meta[itemprop=ratingValue]")?.attr("content"),
-            // "Filme" comes first, then the seasons in order.
-            seasons = seasons.values.sortedWith(
-                compareBy<Season>({ it.number != null }, { it.number ?: 0 })
-            )
+            // Numbered seasons first, then named seasons, films last.
+            seasons = SeasonOrder.sort(seasons.values)
         )
     }
 

@@ -1,0 +1,121 @@
+package de.nova.player.data
+
+import de.nova.player.core.Details
+import de.nova.player.core.Episode
+import de.nova.player.core.Season
+import kotlinx.coroutines.CancellationException
+
+/** Pure helpers for marking episodes as watched and for resuming a title. */
+object WatchLogic {
+
+    /**
+     * Duration of a progress entry that was only marked as watched, not played.
+     * No real video is 1 ms long, so such an entry is easy to tell apart. An
+     * old app version also sees it as finished (position > 94 % of duration).
+     */
+    const val MANUAL_DURATION_MS = 1L
+
+    /** True when the entry was only marked as watched, not played. */
+    fun isManualWatch(entry: ProgressEntry): Boolean =
+        entry.durationMs == MANUAL_DURATION_MS && entry.positionMs == MANUAL_DURATION_MS
+
+    /** A complete progress entry for an episode or film the user marked as watched. */
+    fun watchedEntry(
+        details: Details,
+        episode: Episode,
+        existing: ProgressEntry?,
+        now: Long
+    ): ProgressEntry = ProgressEntry(
+        key = episode.url,
+        title = episode.title,
+        showTitle = details.title,
+        url = episode.url,
+        source = details.source.name,
+        kind = details.kind.name,
+        poster = details.poster ?: existing?.poster,
+        season = episode.season,
+        number = episode.number,
+        positionMs = MANUAL_DURATION_MS,
+        durationMs = MANUAL_DURATION_MS,
+        updatedAt = now
+    )
+
+    /** The entries to save when [episodes] become watched. Finished ones stay as they are. */
+    fun watchedEntries(
+        details: Details,
+        episodes: List<Episode>,
+        progress: Map<String, ProgressEntry>,
+        now: Long
+    ): List<ProgressEntry> = episodes.mapNotNull { episode ->
+        val old = progress[episode.url]
+        if (old?.finished == true) null else watchedEntry(details, episode, old, now)
+    }
+
+    /** Every progress entry that belongs to this title. */
+    fun entriesFor(details: Details, progress: Map<String, ProgressEntry>): List<ProgressEntry> {
+        val prefix = details.url.trimEnd('/') + "/"
+        return progress.values
+            .filter { it.kind == details.kind.name }
+            .filter {
+                it.showTitle == details.title || it.url == details.url ||
+                    it.url.startsWith(prefix)
+            }
+    }
+
+    /**
+     * The episode to continue: the newest unfinished entry with enough
+     * progress. An episode marked watched by hand never hides a real resume.
+     */
+    fun resumeEntry(details: Details, progress: Map<String, ProgressEntry>): ProgressEntry? =
+        entriesFor(details, progress)
+            .filter {
+                it.positionMs >= LibraryLogic.MIN_PROGRESS_MS && !it.finished &&
+                    !isManualWatch(it)
+            }
+            .maxByOrNull { it.updatedAt }
+
+    /**
+     * The season of the last played episode. A hand-marked episode counts only
+     * when nothing was played yet, so marking an old episode does not move the
+     * detail screen back to that season.
+     */
+    fun lastPlayedSeason(details: Details, progress: Map<String, ProgressEntry>): Int? {
+        val entries = entriesFor(details, progress)
+        val played = entries.filter { !isManualWatch(it) }
+        return (played.maxByOrNull { it.updatedAt } ?: entries.maxByOrNull { it.updatedAt })?.season
+    }
+
+    /**
+     * Episodes of all seasons before [seasonIndex], for "Bis hierher gesehen".
+     * Uses the cache first and loads a missing season with [fetch]. Returns
+     * null when a season cannot be read, so nothing is marked by half.
+     */
+    suspend fun earlierEpisodes(
+        seasons: List<Season>,
+        seasonIndex: Int,
+        cache: ContentCache,
+        fetch: suspend (String) -> List<Episode>
+    ): List<Episode>? {
+        val out = ArrayList<Episode>()
+        for (season in seasons.take(seasonIndex.coerceAtLeast(0))) {
+            val episodes = cache.episodes(season.url) ?: run {
+                val fetched = try {
+                    fetch(season.url)
+                } catch (t: CancellationException) {
+                    throw t
+                } catch (t: Throwable) {
+                    Diagnose.record("Folgen", t)
+                    null
+                }
+                if (fetched != null) {
+                    cache.putEpisodes(season.url, fetched)
+                    fetched
+                } else {
+                    cache.savedEpisodes(season.url)
+                }
+            } ?: return null
+            out.addAll(episodes)
+        }
+        return out
+    }
+}
