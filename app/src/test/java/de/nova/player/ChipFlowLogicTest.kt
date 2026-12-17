@@ -46,6 +46,14 @@ class ChipFlowLogicTest {
     @Test
     fun collapsedKeepsSelectedChipVisible() {
         val widths = List(8) { 45 } + 40
+        val collapsed = ChipFlowLogic.visibleOrder(
+            widths = widths,
+            gapX = gap,
+            maxWidth = width,
+            selected = 0,
+            toggleIndex = 8,
+            expanded = false
+        )
         val order = ChipFlowLogic.visibleOrder(
             widths = widths,
             gapX = gap,
@@ -56,8 +64,12 @@ class ChipFlowLogicTest {
         )
         val rows = ChipFlowLogic.rows(widths, order, gap, width)
         assertTrue(rows.size <= 2)
-        assertTrue(6 in order)
         assertEquals(8, order.last())
+        // The last chip before the toggle makes room and moves into the hidden list.
+        val lastVisible = collapsed[collapsed.lastIndex - 1]
+        assertEquals(lastVisible, 2)
+        assertEquals(listOf(0, 1, 6, 8), order)
+        assertTrue(lastVisible !in order)
     }
 
     @Test

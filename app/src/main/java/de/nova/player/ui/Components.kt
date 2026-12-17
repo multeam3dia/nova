@@ -20,19 +20,27 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +49,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
@@ -54,6 +63,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import de.nova.player.core.Card
+import kotlinx.coroutines.flow.filter
 
 /** Result of one network call, shown by every screen. */
 sealed interface Load<out T> {
@@ -82,12 +92,19 @@ fun PosterCard(
     focusRequester: FocusRequester? = null,
     /** A small label on the cover tells a film from a series and an anime. */
     showKind: Boolean = false,
+    /** Called when the cover takes the focus, e.g. to collapse the genre bar. */
+    onFocus: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isTv = LocalIsTv.current
     Column(
         modifier = modifier
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .then(
+                if (onFocus != null) {
+                    Modifier.onFocusChanged { if (it.isFocused) onFocus() }
+                } else Modifier
+            )
             .focusRing(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(if (isTv) CARD_PADDING_TV else CARD_PADDING_PHONE)
@@ -147,7 +164,9 @@ fun PosterGrid(
     /** New results take the focus, so a remote never loses it. */
     focusFirst: Boolean = false,
     /** Shows the kind (Film, Serie, Anime) on every cover. */
-    showKind: Boolean = false
+    showKind: Boolean = false,
+    /** Called when a cover takes the focus. */
+    onItemFocus: (() -> Unit)? = null
 ) {
     val isTv = LocalIsTv.current
     val textDensity = LocalDensity.current
@@ -169,6 +188,18 @@ fun PosterGrid(
     val firstFocus = remember { FocusRequester() }
     // A title twice in one list would break the keys of the items.
     val items = remember(cards) { cards.distinctBy { it.url } }
+    val gridState = rememberLazyGridState()
+    val itemFocusCallback = rememberUpdatedState(onItemFocus)
+    // A touch user scrolls down to the covers instead of moving the focus.
+    LaunchedEffect(gridState, onItemFocus != null) {
+        if (onItemFocus == null) return@LaunchedEffect
+        snapshotFlow {
+            gridState.isScrollInProgress &&
+                (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0)
+        }
+            .filter { it }
+            .collect { itemFocusCallback.value?.invoke() }
+    }
 
     LaunchedEffect(focusFirst, items.isEmpty()) {
         if (focusFirst && items.isNotEmpty()) {
@@ -193,6 +224,7 @@ fun PosterGrid(
             ((maxHeight - reserve) * 0.7f).coerceAtLeast(96.dp)
         } else null
         LazyVerticalGrid(
+            state = gridState,
             modifier = Modifier.fillMaxSize(),
             // On a TV 5 columns per row: the card is about 267 dp tall with
             // the title at font scale 1.0. 4 columns would be too tall and cut
@@ -221,6 +253,7 @@ fun PosterGrid(
                         onClick = { onOpen(card) },
                         showKind = showKind,
                         focusRequester = if (focusFirst && index == 0) firstFocus else null,
+                        onFocus = onItemFocus,
                         modifier = if (fitWidth != null) Modifier.widthIn(max = fitWidth) else Modifier
                     )
                 }
@@ -510,6 +543,34 @@ private fun ChipFlowWithSecondRowStart(
 }
 
 /**
+ * The "Mehr"/"Weniger" chip. A filled chip with an arrow stands out from the
+ * plain genre chips, so it is not taken for a genre.
+ */
+@Composable
+private fun ToggleChip(label: String, expanded: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = false,
+        onClick = onClick,
+        label = { Text(text = label, fontWeight = FontWeight.SemiBold) },
+        leadingIcon = {
+            Icon(
+                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(18.dp)
+            )
+        },
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            labelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+        ),
+        modifier = Modifier.focusRing(CircleShape)
+    )
+}
+
+/**
  * Wrapping chips limited to two rows. When more chips do not fit into two
  * rows, a toggle chip at the end expands the full list and collapses it again.
  * The chosen chip stays visible in both states, so no genre is lost. Unplaced
@@ -538,11 +599,10 @@ fun CollapsibleChipFlow(
                     markSelected = false
                 )
             }
-            ChoiceChip(
+            ToggleChip(
                 label = toggleLabel,
-                chosen = false,
-                onClick = onToggle,
-                markSelected = false
+                expanded = expanded,
+                onClick = onToggle
             )
         }
     ) { measurables, constraints ->

@@ -7,9 +7,13 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 private val Context.dataStore by preferencesDataStore(name = "nova_settings")
 
@@ -45,6 +49,9 @@ object SettingsChoices {
 
 class SettingsStore(private val context: Context) {
 
+    // Writes that must finish even when the screen that started them is gone.
+    private val writeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     private val keyTrack = stringPreferencesKey("track")
     private val keyHoster = stringPreferencesKey("hoster")
     private val keyAutoplay = booleanPreferencesKey("autoplay_next")
@@ -68,6 +75,7 @@ class SettingsStore(private val context: Context) {
     private val keyLayout = stringPreferencesKey("layout")
     private val keyCheck = stringPreferencesKey("new_episodes_check")
     private val keyCheckHours = intPreferencesKey("new_episodes_hours")
+    private val keyGenreUsage = stringPreferencesKey("genre_usage")
 
     val flow: Flow<Settings> = context.dataStore.data.map { prefs ->
         val profiles = Profiles.decode(prefs[keyProfiles])
@@ -309,5 +317,28 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setNewEpisodesHours(value: Int) {
         context.dataStore.edit { it[keyCheckHours] = CheckInterval.clamp(value) }
+    }
+
+    /** Confirmed genre choices of one profile and category. */
+    suspend fun genreCounts(profile: String, kind: String): Map<String, Int> =
+        GenreUsage.counts(
+            GenreUsage.decode(context.dataStore.data.first()[keyGenreUsage]),
+            profile,
+            kind
+        )
+
+    suspend fun addGenreUse(profile: String, kind: String, slug: String) {
+        context.dataStore.edit { prefs ->
+            val old = GenreUsage.decode(prefs[keyGenreUsage])
+            prefs[keyGenreUsage] = GenreUsage.encode(GenreUsage.increment(old, profile, kind, slug))
+        }
+    }
+
+    /**
+     * Counts a confirmed genre choice in the background, so leaving the view
+     * right away does not cancel the write.
+     */
+    fun recordGenreUse(profile: String, kind: String, slug: String) {
+        writeScope.launch { runCatching { addGenreUse(profile, kind, slug) } }
     }
 }

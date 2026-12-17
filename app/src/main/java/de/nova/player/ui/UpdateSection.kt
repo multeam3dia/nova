@@ -84,6 +84,7 @@ fun UpdateSection(
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as NovaApp
+    val isTv = LocalIsTv.current
     val scope = rememberCoroutineScope()
     val settings by store.flow.collectAsState(initial = Settings())
     val lastResult by app.lastUpdateResult.collectAsState()
@@ -232,11 +233,12 @@ fun UpdateSection(
         UpdateUi.UpToDate -> "Die App ist aktuell" to {}
         is UpdateUi.Failed -> "Erneut versuchen" to {
             when (s.retry) {
-                Retry.CHECK -> check()
+                // On a TV this is the only button: check and install at once.
+                Retry.CHECK -> check(thenLoad = isTv)
                 Retry.DOWNLOAD -> s.release?.let { load(it) }
                 Retry.INSTALL ->
                     if (s.release != null && s.file != null) installFile(s.file, s.release)
-                    else check()
+                    else check(thenLoad = isTv)
             }
         }
     }
@@ -251,22 +253,26 @@ fun UpdateSection(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            // The button stays enabled while a check runs, so the remote keeps its
-            // focus here. A disabled button would drop the focus.
-            Button(
-                onClick = { if (!busy) check() },
-                modifier = Modifier
-                    .widthIn(max = maxButton)
-                    .focusRequester(checkFocus)
-                    .onFocusChanged { noteFocus(0, it.isFocused || it.hasFocus) }
-                    .focusRing(RoundedCornerShape(24.dp))
-            ) {
-                Text(
-                    text = if (state is UpdateUi.Checking) "Suche läuft…" else "Nach Update suchen",
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
+            // On a TV the single "Laden und installieren" button is enough:
+            // it checks and installs, so the extra search button is left out.
+            if (!isTv) {
+                // The button stays enabled while a check runs, so the remote keeps its
+                // focus here. A disabled button would drop the focus.
+                Button(
+                    onClick = { if (!busy) check() },
+                    modifier = Modifier
+                        .widthIn(max = maxButton)
+                        .focusRequester(checkFocus)
+                        .onFocusChanged { noteFocus(0, it.isFocused || it.hasFocus) }
+                        .focusRing(RoundedCornerShape(24.dp))
+                ) {
+                    Text(
+                        text = if (state is UpdateUi.Checking) "Suche läuft…" else "Nach Update suchen",
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             FilledTonalButton(
                 onClick = grey.second,
@@ -320,7 +326,9 @@ fun UpdateSection(
     )
     Text(
         text = "Bei An prüft die App beim Start, bei Rückkehr in die App und " +
-            "regelmäßig. Der Knopf oben prüft immer, auch bei Aus.",
+            "regelmäßig. " +
+            if (isTv) "Der Knopf prüft immer, auch bei Aus."
+            else "Der Knopf oben prüft immer, auch bei Aus.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
@@ -363,14 +371,24 @@ fun UpdateSection(
         else -> Unit
     }
 
+    // The installed version stays visible in every state and on every layout.
     Text(
-        text = "Installiert: $currentVersion. Die App lädt den neuesten Build aus " +
-            "einem GitHub-Release und startet den Installer.",
+        text = "Installiert: $currentVersion",
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    Text(
+        text = "Die App lädt den neuesten Build aus einem GitHub-Release und " +
+            "startet den Installer.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 4.dp)
+            .padding(start = 14.dp, end = 14.dp, top = 0.dp, bottom = 4.dp)
     )
 }
 

@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,6 +48,7 @@ import de.nova.player.core.Genre
 import de.nova.player.core.Kind
 import de.nova.player.core.PopularRow
 import de.nova.player.data.Diagnose
+import de.nova.player.data.GenreUsage
 import de.nova.player.data.LibraryLogic
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.ProgressEntry
@@ -213,7 +215,9 @@ fun HomeScreen(
         when (section) {
             POPULAR -> PopularSection(kind, onOpen)
             ALPHABET -> AlphabetSection(kind, onOpen)
-            GENRE -> GenreSection(kind, onOpen)
+            GENRE -> key(prefs.profile) {
+                GenreSection(kind = kind, profile = prefs.profile, store = settings, onOpen = onOpen)
+            }
             else -> SearchSection(
                 kind = kind,
                 query = query,
@@ -722,13 +726,20 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
 }
 
 @Composable
-private fun GenreSection(kind: Kind, onOpen: (Card) -> Unit) {
+private fun GenreSection(
+    kind: Kind,
+    profile: String,
+    store: SettingsStore,
+    onOpen: (Card) -> Unit
+) {
     val source = Sources.of(kind)
     var genres by remember(kind) { mutableStateOf<Load<List<Genre>>>(Load.Loading) }
     var genreAttempt by remember(kind) { mutableStateOf(0) }
     var selected by remember(kind) { mutableStateOf<Genre?>(null) }
     // The genre bar shows two rows and expands on demand, so no genre is lost.
     var expanded by remember(kind) { mutableStateOf(false) }
+    // A chosen genre counts only once the user goes down to the covers.
+    var pendingUse by remember(kind) { mutableStateOf<String?>(null) }
     var cards by remember(kind) { mutableStateOf<Load<List<Card>>>(Load.Idle) }
     var cardAttempt by remember(kind) { mutableStateOf(0) }
     var page by remember(kind) { mutableStateOf(1) }
@@ -747,12 +758,17 @@ private fun GenreSection(kind: Kind, onOpen: (Card) -> Unit) {
         genres = Load.Loading
         genres = try {
             val loaded = source.genres()
+            val counts = runCatching { store.genreCounts(profile, kind.name) }
+                .getOrDefault(emptyMap())
+            // Frequent genres come first. The order stays fixed for this view,
+            // so the bar does not reshuffle while the user browses.
+            val ordered = GenreUsage.ordered(loaded, counts)
             // There is no "Alle Genres" entry: the first genre is active at
             // once, so the grid has content as soon as the bar is there.
-            if (selected == null || loaded.none { it.slug == selected?.slug }) {
-                selected = loaded.firstOrNull()
+            if (selected == null || ordered.none { it.slug == selected?.slug }) {
+                selected = ordered.firstOrNull()
             }
-            Load.Ok(loaded)
+            Load.Ok(ordered)
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
@@ -791,6 +807,13 @@ private fun GenreSection(kind: Kind, onOpen: (Card) -> Unit) {
         cards = result
     }
 
+    fun confirmUse() {
+        val slug = pendingUse ?: return
+        pendingUse = null
+        if (selected?.slug != slug) return
+        store.recordGenreUse(profile, kind.name, slug)
+    }
+
     Column(Modifier.fillMaxSize()) {
         when (val g = genres) {
             is Load.Loading, Load.Idle -> LoadingBox()
@@ -810,7 +833,10 @@ private fun GenreSection(kind: Kind, onOpen: (Card) -> Unit) {
                             moreJob?.cancel()
                             moreJob = null
                             moreRun++
-                            if (next.slug == selected?.slug) cardAttempt++ else selected = next
+                            if (next.slug == selected?.slug) cardAttempt++ else {
+                                selected = next
+                                pendingUse = next.slug
+                            }
                         },
                         expanded = expanded,
                         onToggle = { expanded = !expanded }
@@ -826,7 +852,16 @@ private fun GenreSection(kind: Kind, onOpen: (Card) -> Unit) {
                         }
                         is Load.Ok -> PosterGrid(
                             cards = c.value + more,
-                            onOpen = onOpen,
+                            onOpen = { card ->
+                                confirmUse()
+                                onOpen(card)
+                            },
+                            // Going down to the covers closes the expanded bar.
+                            // A chosen genre from the hidden part moves up.
+                            onItemFocus = {
+                                if (expanded) expanded = false
+                                confirmUse()
+                            },
                             footer = {
                                 if (!moreDone) {
                                     LoadMoreButton(if (loadingMore) "Wird geladen …" else "Mehr laden") {

@@ -816,6 +816,12 @@ Umschalten des Layouts an.
 - Start: Kategorie-Wechsel lässt den Fokus auf der Kategorie; „Beliebt“ ist nur ausgewählt. Genre startet mit dem ersten Genre, ohne „Alle Genres“.
 - Genres: zwei Reihen mit „Mehr“/„Weniger“, alle bleiben erreichbar. Update-Dialog schließt beim Installationsstart und öffnet nicht erneut.
 
+## Stand 0.9.18 (17.12.2026)
+
+- Einstellungen (TV): nur „Laden und installieren“; die installierte Version bleibt sichtbar.
+- Genres: „Mehr“ ist als gefüllter Knopf mit Pfeil hervorgehoben; beim Navigieren zu den Covern klappt die Liste zu, das gewählte Genre rutscht hoch.
+- Genres: pro Profil und Kategorie stehen häufige Genres oben; gezählt wird erst nach Wahl und Navigation zu den Covern.
+
 ## Weitere eigene Idee (17.12.2026)
 
 71. **Downloads mit Auswahl**
