@@ -805,6 +805,11 @@ Umschalten des Layouts an.
 - Wiedergabe: Gewählte Tonspur hat Vorrang vor dem Anbieter; fehlt sie überall, fragt die App vor der Wiedergabe und merkt die Wahl bis zum Ende der Wiedergabe.
 - Einstellungen: Haken bei aktiven Auswahlknöpfen entfernt; „Sicherung & Updates“ ordnet Knöpfe, Quelle, Auto-Prüfung; Untertitel ganz unten.
 
+## Stand 0.9.17 (17.12.2026)
+
+- Start: Kategorie-Wechsel lässt den Fokus auf der Kategorie; „Beliebt“ ist nur ausgewählt. Genre startet mit dem ersten Genre, ohne „Alle Genres“.
+- Genres: zwei Reihen mit „Mehr“/„Weniger“, alle bleiben erreichbar. Update-Dialog schließt beim Installationsstart und öffnet nicht erneut.
+
 ## Weitere eigene Idee (17.12.2026)
 
 71. **Downloads mit Auswahl**

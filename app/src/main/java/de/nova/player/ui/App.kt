@@ -212,7 +212,8 @@ fun NovaRoot() {
         UpdateDialog(
             release = release,
             onLater = { app.dismissUpdate(false) },
-            onSkip = { app.dismissUpdate(true) }
+            onSkip = { app.dismissUpdate(true) },
+            onInstallStarted = { app.markUpdateInstallStarted(release) }
         )
     }
 }

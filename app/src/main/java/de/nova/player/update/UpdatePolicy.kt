@@ -26,6 +26,13 @@ object UpdatePolicy {
     /** After this many failed rounds the normal interval applies again. */
     const val MAX_RETRIES = 5
 
+    /**
+     * After the installer was started, no automatic check shows the dialog
+     * again for a while. This stops a second dialog while the installer is
+     * open or right after the user returns from it.
+     */
+    const val INSTALL_QUIET_MS = 10L * 60L * 1000L
+
     fun intervalMs(isTv: Boolean): Long = if (isTv) TV_INTERVAL_MS else PHONE_INTERVAL_MS
 
     /** Wait after [failedTries] failed checks in a row. */

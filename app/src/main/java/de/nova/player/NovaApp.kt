@@ -14,6 +14,7 @@ import de.nova.player.data.isTelevision
 import de.nova.player.source.Sources
 import de.nova.player.update.UpdateCheckResult
 import de.nova.player.update.UpdateDecision
+import de.nova.player.update.UpdatePolicy
 import de.nova.player.update.UpdateRelease
 import de.nova.player.update.UpdateScheduler
 import de.nova.player.update.Updater
@@ -65,6 +66,8 @@ class NovaApp : Application() {
     private val cacheWriter = Executors.newSingleThreadExecutor()
     private val checkLock = Mutex()
     private val updateLock = Mutex()
+    @Volatile
+    private var installQuietUntil = 0L
     private lateinit var updateScheduler: UpdateScheduler
     private val startChecked = Collections.synchronizedSet(HashSet<String>())
 
@@ -154,6 +157,10 @@ class NovaApp : Application() {
                 noteUpdate("Fehler beim Lesen der Einstellungen")
                 return@withLock UpdateCheckResult.FAILED
             }
+            if (System.currentTimeMillis() < installQuietUntil) {
+                noteUpdate("Installation wurde gestartet")
+                return@withLock UpdateCheckResult.SKIPPED
+            }
             val start = UpdateDecision.beforeCheck(
                 autoEnabled = prefs.autoUpdateCheck,
                 hasPending = _pendingUpdate.value != null,
@@ -191,6 +198,12 @@ class NovaApp : Application() {
                     noteUpdate("Automatische Prüfung ausgeschaltet")
                     return@withLock UpdateCheckResult.SKIPPED
                 }
+                // An installation can start while GitHub is answering, for
+                // example from the settings. Then no dialog may pop up.
+                if (System.currentTimeMillis() < installQuietUntil) {
+                    noteUpdate("Installation wurde gestartet")
+                    return@withLock UpdateCheckResult.SKIPPED
+                }
                 _pendingUpdate.value = release
                 noteUpdate("Neue Version ${release.tag} gefunden (installiert $current)")
                 UpdateCheckResult.CHECKED
@@ -223,6 +236,23 @@ class NovaApp : Application() {
         val detected = isTelevision()
         val layout = runCatching { settings.flow.first().layout }.getOrNull()
         return LayoutMode.usesTv(layout, detected)
+    }
+
+    /**
+     * The user chose to install [release] and the installer is starting. The
+     * dialog closes and automatic checks stay quiet for a while. So a return
+     * from the installer does not show the dialog again and cut it off.
+     */
+    fun markUpdateInstallStarted(release: UpdateRelease) {
+        val until = System.currentTimeMillis() + UpdatePolicy.INSTALL_QUIET_MS
+        installQuietUntil = until
+        _pendingUpdate.value = null
+        Diagnose.log("Update-Hinweis", "Installation gestartet: ${release.tag}")
+        scope.launch {
+            val existing = runCatching { settings.flow.first().updateSnoozeUntil }.getOrDefault(0L)
+            runCatching { settings.setUpdateSnoozeUntil(maxOf(existing, until)) }
+            noteUpdate("Installation gestartet (${release.tag})")
+        }
     }
 
     /** "Später" hides the hint for 24 hours, "Überspringen" hides this version. */

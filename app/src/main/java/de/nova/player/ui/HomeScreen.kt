@@ -80,9 +80,6 @@ fun HomeScreen(
     var kindName by rememberSaveable { mutableStateOf(Kind.MOVIE.name) }
     val kind = Kind.valueOf(kindName)
     var section by rememberSaveable { mutableStateOf(POPULAR) }
-    // Bumped on a category change, so the "Beliebt" chip takes the focus and
-    // the "Weiterschauen" row of the new category is in view.
-    var sectionFocus by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
     val prefs by settings.flow.collectAsState(initial = Settings())
     val progress by library.progress.collectAsState()
@@ -171,9 +168,9 @@ fun HomeScreen(
         kindName = next.name
         searchAll = false
         // The "Weiterschauen" row lives in "Beliebt", so a new category
-        // goes there and focuses that chip.
+        // goes there. Only the section is selected; the focus stays on the
+        // category chip that was pressed.
         section = POPULAR
-        sectionFocus += 1
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -208,9 +205,7 @@ fun HomeScreen(
                     clearSearch()
                     section = next
                 }
-            },
-            focusSelected = LocalIsTv.current && sectionFocus > 0,
-            focusTrigger = sectionFocus
+            }
         )
         // The short "Weiterschauen" row sits on the landing view. So the user
         // does not need to open "Meine Liste" to continue.
@@ -352,7 +347,7 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
             } else found
             // Series and anime open on the current most watched group. Only
             // the covers of one group load at once. The group is active, but
-            // the focus stays where it is (on the "Beliebt" section chip).
+            // the focus stays where it is (on the category chip).
             if (kind != Kind.MOVIE) {
                 val nonEmpty = loaded.filter { it.cards.isNotEmpty() }
                 val preferred = nonEmpty.indexOfFirst {
@@ -732,6 +727,8 @@ private fun GenreSection(kind: Kind, onOpen: (Card) -> Unit) {
     var genres by remember(kind) { mutableStateOf<Load<List<Genre>>>(Load.Loading) }
     var genreAttempt by remember(kind) { mutableStateOf(0) }
     var selected by remember(kind) { mutableStateOf<Genre?>(null) }
+    // The genre bar shows two rows and expands on demand, so no genre is lost.
+    var expanded by remember(kind) { mutableStateOf(false) }
     var cards by remember(kind) { mutableStateOf<Load<List<Card>>>(Load.Idle) }
     var cardAttempt by remember(kind) { mutableStateOf(0) }
     var page by remember(kind) { mutableStateOf(1) }
@@ -749,7 +746,13 @@ private fun GenreSection(kind: Kind, onOpen: (Card) -> Unit) {
     LaunchedEffect(kind, genreAttempt) {
         genres = Load.Loading
         genres = try {
-            Load.Ok(source.genres())
+            val loaded = source.genres()
+            // There is no "Alle Genres" entry: the first genre is active at
+            // once, so the grid has content as soon as the bar is there.
+            if (selected == null || loaded.none { it.slug == selected?.slug }) {
+                selected = loaded.firstOrNull()
+            }
+            Load.Ok(loaded)
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
@@ -792,82 +795,91 @@ private fun GenreSection(kind: Kind, onOpen: (Card) -> Unit) {
         when (val g = genres) {
             is Load.Loading, Load.Idle -> LoadingBox()
             is Load.Fail -> ErrorBox(g.message) { genreAttempt++ }
-            is Load.Ok -> ChipFlow(
-                labels = listOf("Alle Genres") + g.value.map { it.name },
-                selected = g.value.indexOfFirst { it.slug == selected?.slug } + 1,
-                onSelect = { index ->
-                    val next = if (index == 0) null else g.value[index - 1]
-                    // Stop a running "Mehr laden" right away. The effect below
-                    // stays as a backup.
-                    moreJob?.cancel()
-                    moreJob = null
-                    moreRun++
-                    if (next?.slug == selected?.slug) cardAttempt++ else selected = next
-                }
-            )
-        }
-        when (val c = cards) {
-            Load.Idle -> EmptyBox("Wähle ein Genre.")
-            is Load.Loading -> LoadingBox()
-            is Load.Fail -> ErrorBox(c.message) {
-                moreJob?.cancel()
-                moreJob = null
-                moreRun++
-                cardAttempt++
-            }
-            is Load.Ok -> PosterGrid(
-                cards = c.value + more,
-                onOpen = onOpen,
-                footer = {
-                    if (!moreDone) {
-                        LoadMoreButton(if (loadingMore) "Wird geladen …" else "Mehr laden") {
-                            val genre = selected ?: return@LoadMoreButton
-                            if (loadingMore) return@LoadMoreButton
+            is Load.Ok -> {
+                val list = g.value
+                if (list.isEmpty()) {
+                    EmptyBox("Keine Genres gefunden.")
+                } else {
+                    CollapsibleChipFlow(
+                        labels = list.map { it.name },
+                        selected = list.indexOfFirst { it.slug == selected?.slug }.coerceAtLeast(0),
+                        onSelect = { index ->
+                            val next = list[index]
+                            // Stop a running "Mehr laden" right away. The effect
+                            // below stays as a backup.
                             moreJob?.cancel()
                             moreJob = null
-                            val run = ++moreRun
-                            loadingMore = true
-                            val first = (cards as? Load.Ok)?.value.orEmpty()
-                            moreJob = scope.launch {
-                                try {
-                                    var next = page
-                                    var loaded = 0
-                                    while (loaded < MORE_PAGES) {
-                                        if (run != moreRun) return@launch
-                                        val got = try {
-                                            source.byGenre(genre.slug, next + 1)
-                                        } catch (c: CancellationException) {
-                                            throw c
-                                        } catch (t: Throwable) {
-                                            if (run == moreRun) {
-                                                Diagnose.record("Genre", t)
-                                            }
-                                            break
-                                        }
-                                        // The genre or the category can change
-                                        // while a page loads. Then this run ends
-                                        // without a write.
-                                        if (run != moreRun) return@launch
-                                        if (got.isEmpty()) {
-                                            moreDone = true
-                                            break
-                                        }
-                                        next += 1
-                                        page = next
-                                        more = more + Cards.newOnly(first + more, got)
-                                        loaded += 1
-                                    }
-                                } finally {
-                                    if (run == moreRun) {
-                                        loadingMore = false
+                            moreRun++
+                            if (next.slug == selected?.slug) cardAttempt++ else selected = next
+                        },
+                        expanded = expanded,
+                        onToggle = { expanded = !expanded }
+                    )
+                    when (val c = cards) {
+                        Load.Idle -> EmptyBox("Wähle ein Genre.")
+                        is Load.Loading -> LoadingBox()
+                        is Load.Fail -> ErrorBox(c.message) {
+                            moreJob?.cancel()
+                            moreJob = null
+                            moreRun++
+                            cardAttempt++
+                        }
+                        is Load.Ok -> PosterGrid(
+                            cards = c.value + more,
+                            onOpen = onOpen,
+                            footer = {
+                                if (!moreDone) {
+                                    LoadMoreButton(if (loadingMore) "Wird geladen …" else "Mehr laden") {
+                                        val genre = selected ?: return@LoadMoreButton
+                                        if (loadingMore) return@LoadMoreButton
+                                        moreJob?.cancel()
                                         moreJob = null
+                                        val run = ++moreRun
+                                        loadingMore = true
+                                        val first = (cards as? Load.Ok)?.value.orEmpty()
+                                        moreJob = scope.launch {
+                                            try {
+                                                var next = page
+                                                var loaded = 0
+                                                while (loaded < MORE_PAGES) {
+                                                    if (run != moreRun) return@launch
+                                                    val got = try {
+                                                        source.byGenre(genre.slug, next + 1)
+                                                    } catch (c: CancellationException) {
+                                                        throw c
+                                                    } catch (t: Throwable) {
+                                                        if (run == moreRun) {
+                                                            Diagnose.record("Genre", t)
+                                                        }
+                                                        break
+                                                    }
+                                                    // The genre or the category can change
+                                                    // while a page loads. Then this run ends
+                                                    // without a write.
+                                                    if (run != moreRun) return@launch
+                                                    if (got.isEmpty()) {
+                                                        moreDone = true
+                                                        break
+                                                    }
+                                                    next += 1
+                                                    page = next
+                                                    more = more + Cards.newOnly(first + more, got)
+                                                    loaded += 1
+                                                }
+                                            } finally {
+                                                if (run == moreRun) {
+                                                    loadingMore = false
+                                                    moreJob = null
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        }
+                        )
                     }
                 }
-            )
+            }
         }
     }
 }

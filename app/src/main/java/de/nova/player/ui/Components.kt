@@ -509,6 +509,79 @@ private fun ChipFlowWithSecondRowStart(
     }
 }
 
+/**
+ * Wrapping chips limited to two rows. When more chips do not fit into two
+ * rows, a toggle chip at the end expands the full list and collapses it again.
+ * The chosen chip stays visible in both states, so no genre is lost. Unplaced
+ * chips are not focusable with a remote.
+ */
+@Composable
+fun CollapsibleChipFlow(
+    labels: List<String>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val toggleLabel = if (expanded) "Weniger" else "Mehr"
+    Layout(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+        content = {
+            labels.forEachIndexed { index, label ->
+                ChoiceChip(
+                    label = label,
+                    chosen = index == selected,
+                    onClick = { onSelect(index) },
+                    markSelected = false
+                )
+            }
+            ChoiceChip(
+                label = toggleLabel,
+                chosen = false,
+                onClick = onToggle,
+                markSelected = false
+            )
+        }
+    ) { measurables, constraints ->
+        val gapX = 8.dp.roundToPx()
+        val gapY = 4.dp.roundToPx()
+        val bounded = constraints.hasBoundedWidth
+        val maxWidth = if (bounded) constraints.maxWidth else Constraints.Infinity
+        val measured = measurables.map { it.measure(Constraints(maxWidth = maxWidth)) }
+        val widths = measured.map { it.width }
+        val heights = measured.map { it.height }
+        val order = ChipFlowLogic.visibleOrder(
+            widths = widths,
+            gapX = gapX,
+            maxWidth = maxWidth,
+            selected = selected,
+            toggleIndex = labels.size,
+            expanded = expanded
+        )
+        val rows = ChipFlowLogic.rows(widths, order, gapX, maxWidth)
+        val rowHeights = rows.map { row -> row.maxOf { heights[it] } }
+        val usedWidth = rows.maxOfOrNull { row ->
+            row.sumOf { widths[it] } + gapX * (row.size - 1)
+        } ?: 0
+        val width = if (bounded) constraints.maxWidth else usedWidth
+        val height = if (rows.isEmpty()) 0 else rowHeights.sum() + gapY * (rows.size - 1)
+        layout(width, height) {
+            var y = 0
+            rows.forEachIndexed { rowIndex, row ->
+                var x = 0
+                row.forEach { index ->
+                    measured[index].placeRelative(x, y)
+                    x += widths[index] + gapX
+                }
+                y += rowHeights[rowIndex] + gapY
+            }
+        }
+    }
+}
+
 /** "Mehr laden" and other plain buttons a remote must be able to reach. */
 @Composable
 fun LoadMoreButton(text: String, onClick: () -> Unit) {

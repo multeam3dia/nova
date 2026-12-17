@@ -155,7 +155,10 @@ fun UpdateSection(
             return
         }
         runCatching { Updater.install(context, file) }
-            .onSuccess { state = UpdateUi.Ready(release, file) }
+            .onSuccess {
+                state = UpdateUi.Ready(release, file)
+                app.markUpdateInstallStarted(release)
+            }
             .onFailure { error ->
                 Diagnose.record("Update", error)
                 state = UpdateUi.Failed(
@@ -168,8 +171,9 @@ fun UpdateSection(
     }
 
     fun load(release: UpdateRelease) {
+        if (state is UpdateUi.Downloading || state is UpdateUi.Ready) return
+        state = UpdateUi.Downloading(0)
         scope.launch {
-            state = UpdateUi.Downloading(0)
             try {
                 val file = Updater.download(context, release) { percent ->
                     state = UpdateUi.Downloading(percent)
@@ -400,7 +404,8 @@ private sealed interface InstallUi {
 fun UpdateDialog(
     release: UpdateRelease,
     onLater: () -> Unit,
-    onSkip: () -> Unit
+    onSkip: () -> Unit,
+    onInstallStarted: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -431,7 +436,11 @@ fun UpdateDialog(
             return
         }
         runCatching { Updater.install(context, file) }
-            .onSuccess { state = InstallUi.Ready(file) }
+            .onSuccess {
+                state = InstallUi.Ready(file)
+                // Close the dialog before the system installer takes over.
+                onInstallStarted()
+            }
             .onFailure { error ->
                 Diagnose.record("Update", error)
                 state = InstallUi.Failed(
@@ -442,8 +451,9 @@ fun UpdateDialog(
     }
 
     fun load() {
+        if (state is InstallUi.Downloading || state is InstallUi.Ready) return
+        state = InstallUi.Downloading(0)
         scope.launch {
-            state = InstallUi.Downloading(0)
             try {
                 val file = Updater.download(context, release) { percent ->
                     state = InstallUi.Downloading(percent)
