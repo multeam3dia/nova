@@ -9,6 +9,7 @@ import de.nova.player.data.NewEpisodesChecker
 import de.nova.player.data.NewEpisodesStore
 import de.nova.player.data.SettingsStore
 import de.nova.player.source.Sources
+import de.nova.player.update.UpdateGate
 import de.nova.player.update.UpdateRelease
 import de.nova.player.update.Updater
 import de.nova.player.update.Version
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Collections
 import java.util.concurrent.Executors
@@ -52,10 +54,9 @@ class NovaApp : Application() {
     private val checkLock = Mutex()
     private val updateLock = Mutex()
 
-    // The time of the last automatic update check. A second check right after
-    // start or resume would only waste the few requests the GitHub API allows.
-    @Volatile
-    private var updateCheckedAt = 0L
+    // Only a successful check starts the gap. A failed check at start, for
+    // example before the network is ready, must not block the next check.
+    private val updateGate = UpdateGate()
     private val startChecked = Collections.synchronizedSet(HashSet<String>())
 
     override fun onCreate() {
@@ -98,38 +99,39 @@ class NovaApp : Application() {
                     runCatching { NewEpisodesScheduler.sync(this@NovaApp, mode, hours) }
                 }
         }
-        checkUpdate()
+        scope.launch { checkUpdate() }
     }
 
     /**
      * Checks GitHub for a newer release. The app calls this at start and then
      * regularly while it is open. A skipped version and "Später" stay quiet.
      * The manual check in the settings always works.
+     * Returns false only when the check failed and should be tried again soon.
      */
-    fun checkUpdate() {
-        scope.launch {
-            updateLock.withLock {
-                if (_pendingUpdate.value != null) return@withLock
-                val now = System.currentTimeMillis()
-                if (now - updateCheckedAt < UPDATE_MIN_GAP_MS) return@withLock
-                val prefs = try {
-                    settings.flow.first()
-                } catch (t: Throwable) {
-                    Diagnose.record("Update-Hinweis", t)
-                    return@withLock
+    suspend fun checkUpdate(): Boolean = withContext(Dispatchers.IO) {
+        updateLock.withLock {
+            if (_pendingUpdate.value != null) return@withLock true
+            if (!updateGate.allowsCheck()) return@withLock true
+            val prefs = try {
+                settings.flow.first()
+            } catch (t: Throwable) {
+                Diagnose.record("Update-Hinweis", t)
+                return@withLock false
+            }
+            if (System.currentTimeMillis() < prefs.updateSnoozeUntil) return@withLock true
+            try {
+                val release = Updater.latest(prefs.updateRepo)
+                // Only a real answer starts the gap.
+                updateGate.markSuccess()
+                if (!Version.isNewer(release.tag, Updater.currentVersion(this@NovaApp))) {
+                    return@withLock true
                 }
-                if (now < prefs.updateSnoozeUntil) return@withLock
-                updateCheckedAt = now
-                try {
-                    val release = Updater.latest(prefs.updateRepo)
-                    if (!Version.isNewer(release.tag, Updater.currentVersion(this@NovaApp))) {
-                        return@withLock
-                    }
-                    if (release.tag == prefs.skippedVersion) return@withLock
-                    _pendingUpdate.value = release
-                } catch (t: Throwable) {
-                    Diagnose.record("Update-Hinweis", t)
-                }
+                if (release.tag == prefs.skippedVersion) return@withLock true
+                _pendingUpdate.value = release
+                true
+            } catch (t: Throwable) {
+                Diagnose.record("Update-Hinweis", t)
+                false
             }
         }
     }
@@ -181,11 +183,5 @@ class NovaApp : Application() {
 
     companion object {
         const val DAY_MS = 24L * 60L * 60L * 1000L
-
-        /** While the app stays open, it looks for a new release this often. */
-        const val UPDATE_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
-
-        /** No second automatic check right after start, resume or a failure. */
-        const val UPDATE_MIN_GAP_MS = 15L * 60L * 1000L
     }
 }

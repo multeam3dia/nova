@@ -46,6 +46,7 @@ import de.nova.player.data.LibraryStore
 import de.nova.player.data.NewEpisodeInfo
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.Settings
+import de.nova.player.update.UpdatePolicy
 import kotlinx.coroutines.delay
 
 private const val HOME = "home"
@@ -130,13 +131,16 @@ fun NovaRoot() {
     }
 
     // Automatic update check: at start, on each return to the app and while
-    // it stays open every few hours. A new release opens the install dialog.
-    LaunchedEffect(lifecycleOwner) {
+    // it stays open. A TV checks every 30 minutes, a phone every 6 hours.
+    // After a failure the check tries again soon, so a failed start check
+    // before the network is ready is not lost. A new release opens the
+    // install dialog.
+    LaunchedEffect(lifecycleOwner, isTv) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            app.checkUpdate()
+            var failedTries = 0
             while (true) {
-                delay(NovaApp.UPDATE_CHECK_INTERVAL_MS)
-                app.checkUpdate()
+                failedTries = if (app.checkUpdate()) 0 else failedTries + 1
+                delay(UpdatePolicy.nextDelayMs(failedTries, isTv))
             }
         }
     }
@@ -207,8 +211,10 @@ fun NovaRoot() {
         }
     }
 
-    // The dialog shows above every screen, also over the player and settings.
-    pendingUpdate?.let { release ->
+    // The dialog shows above every screen except the player. During an
+    // episode or film it waits until the player is left.
+    val release = pendingUpdate
+    if (release != null && UpdatePolicy.showDialog(inPlayer)) {
         UpdateDialog(
             release = release,
             onLater = { app.dismissUpdate(false) },

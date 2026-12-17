@@ -760,6 +760,17 @@ in „Weiterschauen“ ohne 30er-Limit; die Suche in der Favoritenliste ist entf
 Die Buchstabenleisten (#, A–Z) brechen auf die Bildschirmbreite um, statt seitlich
 zu scrollen.
 
+## Stand 0.9.10 (17.12.2026)
+
+Update-Prüfung: Ein Fehlversuch beim App-Start (z. B. noch kein Netz) blockiert
+die nächste Prüfung nicht mehr für 15 Minuten; der Zeitabstand zählt erst nach
+einer erfolgreichen Antwort von GitHub. Nach einem Fehler versucht die App es
+bis zu fünfmal erneut (30 s, dann verdoppelt); danach gilt wieder der normale
+Abstand. Die Update-Meldung wird während einer Wiedergabe zurückgehalten und
+erscheint erst nach dem Verlassen des Players. Auf TV-Geräten (Android TV / Fire TV) prüft die App alle
+30 Minuten, auf dem Telefon weiter alle 6 Stunden; die Wartezeit passt sich beim
+Umschalten des Layouts an.
+
 ## Weitere eigene Idee (17.12.2026)
 
 71. **Downloads mit Auswahl**
