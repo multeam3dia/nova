@@ -99,8 +99,8 @@ private fun PlaybackSettings(store: SettingsStore, settings: Settings) {
 
     SectionTitle("Tonspur")
     Text(
-        text = "Die App wählt zuerst eine Spur, die diesen Text enthält. " +
-            "Pro Folge wird die erste passende Spur genommen.",
+        text = "Die gewählte Tonspur hat Vorrang vor dem Anbieter. Gibt es die " +
+            "Spur bei keinem Anbieter, fragt die App vor der Wiedergabe.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
@@ -109,6 +109,61 @@ private fun PlaybackSettings(store: SettingsStore, settings: Settings) {
     val trackIndex = tracks.indexOfFirst { it.equals(settings.track, true) }.coerceAtLeast(0)
     ChipRow(tracks, trackIndex, onSelect = {
         scope.launch { store.setTrack(tracks[it]) }
+    })
+
+    SettingsDivider()
+
+    SectionTitle("Anbieter")
+    Text(
+        text = "Wird bevorzugt, wenn mehrere Anbieter die gewählte Tonspur haben. " +
+            "Fehlt die Tonspur dort, prüft die App zuerst andere Anbieter.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    val hosters = SettingsChoices.hosters
+    val hosterIndex = hosters.indexOfFirst { it.equals(settings.hoster, true) }.coerceAtLeast(0)
+    ChipRow(hosters, hosterIndex, onSelect = {
+        scope.launch { store.setHoster(hosters[it]) }
+    })
+
+    SettingsDivider()
+
+    SectionTitle("Autoplay")
+    Text(
+        text = "Startet nach dem Ende einer Folge die nächste Folge der gleichen Staffel.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    val autoplay = listOf("An", "Aus")
+    ChipRow(autoplay, if (settings.autoplayNext) 0 else 1, onSelect = {
+        scope.launch { store.setAutoplayNext(it == 0) }
+    })
+
+    Text(
+        text = "Nächste Staffel: Startet am Ende der letzten Folge einer Staffel " +
+            "die nächste Staffel. Bei Aus passiert nichts.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    ChipRow(autoplay, if (settings.autoplayNextSeason) 0 else 1, onSelect = {
+        scope.launch { store.setAutoplayNextSeason(it == 0) }
+    })
+
+    SettingsDivider()
+
+    SectionTitle("Nachtmodus")
+    Text(
+        text = "Hebt leise Stimmen an und senkt laute Actionszenen ab. " +
+            "Gilt für die nächste Wiedergabe.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    ChipRow(autoplay, if (settings.nightAudio) 0 else 1, onSelect = {
+        scope.launch { store.setNightAudio(it == 0) }
     })
 
     SettingsDivider()
@@ -160,60 +215,6 @@ private fun PlaybackSettings(store: SettingsStore, settings: Settings) {
         .coerceAtLeast(0)
     ChipRow(SubtitleOptions.positions, positionIndex, onSelect = {
         scope.launch { store.setSubtitlePosition(SubtitleOptions.positions[it]) }
-    })
-
-    SettingsDivider()
-
-    SectionTitle("Anbieter")
-    Text(
-        text = "Wird bevorzugt, wenn eine Folge mehrere Quellen hat.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-    )
-    val hosters = SettingsChoices.hosters
-    val hosterIndex = hosters.indexOfFirst { it.equals(settings.hoster, true) }.coerceAtLeast(0)
-    ChipRow(hosters, hosterIndex, onSelect = {
-        scope.launch { store.setHoster(hosters[it]) }
-    })
-
-    SettingsDivider()
-
-    SectionTitle("Autoplay")
-    Text(
-        text = "Startet nach dem Ende einer Folge die nächste Folge der gleichen Staffel.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-    )
-    val autoplay = listOf("An", "Aus")
-    ChipRow(autoplay, if (settings.autoplayNext) 0 else 1, onSelect = {
-        scope.launch { store.setAutoplayNext(it == 0) }
-    })
-
-    Text(
-        text = "Nächste Staffel: Startet am Ende der letzten Folge einer Staffel " +
-            "die nächste Staffel. Bei Aus passiert nichts.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-    )
-    ChipRow(autoplay, if (settings.autoplayNextSeason) 0 else 1, onSelect = {
-        scope.launch { store.setAutoplayNextSeason(it == 0) }
-    })
-
-    SettingsDivider()
-
-    SectionTitle("Nachtmodus")
-    Text(
-        text = "Hebt leise Stimmen an und senkt laute Actionszenen ab. " +
-            "Gilt für die nächste Wiedergabe.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-    )
-    ChipRow(autoplay, if (settings.nightAudio) 0 else 1, onSelect = {
-        scope.launch { store.setNightAudio(it == 0) }
     })
 }
 

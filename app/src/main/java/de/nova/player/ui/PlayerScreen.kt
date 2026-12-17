@@ -10,24 +10,34 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -52,6 +63,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
@@ -77,6 +90,7 @@ import de.nova.player.data.ProgressEntry
 import de.nova.player.data.Settings
 import de.nova.player.data.SubtitleOptions
 import de.nova.player.player.DynamicRangeCompressor
+import de.nova.player.player.PlaybackChoice
 import de.nova.player.source.ContentSource
 import de.nova.player.source.Sources
 import kotlinx.coroutines.delay
@@ -132,6 +146,11 @@ fun PlayerScreen(
     var nextUp by remember { mutableStateOf<NowPlaying?>(null) }
     var remaining by remember { mutableStateOf(0) }
     var playerFocusRequest by remember { mutableStateOf(0) }
+    // If the user agreed to play another option after the selected track was
+    // missing, keep that choice for this playback only. A new episode starts
+    // with the selected track again.
+    var fallbackChosen by rememberSaveable(now.url) { mutableStateOf(false) }
+    var trackMissing by remember(now.url) { mutableStateOf<String?>(null) }
 
     // A pause always brings the title back, and it stays while the film is paused.
     LaunchedEffect(paused) {
@@ -163,22 +182,35 @@ fun PlayerScreen(
             if (hosters.isEmpty()) {
                 PlayState.Fail("Kein Anbieter auf dieser Seite.")
             } else {
-                val ordered = hosters.sortedWith(
-                    compareBy(
-                        { if (it.trackLabel.contains(settings.track, true)) 0 else 1 },
-                        { if (it.name.equals(settings.hoster, true)) 0 else 1 }
-                    )
-                )
                 var last: Throwable? = null
-                var ready: PlayState? = null
-                for (hoster in ordered) {
-                    try {
-                        val stream = source.resolve(hoster, now.url)
-                        ready = PlayState.Ready(stream, hoster.name)
-                        break
-                    } catch (t: Throwable) {
-                        last = t
+                suspend fun tryAll(candidates: List<de.nova.player.core.Hoster>): PlayState.Ready? {
+                    for (hoster in candidates) {
+                        try {
+                            val stream = source.resolve(hoster, now.url)
+                            return PlayState.Ready(stream, hoster.name)
+                        } catch (t: Throwable) {
+                            last = t
+                        }
                     }
+                    return null
+                }
+                val ready = if (fallbackChosen) {
+                    tryAll(PlaybackChoice.fallbackHosters(hosters, settings.hoster))
+                } else {
+                    // The selected track comes first. Other hosters are checked
+                    // before the preferred hoster with a different track.
+                    val withTrack = PlaybackChoice.trackHosters(
+                        hosters,
+                        settings.track,
+                        settings.hoster
+                    )
+                    val tracked = tryAll(withTrack)
+                    if (tracked == null) {
+                        last?.let { Diagnose.record("Player", it) }
+                        trackMissing = settings.track
+                        return@LaunchedEffect
+                    }
+                    tracked
                 }
                 ready ?: last?.let { error ->
                     Diagnose.record("Player", error)
@@ -330,6 +362,23 @@ fun PlayerScreen(
             }
         }
 
+        // The selected track is nowhere usable: ask before another option plays.
+        val missingTrack = trackMissing
+        if (missingTrack != null) {
+            TrackUnavailableDialog(
+                track = missingTrack,
+                onPlayAnyway = {
+                    fallbackChosen = true
+                    trackMissing = null
+                    attempt++
+                },
+                onCancel = {
+                    trackMissing = null
+                    onBack()
+                }
+            )
+        }
+
         // The countdown for the next episode. It stays above the end screen.
         val target = nextUp
         if (target != null) {
@@ -391,6 +440,98 @@ fun PlayerScreen(
                                 color = Color.White.copy(alpha = 0.8f),
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TrackUnavailableDialog(
+    track: String,
+    onPlayAnyway: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val primaryFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        withFrameNanos { }
+        runCatching { primaryFocus.requestFocus() }
+    }
+    Dialog(
+        onDismissRequest = onCancel,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        BoxWithConstraints(contentAlignment = Alignment.Center) {
+            val maxDialogWidth = minOf(480.dp, maxWidth * 0.92f)
+            val maxDialogHeight = (maxHeight * 0.88f).coerceAtLeast(180.dp)
+            val maxButtonWidth = (maxDialogWidth - 40.dp).coerceAtLeast(0.dp)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .widthIn(max = maxDialogWidth)
+                    .fillMaxWidth()
+                    .heightIn(max = maxDialogHeight)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp)
+                ) {
+                    Text(
+                        text = "Tonspur nicht verfügbar",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Die gewählte Tonspur „$track“ ist bei keinem Anbieter " +
+                            "verfügbar. Möchtest du dennoch mit einer anderen Option abspielen? " +
+                            "Die Wahl gilt bis zum Ende der aktuellen Wiedergabe.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(top = 12.dp)
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 16.dp)
+                    ) {
+                        Button(
+                            onClick = onPlayAnyway,
+                            modifier = Modifier
+                                .widthIn(max = maxButtonWidth)
+                                .focusRequester(primaryFocus)
+                                .focusRing(RoundedCornerShape(24.dp))
+                        ) {
+                            Text(
+                                "Trotzdem abspielen",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = onCancel,
+                            modifier = Modifier
+                                .widthIn(max = maxButtonWidth)
+                                .focusRing(RoundedCornerShape(24.dp))
+                        ) {
+                            Text(
+                                "Abbrechen",
+                                maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }

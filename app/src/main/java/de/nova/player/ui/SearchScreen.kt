@@ -100,7 +100,7 @@ fun SearchSection(
         }
         // One switch under the search field: on looks in all three catalogs
         // together, off looks only in the category chosen above. The chip
-        // shows a check mark while the global search is on.
+        // is highlighted while the global search is on.
         ChipRow(
             labels = listOf("Alle Kategorien"),
             selected = if (allCategories) 0 else -1,

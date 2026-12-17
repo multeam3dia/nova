@@ -800,6 +800,11 @@ Umschalten des Layouts an.
 - Update-Dialog: „Später“/„Überspringen“ nur im Dialog; alte Blocker werden beim Update zurückgesetzt. Manuelle Suche umgeht beides und zeigt das Update immer; letzte Prüfung sichtbar.
 - Diagnose: Jeder automatische Check wird protokolliert.
 
+## Stand 0.9.16 (17.12.2026)
+
+- Wiedergabe: Gewählte Tonspur hat Vorrang vor dem Anbieter; fehlt sie überall, fragt die App vor der Wiedergabe und merkt die Wahl bis zum Ende der Wiedergabe.
+- Einstellungen: Haken bei aktiven Auswahlknöpfen entfernt; „Sicherung & Updates“ ordnet Knöpfe, Quelle, Auto-Prüfung; Untertitel ganz unten.
+
 ## Weitere eigene Idee (17.12.2026)
 
 71. **Downloads mit Auswahl**

@@ -25,11 +25,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -334,15 +331,6 @@ private fun ChoiceChip(
                 else FontWeight.Normal
             )
         },
-        leadingIcon = if (markSelected && chosen) {
-            {
-                Icon(
-                    imageVector = Icons.Filled.Check,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-        } else null,
         modifier = Modifier
             .focusRing(CircleShape)
             .then(modifier)
@@ -359,7 +347,7 @@ fun ChipRow(
     focusSelected: Boolean = false,
     /** A new value takes the focus again, also when focusSelected stays true. */
     focusTrigger: Int = 0,
-    /** The chosen chip gets a check mark and bold text, so the choice is clear. */
+    /** The chosen chip gets bold text, so the choice is clear. */
     markSelected: Boolean = false
 ) {
     val listState = rememberLazyListState()
@@ -404,7 +392,7 @@ fun ChipFlow(
     focusSelected: Boolean = false,
     /** A new value takes the focus again, also when focusSelected stays true. */
     focusTrigger: Int = 0,
-    /** The chosen chip gets a check mark and bold text, so the choice is clear. */
+    /** The chosen chip gets bold text, so the choice is clear. */
     markSelected: Boolean = false,
     /**
      * Optional button in the first slot of the second row, directly under the

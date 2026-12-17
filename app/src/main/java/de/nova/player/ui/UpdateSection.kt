@@ -214,48 +214,6 @@ fun UpdateSection(
 
     SectionTitle("Updates")
 
-    Text(
-        text = "Installiert: $currentVersion. Die App lädt den neuesten Build aus " +
-            "einem GitHub-Release und startet den Installer.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 4.dp)
-    )
-    Text(
-        text = "Automatische Prüfung: " + if (settings.autoUpdateCheck) "An" else "Aus",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-    )
-    ChipRow(
-        labels = listOf("An", "Aus"),
-        selected = if (settings.autoUpdateCheck) 0 else 1,
-        onSelect = { index ->
-            scope.launch { store.setAutoUpdateCheck(index == 0) }
-        }
-    )
-    Text(
-        text = "Bei An prüft die App beim Start, bei Rückkehr in die App und " +
-            "regelmäßig. Der Knopf unten prüft immer, auch bei Aus.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-    )
-    if (lastResult.isNotBlank()) {
-        Hint("Letzte automatische Prüfung: $lastResult")
-    }
-
-    TvTextField(
-        value = repo,
-        onValueChange = { repo = it },
-        label = "GitHub: name/repo",
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp)
-    )
-
     // The grey button is created here in every state, at the same place and
     // from the same call site. Only its text and its action change. So the
     // button never disappears under the remote.
@@ -334,6 +292,39 @@ fun UpdateSection(
         }
     }
 
+    TvTextField(
+        value = repo,
+        onValueChange = { repo = it },
+        label = "GitHub: name/repo",
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+    )
+
+    Text(
+        text = "Automatische Prüfung",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    ChipRow(
+        labels = listOf("An", "Aus"),
+        selected = if (settings.autoUpdateCheck) 0 else 1,
+        onSelect = { index ->
+            scope.launch { store.setAutoUpdateCheck(index == 0) }
+        }
+    )
+    Text(
+        text = "Bei An prüft die App beim Start, bei Rückkehr in die App und " +
+            "regelmäßig. Der Knopf oben prüft immer, auch bei Aus.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    if (lastResult.isNotBlank()) {
+        Hint("Letzte automatische Prüfung: $lastResult")
+    }
+
     when (val s = state) {
         is UpdateUi.Downloading -> {
             LinearProgressIndicator(
@@ -367,6 +358,16 @@ fun UpdateSection(
         is UpdateUi.Failed -> Hint(s.message)
         else -> Unit
     }
+
+    Text(
+        text = "Installiert: $currentVersion. Die App lädt den neuesten Build aus " +
+            "einem GitHub-Release und startet den Installer.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp)
+    )
 }
 
 @Composable

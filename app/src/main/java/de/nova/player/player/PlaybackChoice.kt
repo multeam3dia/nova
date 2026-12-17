@@ -1,0 +1,46 @@
+package de.nova.player.player
+
+import de.nova.player.core.Hoster
+
+/**
+ * Chooses which hoster entries to try for a playback. The selected audio track
+ * comes first; the preferred hoster only decides the order within that track.
+ */
+object PlaybackChoice {
+
+    /**
+     * True when [hoster] offers the selected [track].
+     *
+     * "Deutsch" means German audio, so a "Deutsch · Untertitel" entry does not
+     * count: that track has subtitles and no German dub. "Untertitel" matches
+     * every subtitle track, "Englisch" every English track.
+     */
+    fun matchesTrack(track: String, hoster: Hoster): Boolean {
+        val wanted = track.trim()
+        val label = hoster.trackLabel.trim()
+        if (wanted.equals("Deutsch", ignoreCase = true)) {
+            return label.contains("Deutsch", ignoreCase = true) &&
+                !label.contains("Untertitel", ignoreCase = true)
+        }
+        return label.contains(wanted, ignoreCase = true)
+    }
+
+    /** Hoster entries with the selected track, the preferred hoster first. */
+    fun trackHosters(
+        hosters: List<Hoster>,
+        track: String,
+        preferredHoster: String
+    ): List<Hoster> = hosters
+        .filter { matchesTrack(track, it) }
+        .sortedBy { if (it.name.equals(preferredHoster, ignoreCase = true)) 0 else 1 }
+
+    /**
+     * All entries as a fallback when the selected track is not available. The
+     * preferred hoster comes first, the rest keep the page order.
+     */
+    fun fallbackHosters(
+        hosters: List<Hoster>,
+        preferredHoster: String
+    ): List<Hoster> = hosters
+        .sortedBy { if (it.name.equals(preferredHoster, ignoreCase = true)) 0 else 1 }
+}
