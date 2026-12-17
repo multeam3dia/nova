@@ -847,6 +847,46 @@ Umschalten des Layouts an.
 - Update: Der Installer-Start wird im Diagnose-Protokoll festgehalten, samt gewählter Aktion, Handler und Fehler.
 - Player: Neuer Seitenverhältnis-Knopf in der Steuerung, wie bei Streamflix. Er wechselt zwischen 6 Modi am Handy und 3 Modi am TV.
 
+## Stand 0.9.24 (17.12.2026)
+
+- Einstellungen: Neuer Bereich „Speicher“ zeigt App-Daten, Cache und freien Platz. „Cache leeren“ entfernt Cover und alte Update-Dateien; Favoriten und Fortschritt bleiben.
+- Alte Update-Dateien über 24 Stunden werden beim App-Start entfernt.
+
+## Weitere eigene Ideen (17.12.2026)
+
+72. **Update im Hintergrund vorladen**
+    Die App lädt eine neue APK still, solange sie offen ist und WLAN anliegt. Der Dialog
+    zeigt dann „Update bereit“, und der Installer startet sofort ohne langen Download.
+    Noch nicht umgesetzt.
+
+73. **Diagnose mit Systemdaten**
+    Zusätzlich zu Fehlern: Gerät, Fire-OS-/Android-Version, App-Version, Bildschirmgröße,
+    freier Speicher und der gefundene Installer. Hilft, Fire-TV-Fehler ohne Gerätezugriff
+    einzugrenzen. Noch nicht umgesetzt.
+
+74. **Schnellerer Kaltstart**
+    Baseline Profile, letzte Startseite zuerst aus dem Cache zeigen und Netzprüfungen erst
+    danach starten. Noch nicht umgesetzt.
+
+75. **Speicher und Cache verwalten**
+    Belegten Platz anzeigen, Cache leeren, alte Update-Dateien und Logs begrenzen.
+    Teils umgesetzt in 0.9.24: Anzeige, Cache leeren und alte Update-Dateien. Logs sind
+    auf 200 Zeilen begrenzt; APK verkleinern (R8) offen.
+
+76. **Datensparen / nur WLAN**
+    Update-Download, Cover und automatische Prüfungen nur im WLAN. Noch nicht umgesetzt.
+
+77. **Wiedergabe nach Neustart fortsetzen**
+    Letzte Folge und Position merken und nach Update oder Neustart direkt „Weiterschauen“
+    anbieten. Noch nicht umgesetzt.
+
+78. **Sleep-Timer**
+    Wiedergabe nach wählbarer Zeit stoppen und den Player schließen. Noch nicht umgesetzt.
+
+79. **Weiterschauen aufräumen**
+    Einzelne Einträge entfernen oder den Fortschritt eines Titels auf 0 setzen, ohne die
+    Merkliste zu ändern. Noch nicht umgesetzt.
+
 ## Weitere eigene Idee (17.12.2026)
 
 71. **Downloads mit Auswahl**

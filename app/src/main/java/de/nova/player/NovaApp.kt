@@ -10,6 +10,7 @@ import de.nova.player.data.LibraryStore
 import de.nova.player.data.NewEpisodesChecker
 import de.nova.player.data.NewEpisodesStore
 import de.nova.player.data.SettingsStore
+import de.nova.player.data.StorageInfo
 import de.nova.player.data.isTelevision
 import de.nova.player.source.Sources
 import de.nova.player.update.UpdateCheckResult
@@ -106,6 +107,8 @@ class NovaApp : Application() {
             }
         )
         scope.launch { libraryFor(LibraryStore.DEFAULT_PROFILE).load() }
+        // Update APKs from an earlier run are not needed anymore.
+        scope.launch { runCatching { StorageInfo.clearOldUpdates(this@NovaApp) } }
         // The background service follows the setting at once.
         scope.launch {
             settings.flow

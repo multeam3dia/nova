@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -42,6 +43,7 @@ import de.nova.player.data.Profiles
 import de.nova.player.data.Settings
 import de.nova.player.data.SettingsChoices
 import de.nova.player.data.SettingsStore
+import de.nova.player.data.StorageInfo
 import de.nova.player.data.SubtitleOptions
 import de.nova.player.update.Updater
 import kotlinx.coroutines.Dispatchers
@@ -484,6 +486,10 @@ private fun DataSettings(store: SettingsStore, settings: Settings, library: Libr
 
 @Composable
 private fun InfoSettings() {
+    StorageSection()
+
+    SettingsDivider()
+
     DiagnoseSection()
 
     SettingsDivider()
@@ -505,6 +511,71 @@ private fun InfoSettings() {
 @Composable
 private fun SettingsDivider() {
     Divider(Modifier.padding(vertical = 8.dp))
+}
+
+/**
+ * Shows how much space the app uses. The button removes covers and old update
+ * files, but keeps favorites, progress and settings.
+ */
+@Composable
+private fun StorageSection() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var version by remember { mutableStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf<String?>(null) }
+    val usage by produceState<StorageInfo.Usage?>(initialValue = null, version) {
+        value = withContext(Dispatchers.IO) { runCatching { StorageInfo.usage(context) }.getOrNull() }
+    }
+
+    SectionTitle("Speicher")
+    val used = usage
+    Text(
+        text = when {
+            used == null -> "Speicher wird berechnet …"
+            else -> "App-Daten: ${StorageInfo.formatBytes(used.dataBytes)}, " +
+                "Cache: ${StorageInfo.formatBytes(used.cacheBytes)}. " +
+                "Frei: ${StorageInfo.formatBytes(used.freeBytes)}."
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    Text(
+        text = "Cache leeren entfernt geladene Cover und alte Update-Dateien. " +
+            "Favoriten, Fortschritt und Einstellungen bleiben.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    FilledTonalButton(
+        onClick = {
+            if (!busy) {
+                busy = true
+                scope.launch {
+                    runCatching { StorageInfo.clearCache(context) }.fold(
+                        onSuccess = { freed ->
+                            note = "Cache geleert: ${StorageInfo.formatBytes(freed)} frei."
+                        },
+                        onFailure = { note = "Cache konnte nicht geleert werden." }
+                    )
+                    busy = false
+                    version += 1
+                }
+            }
+        },
+        modifier = Modifier
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .focusRing(RoundedCornerShape(24.dp))
+    ) { Text("Cache leeren", maxLines = 1, softWrap = false) }
+    note?.let { text ->
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+    }
 }
 
 /**
