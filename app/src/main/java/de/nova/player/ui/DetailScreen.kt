@@ -146,7 +146,8 @@ fun DetailScreen(
         }
     }
 
-    // Start on the season of the last episode, else on season 1. Wait for the
+    // Start on the season of the episode to continue. Without a resume, the
+    // largest season with a finished episode wins, else season 1. Wait for the
     // stored progress, so the screen never opens on season 1 by mistake.
     LaunchedEffect(loaded?.url, progressLoaded) {
         val d = loaded ?: return@LaunchedEffect

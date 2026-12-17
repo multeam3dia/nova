@@ -390,7 +390,7 @@ fun ChipRow(
     }
 }
 
-/** Many choices wrap into several rows, so a long season list needs no sideways scroll. */
+/** Many choices wrap into several rows, so chips need no sideways scroll. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChipFlow(

@@ -259,6 +259,38 @@ class EpisodeFeatureLogicTest {
     }
 
     @Test
+    fun startSeasonWithoutResumeUsesLargestFinishedSeason() {
+        val d = details().copy(
+            seasons = listOf(
+                Season("Staffel 1", "s1", 1),
+                Season("Staffel 2", "s2", 2),
+                Season("Staffel 3", "s3", 3)
+            )
+        )
+        val newer = progress("ep11", 900, season = 1, positionMs = 1_440_000)
+        val older = progress("ep31", 500, season = 3, positionMs = 1_440_000)
+        val map = mapOf("ep11" to newer, "ep31" to older)
+        assertNull(WatchLogic.resumeEntry(d, map))
+        assertEquals(2, WatchLogic.startSeasonIndex(d, map))
+    }
+
+    @Test
+    fun startSeasonSkipsSpecialsAndUnknownFinishedSeasons() {
+        val d = details().copy(
+            seasons = listOf(
+                Season("Specials", "s0", 0),
+                Season("Staffel 1", "s1", 1),
+                Season("Staffel 2", "s2", 2)
+            )
+        )
+        val special = WatchLogic.watchedEntry(d, Episode("Special", "sp", 1, 0), null, 900)
+        val unknown = progress("ep7", 800, season = 7, positionMs = 1_440_000)
+        val manual = WatchLogic.watchedEntry(d, Episode("Folge 3", "ep3", 3, 2), null, 500)
+        val map = mapOf("sp" to special, "ep7" to unknown, "ep3" to manual)
+        assertEquals(2, WatchLogic.startSeasonIndex(d, map))
+    }
+
+    @Test
     fun startSeasonIgnoresEntriesOfOtherTitles() {
         val d = details().copy(
             seasons = listOf(

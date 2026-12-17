@@ -87,14 +87,22 @@ object WatchLogic {
 
     /**
      * The season to show when a title opens: the season of the episode the
-     * "Weiterspielen" button continues, else the season of the last watched
-     * episode, else "Staffel 1". "Filme" never wins: the user picks the films
-     * by hand. Falls back to the first numbered season, then to the first entry.
+     * "Weiterspielen" button continues. Without a resume, the largest season
+     * with an episode already watched to the end wins, else the last played
+     * season, else "Staffel 1". "Filme" and specials (number 0) never win:
+     * the user picks them by hand. Falls back to the first numbered season,
+     * then to the first entry.
      */
     fun startSeasonIndex(details: Details, progress: Map<String, ProgressEntry>): Int {
         if (details.seasons.isEmpty()) return 0
+        val finished = entriesFor(details, progress)
+            .filter { it.finished && it.season > 0 }
+            .map { it.season }
+            .filter { season -> details.seasons.any { it.number == season } }
+            .maxOrNull()
         val wanted = listOfNotNull(
             resumeEntry(details, progress)?.season?.takeIf { it > 0 },
+            finished,
             lastPlayedSeason(details, progress)?.takeIf { it > 0 }
         ).distinct()
         for (season in wanted) {

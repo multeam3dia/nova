@@ -752,6 +752,14 @@ Detailseiten: Die Staffelleiste bricht auf die Bildschirmbreite um, statt seitli
 zu scrollen. Beim Öffnen liegt der Fokus auf der zuletzt gesehenen Staffel, sonst
 auf Staffel 1; die Auswahl wartet auf den gespeicherten Fortschritt.
 
+## Stand 0.9.9 (17.12.2026)
+
+Detailseiten: Ohne „Weiterschauen“ liegt der Fokus auf der höchsten Staffel mit
+einer fertig geschauten Folge, sonst wie bisher. „Meine Liste“ zeigt alle Titel
+in „Weiterschauen“ ohne 30er-Limit; die Suche in der Favoritenliste ist entfernt.
+Die Buchstabenleisten (#, A–Z) brechen auf die Bildschirmbreite um, statt seitlich
+zu scrollen.
+
 ## Weitere eigene Idee (17.12.2026)
 
 71. **Downloads mit Auswahl**

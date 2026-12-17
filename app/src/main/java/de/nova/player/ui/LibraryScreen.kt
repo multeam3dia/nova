@@ -63,15 +63,13 @@ fun LibraryScreen(
 
     // 0 is the "Weiterschauen" tab, 1 the "Favoritenliste" tab, 2 "Neue Folgen".
     var tab by rememberSaveable { mutableStateOf(0) }
-    var showAllContinue by rememberSaveable { mutableStateOf(false) }
 
     // "Weiterschauen": 0 = all categories, 1..3 = the kinds; null = all letters.
     var continueFilter by rememberSaveable { mutableStateOf(0) }
     var continueLetter by rememberSaveable { mutableStateOf<String?>(null) }
     var continueByTitle by rememberSaveable { mutableStateOf(false) }
 
-    // Search, filter, letter and sort of the watchlist.
-    var query by rememberSaveable { mutableStateOf("") }
+    // Filter, letter and sort of the watchlist.
     var filter by rememberSaveable { mutableStateOf(0) }
     var letter by rememberSaveable { mutableStateOf<String?>(null) }
     var byTitle by rememberSaveable { mutableStateOf(false) }
@@ -83,18 +81,14 @@ fun LibraryScreen(
 
     val allContinue = LibraryLogic.started(progress)
     val continueCounts = LibraryLogic.continueCounts(progress)
-    // Every matching entry, so the page can say how many there are.
-    val continueMatches = LibraryLogic.visible(
+    val continueList = LibraryLogic.visible(
         progress,
-        showAll = true,
         kind = pickedContinueKind,
         letter = pickedContinueLetter,
         byTitle = continueByTitle
     )
-    val continueList = if (showAllContinue) continueMatches
-    else continueMatches.take(LibraryLogic.CONTINUE_LIMIT)
-    val list = LibraryLogic.watchlist(watchlist, kind, query, byTitle, pickedLetter)
-    val counts = LibraryLogic.watchCounts(watchlist, query)
+    val list = LibraryLogic.watchlist(watchlist, kind, byTitle = byTitle, letter = pickedLetter)
+    val counts = LibraryLogic.watchCounts(watchlist)
     val newRows = watchlist.values
         .filter { newEntries.containsKey(it.url) }
         .sortedByDescending { newEntries[it.url]?.updatedAt ?: 0L }
@@ -137,19 +131,6 @@ fun LibraryScreen(
                 }
             }
             1 -> {
-                if (watchlist.isNotEmpty()) {
-                    item(key = "watch-search") {
-                        // On a TV the field stays read only until OK opens the keyboard.
-                        TvTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            label = "In der Favoritenliste suchen",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
-                        )
-                    }
-                }
                 item(key = "watch-filter") {
                     ChipRow(
                         labels = listOf("Alle") +
@@ -180,7 +161,6 @@ fun LibraryScreen(
                             when {
                                 watchlist.isEmpty() ->
                                     "Noch nichts in der Favoritenliste. Nutze den Favoriten-Knopf auf einer Detailseite."
-                                query.isNotBlank() -> "Kein Treffer für „${query.trim()}“."
                                 pickedLetter != null ->
                                     "Unter „${Letters.label(pickedLetter)}“ ist nichts in der Favoritenliste."
                                 else -> "In dieser Kategorie ist nichts in der Favoritenliste."
@@ -233,7 +213,7 @@ fun LibraryScreen(
                         }
                     }
                 }
-                if (continueMatches.isEmpty()) {
+                if (continueList.isEmpty()) {
                     item(key = "continue-empty") {
                         EmptyNote(
                             when {
@@ -260,14 +240,6 @@ fun LibraryScreen(
                             }
                         )
                     }
-                    if (continueMatches.size > LibraryLogic.CONTINUE_LIMIT) {
-                        item(key = "continue-more") {
-                            LoadMoreButton(
-                                if (showAllContinue) "Weniger anzeigen"
-                                else "Alle anzeigen (${continueMatches.size})"
-                            ) { showAllContinue = !showAllContinue }
-                        }
-                    }
                 }
             }
         }
@@ -277,7 +249,7 @@ fun LibraryScreen(
 /** The A–Z bar: "Alle" first, then "#" for digits and symbols, then A to Z. */
 @Composable
 private fun LetterRow(selected: String?, onSelect: (String?) -> Unit) {
-    ChipRow(
+    ChipFlow(
         labels = listOf("Alle") + Letters.all.map { Letters.label(it) },
         selected = if (selected == null) 0 else 1 + Letters.all.indexOf(selected),
         onSelect = { index -> onSelect(if (index == 0) null else Letters.all[index - 1]) },

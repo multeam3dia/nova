@@ -580,7 +580,7 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        ChipRow(
+        ChipFlow(
             labels = Letters.all.map { Letters.label(it) },
             selected = Letters.all.indexOf(letter),
             onSelect = { index ->

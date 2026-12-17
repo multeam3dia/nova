@@ -15,10 +15,7 @@ object LibraryLogic {
     /** One threshold for saving and resuming progress: 10 seconds. */
     const val MIN_PROGRESS_MS = 10_000L
 
-    /** The "Weiterschauen" section shows 30 titles, then "Alle anzeigen". */
-    const val CONTINUE_LIMIT = 30
-
-    /** The home screen row shows the same number as the section in "Meine Liste". */
+    /** The home screen row shows 30 titles. "Meine Liste" shows all of them. */
     const val HOME_CONTINUE_LIMIT = 30
 
     /** Episodes per block in a long season list. */
@@ -39,7 +36,6 @@ object LibraryLogic {
      */
     fun visible(
         progress: Map<String, ProgressEntry>,
-        showAll: Boolean,
         kind: Kind? = null,
         letter: String? = null,
         byTitle: Boolean = false
@@ -47,7 +43,7 @@ object LibraryLogic {
         val filtered = started(progress)
             .filter { kind == null || LibraryStore.kindOf(it.kind) == kind }
             .filter { letter == null || letterOf(it.displayTitle()) == letter }
-        val sorted = if (byTitle) {
+        return if (byTitle) {
             val order = Collator.getInstance(Locale.GERMAN).apply {
                 strength = Collator.SECONDARY
             }
@@ -58,7 +54,6 @@ object LibraryLogic {
         } else {
             filtered
         }
-        return if (showAll) sorted else sorted.take(CONTINUE_LIMIT)
     }
 
     /** Started titles per category, for the category chips of "Weiterschauen". */
@@ -78,20 +73,17 @@ object LibraryLogic {
 
     /**
      * Watchlist entries of one category, or all when [kind] is null.
-     * [query] filters by title, [byTitle] sorts A–Z, else newest first.
+     * [byTitle] sorts A–Z, else newest first.
      */
     fun watchlist(
         list: Map<String, WatchEntry>,
         kind: Kind?,
-        query: String = "",
         byTitle: Boolean = false,
         letter: String? = null
     ): List<WatchEntry> {
-        val needle = fold(query.trim())
         val filtered = list.values
             .filter { kind == null || LibraryStore.kindOf(it.kind) == kind }
             .filter { letter == null || letterOf(it.title) == letter }
-            .filter { needle.isEmpty() || fold(it.title).contains(needle) }
         return if (byTitle) {
             // A German collator ignores case and puts umlauts next to A, O, U.
             val order = Collator.getInstance(Locale.GERMAN).apply {
@@ -106,14 +98,11 @@ object LibraryLogic {
         }
     }
 
-    /** Watchlist entries per category. [query] narrows the count like the search does. */
-    fun watchCounts(list: Map<String, WatchEntry>, query: String = ""): Map<Kind, Int> {
-        val needle = fold(query.trim())
-        return list.values
-            .filter { needle.isEmpty() || fold(it.title).contains(needle) }
+    /** Watchlist entries per category. */
+    fun watchCounts(list: Map<String, WatchEntry>): Map<Kind, Int> =
+        list.values
             .groupingBy { LibraryStore.kindOf(it.kind) }
             .eachCount()
-    }
 
     /** Episodes of a season that are not finished, in the order of the source. */
     fun unwatched(episodes: List<Episode>, progress: Map<String, ProgressEntry>): List<Episode> =
@@ -181,12 +170,4 @@ object LibraryLogic {
     }
 
     private fun ProgressEntry.displayTitle(): String = showTitle.ifBlank { title }
-
-    /** Lower case and plain vowels, so "uber" finds "Über" and "strasse" finds "Straße". */
-    private fun fold(text: String): String =
-        text.lowercase(Locale.ROOT)
-            .replace("ä", "a")
-            .replace("ö", "o")
-            .replace("ü", "u")
-            .replace("ß", "ss")
 }

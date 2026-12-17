@@ -54,19 +54,18 @@ class LibraryLogicTest {
     }
 
     @Test
-    fun hidesRowsAfterTheLimit() {
+    fun visibleShowsAllStartedEntries() {
         val map = (1..34).associate { n ->
             "e$n" to progress("e$n", 60_000, 1_440_000, n.toLong())
         }
-        assertEquals(30, LibraryLogic.CONTINUE_LIMIT)
-        assertEquals(LibraryLogic.CONTINUE_LIMIT, LibraryLogic.visible(map, false).size)
-        assertEquals(34, LibraryLogic.visible(map, true).size)
-        assertEquals("e34", LibraryLogic.visible(map, false).first().key)
-        assertTrue(LibraryLogic.visible(map, false).none { it.key == "e4" })
+        val all = LibraryLogic.visible(map)
+        assertEquals(34, all.size)
+        assertEquals("e34", all.first().key)
+        assertTrue(all.any { it.key == "e4" })
     }
 
     @Test
-    fun watchlistSearchAndSort() {
+    fun watchlistSortByTitleAndDate() {
         fun watch(url: String, title: String, kind: Kind, addedAt: Long) = WatchEntry(
             url = url,
             title = title,
@@ -89,56 +88,10 @@ class LibraryLogicTest {
             listOf("1", "3", "2"),
             LibraryLogic.watchlist(map, Kind.MOVIE).map { it.url }
         )
-        assertEquals(
-            listOf("4", "2"),
-            LibraryLogic.watchlist(map, null, query = "al").map { it.url }
-        )
-        assertEquals(
-            listOf("4"),
-            LibraryLogic.watchlist(map, Kind.SERIES, query = "  alpha ").map { it.url }
-        )
-        assertTrue(LibraryLogic.watchlist(map, null, query = "xyz").isEmpty())
     }
 
     @Test
-    fun watchlistSearchIgnoresCaseAndUmlauts() {
-        fun watch(url: String, title: String) = WatchEntry(
-            url = url,
-            title = title,
-            source = "FILMO",
-            kind = Kind.MOVIE.name,
-            addedAt = 100
-        )
-        val map = mapOf(
-            "u" to watch("u", "Über"),
-            "s" to watch("s", "Straße"),
-            "a" to watch("a", "Ärger"),
-            "z" to watch("z", "Zebra")
-        )
-        assertEquals(
-            listOf("u"),
-            LibraryLogic.watchlist(map, null, query = "uber").map { it.url }
-        )
-        assertEquals(
-            listOf("u"),
-            LibraryLogic.watchlist(map, null, query = " ÜBER ").map { it.url }
-        )
-        assertEquals(
-            listOf("a"),
-            LibraryLogic.watchlist(map, null, query = "arger").map { it.url }
-        )
-        assertEquals(
-            listOf("s"),
-            LibraryLogic.watchlist(map, null, query = "STRASSE").map { it.url }
-        )
-        assertEquals(
-            listOf("z"),
-            LibraryLogic.watchlist(map, null, query = "ZEBRA").map { it.url }
-        )
-    }
-
-    @Test
-    fun watchlistCountsFollowSearch() {
+    fun watchlistCountsByKind() {
         fun watch(url: String, title: String, kind: Kind) = WatchEntry(
             url = url,
             title = title,
@@ -157,15 +110,6 @@ class LibraryLogicTest {
             mapOf(Kind.MOVIE to 3, Kind.SERIES to 1, Kind.ANIME to 1),
             LibraryLogic.watchCounts(map)
         )
-        assertEquals(
-            mapOf(Kind.MOVIE to 1, Kind.SERIES to 1),
-            LibraryLogic.watchCounts(map, "al")
-        )
-        assertEquals(
-            mapOf(Kind.ANIME to 1),
-            LibraryLogic.watchCounts(map, " UBER ")
-        )
-        assertTrue(LibraryLogic.watchCounts(map, "xyz").isEmpty())
     }
 
     @Test
@@ -263,19 +207,19 @@ class LibraryLogicTest {
         )
         assertEquals(
             listOf("s", "a", "m"),
-            LibraryLogic.visible(map, showAll = true).map { it.key }
+            LibraryLogic.visible(map).map { it.key }
         )
         assertEquals(
             listOf("s", "a", "m"),
-            LibraryLogic.visible(map, showAll = true, byTitle = true).map { it.key }
+            LibraryLogic.visible(map, byTitle = true).map { it.key }
         )
         assertEquals(
             listOf("s"),
-            LibraryLogic.visible(map, showAll = true, kind = Kind.SERIES).map { it.key }
+            LibraryLogic.visible(map, kind = Kind.SERIES).map { it.key }
         )
         assertEquals(
             listOf("s", "a"),
-            LibraryLogic.visible(map, showAll = true, letter = "A").map { it.key }
+            LibraryLogic.visible(map, letter = "A").map { it.key }
         )
         assertEquals(
             mapOf(Kind.MOVIE to 1, Kind.SERIES to 1, Kind.ANIME to 1),
