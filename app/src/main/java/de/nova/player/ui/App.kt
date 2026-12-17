@@ -130,18 +130,12 @@ fun NovaRoot() {
         }
     }
 
-    // Automatic update check: at start, on each return to the app and while
-    // it stays open. A TV checks every 30 minutes, a phone every 6 hours.
-    // After a failure the check tries again soon, so a failed start check
-    // before the network is ready is not lost. A new release opens the
-    // install dialog.
+    // Automatic update checks run in the app process, so the TV screen saver
+    // or a short background phase does not stop the timer. Each return to the
+    // app asks at once, unless a check just ran.
     LaunchedEffect(lifecycleOwner, isTv) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            var failedTries = 0
-            while (true) {
-                failedTries = if (app.checkUpdate()) 0 else failedTries + 1
-                delay(UpdatePolicy.nextDelayMs(failedTries, isTv))
-            }
+            app.checkUpdateOnForeground()
         }
     }
 

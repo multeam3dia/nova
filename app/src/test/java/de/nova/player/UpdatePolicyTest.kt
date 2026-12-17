@@ -1,6 +1,5 @@
 package de.nova.player
 
-import de.nova.player.update.UpdateGate
 import de.nova.player.update.UpdatePolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,14 +16,14 @@ class UpdatePolicyTest {
     }
 
     @Test
-    fun retryDelayGrowsAndStopsAtTheMinimumGap() {
+    fun retryDelayGrowsAndStopsAtTheMaximum() {
         assertEquals(30_000L, UpdatePolicy.retryDelayMs(1))
         assertEquals(60_000L, UpdatePolicy.retryDelayMs(2))
         assertEquals(120_000L, UpdatePolicy.retryDelayMs(3))
         assertEquals(240_000L, UpdatePolicy.retryDelayMs(4))
         assertEquals(480_000L, UpdatePolicy.retryDelayMs(5))
-        assertEquals(UpdatePolicy.MIN_GAP_MS, UpdatePolicy.retryDelayMs(6))
-        assertEquals(UpdatePolicy.MIN_GAP_MS, UpdatePolicy.retryDelayMs(99))
+        assertEquals(UpdatePolicy.RETRY_MAX_MS, UpdatePolicy.retryDelayMs(6))
+        assertEquals(UpdatePolicy.RETRY_MAX_MS, UpdatePolicy.retryDelayMs(99))
         assertEquals(30_000L, UpdatePolicy.retryDelayMs(0))
     }
 
@@ -45,20 +44,4 @@ class UpdatePolicyTest {
         assertFalse(UpdatePolicy.showDialog(inPlayer = true))
     }
 
-    @Test
-    fun failedCheckDoesNotBlockTheNextTry() {
-        var clock = 1_000_000L
-        val gate = UpdateGate { clock }
-        assertTrue(gate.allowsCheck())
-
-        // No markSuccess after a failure: the next call runs at once.
-        clock += 1_000L
-        assertTrue(gate.allowsCheck())
-
-        gate.markSuccess()
-        clock += UpdatePolicy.MIN_GAP_MS - 1
-        assertFalse(gate.allowsCheck())
-        clock += 1
-        assertTrue(gate.allowsCheck())
-    }
 }

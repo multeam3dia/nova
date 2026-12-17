@@ -782,6 +782,12 @@ Umschalten des Layouts an.
 - A–Z: Der Filter „Im Verzeichnis filtern“ ist eingeklappt und öffnet sich über einen Trichter-Knopf in der Buchstabenleiste. Aktiv ist der Knopf orange; beim Wechsel von Kategorie, Bereich oder Buchstabe schließt er sich.
 - Suche: Der Suchverlauf bleibt etwa ein Drittel kürzer sichtbar.
 
+## Stand 0.9.13 (17.12.2026)
+
+- Update-Prüfung läuft im App-Prozess weiter, auch wenn der Fire-TV-Bildschirmschoner die App pausiert; die 30-Minuten-Prüfung wird nicht mehr abgebrochen.
+- Beim App-Start und bei Rückkehr in die App wird geprüft (höchstens alle 5 Minuten); Fire TV alle 30 Minuten, Telefon alle 6 Stunden, auch nach Layoutwechsel.
+- Nach Fehlern: bis zu fünfmal erneut (30 s, dann verdoppelt), danach normaler Abstand.
+
 ## Weitere eigene Idee (17.12.2026)
 
 71. **Downloads mit Auswahl**

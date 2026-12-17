@@ -1,16 +1,20 @@
 package de.nova.player
 
 import android.app.Application
+import android.os.SystemClock
 import de.nova.player.core.Kind
 import de.nova.player.data.ContentCache
 import de.nova.player.data.Diagnose
+import de.nova.player.data.LayoutMode
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.NewEpisodesChecker
 import de.nova.player.data.NewEpisodesStore
 import de.nova.player.data.SettingsStore
+import de.nova.player.data.isTelevision
 import de.nova.player.source.Sources
-import de.nova.player.update.UpdateGate
+import de.nova.player.update.UpdateCheckResult
 import de.nova.player.update.UpdateRelease
+import de.nova.player.update.UpdateScheduler
 import de.nova.player.update.Updater
 import de.nova.player.update.Version
 import de.nova.player.work.NewEpisodesScheduler
@@ -53,10 +57,7 @@ class NovaApp : Application() {
     private val cacheWriter = Executors.newSingleThreadExecutor()
     private val checkLock = Mutex()
     private val updateLock = Mutex()
-
-    // Only a successful check starts the gap. A failed check at start, for
-    // example before the network is ready, must not block the next check.
-    private val updateGate = UpdateGate()
+    private lateinit var updateScheduler: UpdateScheduler
     private val startChecked = Collections.synchronizedSet(HashSet<String>())
 
     override fun onCreate() {
@@ -99,41 +100,62 @@ class NovaApp : Application() {
                     runCatching { NewEpisodesScheduler.sync(this@NovaApp, mode, hours) }
                 }
         }
-        scope.launch { checkUpdate() }
+        // The timer runs in the app process, so a paused screen or the TV
+        // screen saver does not stop the periodic update checks.
+        updateScheduler = UpdateScheduler(
+            scope = scope,
+            check = { checkUpdate() },
+            isTv = { tvLayout() },
+            now = { SystemClock.elapsedRealtime() }
+        )
+        updateScheduler.start()
     }
 
     /**
-     * Checks GitHub for a newer release. The app calls this at start and then
-     * regularly while it is open. A skipped version and "Später" stay quiet.
-     * The manual check in the settings always works.
-     * Returns false only when the check failed and should be tried again soon.
+     * Checks GitHub for a newer release. The automatic scheduler calls this
+     * at app start and then regularly while the app process lives. A skipped
+     * version and "Später" stay quiet. The manual check in the settings always
+     * works and does not use this path.
      */
-    suspend fun checkUpdate(): Boolean = withContext(Dispatchers.IO) {
+    suspend fun checkUpdate(): UpdateCheckResult = withContext(Dispatchers.IO) {
         updateLock.withLock {
-            if (_pendingUpdate.value != null) return@withLock true
-            if (!updateGate.allowsCheck()) return@withLock true
+            if (_pendingUpdate.value != null) return@withLock UpdateCheckResult.SKIPPED
             val prefs = try {
                 settings.flow.first()
             } catch (t: Throwable) {
                 Diagnose.record("Update-Hinweis", t)
-                return@withLock false
+                return@withLock UpdateCheckResult.FAILED
             }
-            if (System.currentTimeMillis() < prefs.updateSnoozeUntil) return@withLock true
+            if (System.currentTimeMillis() < prefs.updateSnoozeUntil) {
+                return@withLock UpdateCheckResult.SKIPPED
+            }
             try {
                 val release = Updater.latest(prefs.updateRepo)
-                // Only a real answer starts the gap.
-                updateGate.markSuccess()
                 if (!Version.isNewer(release.tag, Updater.currentVersion(this@NovaApp))) {
-                    return@withLock true
+                    return@withLock UpdateCheckResult.CHECKED
                 }
-                if (release.tag == prefs.skippedVersion) return@withLock true
+                if (release.tag == prefs.skippedVersion) {
+                    return@withLock UpdateCheckResult.CHECKED
+                }
                 _pendingUpdate.value = release
-                true
+                UpdateCheckResult.CHECKED
             } catch (t: Throwable) {
                 Diagnose.record("Update-Hinweis", t)
-                false
+                UpdateCheckResult.FAILED
             }
         }
+    }
+
+    /** A return to the app or a layout change asks for a check soon. */
+    fun checkUpdateOnForeground() {
+        updateScheduler.wake()
+    }
+
+    /** TV layout: device detection plus the manual layout setting. */
+    private suspend fun tvLayout(): Boolean {
+        val detected = isTelevision()
+        val layout = runCatching { settings.flow.first().layout }.getOrNull()
+        return LayoutMode.usesTv(layout, detected)
     }
 
     /** Hides the banner after the user opened the update area. */

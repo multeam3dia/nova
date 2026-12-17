@@ -1,7 +1,5 @@
 package de.nova.player.ui
 
-import android.content.Context
-import android.content.pm.PackageManager
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.RowScope
@@ -43,13 +41,10 @@ import androidx.compose.ui.unit.dp
 import de.nova.player.NovaApp
 import de.nova.player.data.LayoutMode
 import de.nova.player.data.Settings
+import de.nova.player.data.isTelevision
 
 /** True on Android TV and Fire TV. */
 val LocalIsTv = staticCompositionLocalOf { false }
-
-fun Context.isTelevision(): Boolean =
-    packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
-        packageManager.hasSystemFeature(PackageManager.FEATURE_TELEVISION)
 
 @Composable
 fun ProvideTvFlag(content: @Composable () -> Unit) {

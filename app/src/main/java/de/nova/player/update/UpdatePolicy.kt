@@ -8,11 +8,14 @@ object UpdatePolicy {
     /** A TV checks more often while the app is open. */
     const val TV_INTERVAL_MS = 30L * 60L * 1000L
 
-    /** No second successful check right after start or resume. */
-    const val MIN_GAP_MS = 15L * 60L * 1000L
+    /** A return to the app asks once more at most this often. */
+    const val RESUME_MIN_GAP_MS = 5L * 60L * 1000L
 
     /** Shortest wait after a failed check. Each further failure doubles it. */
     const val RETRY_MIN_MS = 30L * 1000L
+
+    /** Longest wait between the quick retries after failures. */
+    const val RETRY_MAX_MS = 8L * 60L * 1000L
 
     /** After this many failed rounds the normal interval applies again. */
     const val MAX_RETRIES = 5
@@ -21,8 +24,8 @@ object UpdatePolicy {
 
     /** Wait after [failedTries] failed checks in a row. */
     fun retryDelayMs(failedTries: Int): Long {
-        val shift = (failedTries - 1).coerceIn(0, 5)
-        return (RETRY_MIN_MS shl shift).coerceAtMost(MIN_GAP_MS)
+        val shift = (failedTries - 1).coerceIn(0, 4)
+        return (RETRY_MIN_MS shl shift).coerceAtMost(RETRY_MAX_MS)
     }
 
     /**
@@ -35,26 +38,4 @@ object UpdatePolicy {
 
     /** The update dialog waits while an episode or film plays. */
     fun showDialog(inPlayer: Boolean): Boolean = !inPlayer
-}
-
-/**
- * Remembers the time of the last successful update check. A failed check,
- * for example at start before the network is ready, does not start the gap,
- * so the next check can try again at once.
- */
-class UpdateGate(
-    private val now: () -> Long = { System.currentTimeMillis() }
-) {
-    private var checkedAt = 0L
-
-    /** True when a check may run now. */
-    fun allowsCheck(): Boolean {
-        if (checkedAt == 0L) return true
-        return now() - checkedAt >= UpdatePolicy.MIN_GAP_MS
-    }
-
-    /** Starts the gap. Call only after GitHub gave an answer. */
-    fun markSuccess() {
-        checkedAt = now()
-    }
 }

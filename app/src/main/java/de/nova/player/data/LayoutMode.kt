@@ -1,5 +1,13 @@
 package de.nova.player.data
 
+import android.content.Context
+import android.content.pm.PackageManager
+
+/** True on Android TV and Fire TV. */
+fun Context.isTelevision(): Boolean =
+    packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+        packageManager.hasSystemFeature(PackageManager.FEATURE_TELEVISION)
+
 /** The user can pick the layout by hand when the device is not detected right. */
 enum class LayoutMode(val label: String) {
     AUTO("Automatisch"),
