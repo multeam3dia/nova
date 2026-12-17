@@ -584,13 +584,8 @@ fun CollapsibleChipFlow(
             rows.forEachIndexed { rowIndex, row ->
                 var x = 0
                 row.forEach { index ->
-                    if (index == toggleIndex) {
-                        // The toggle sits at the right end of its row.
-                        measured[index].placeRelative((width - widths[index]).coerceAtLeast(0), y)
-                    } else {
-                        measured[index].placeRelative(x, y)
-                        x += widths[index] + gapX
-                    }
+                    measured[index].placeRelative(x, y)
+                    x += widths[index] + gapX
                 }
                 y += rowHeights[rowIndex] + gapY
             }

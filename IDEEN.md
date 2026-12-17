@@ -833,6 +833,10 @@ Umschalten des Layouts an.
 - Update-Dialog (TV): Der Dialog schließt zuerst, danach startet der Installer aus der App wie über den Knopf in den Einstellungen. Fehler zeigen „Erneut versuchen“.
 - Beliebt: Die Gruppenreihe füllt den Platz bis „Mehr“ mit allen Knöpfen, die passen; „Mehr“ sitzt am rechten Ende.
 
+## Stand 0.9.21 (17.12.2026)
+
+- „Mehr“ steht wieder direkt mit dem normalen Abstand neben dem letzten Knopf.
+
 ## Weitere eigene Idee (17.12.2026)
 
 71. **Downloads mit Auswahl**
