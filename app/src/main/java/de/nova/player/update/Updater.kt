@@ -230,18 +230,23 @@ object Updater {
     }
 
     fun install(context: Context, apk: File) {
-        val intent = if (Build.VERSION.SDK_INT >= 24) {
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", apk)
-            Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, APK_MIME)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                .also { it.clipData = ClipData.newRawUri("", uri) }
+        runCatching { apk.setReadable(true, false) }
+        val uri = if (Build.VERSION.SDK_INT >= 24) {
+            FileProvider.getUriForFile(context, "${context.packageName}.files", apk)
         } else {
-            @Suppress("DEPRECATION")
-            Intent(Intent.ACTION_VIEW).setDataAndType(Uri.fromFile(apk), APK_MIME)
-        }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (runCatching { context.startActivity(intent) }.isFailure) {
-            throw UpdateError("Der Fire TV hat keinen Installer für APK-Dateien gefunden.")
+            Uri.fromFile(apk)
         }
+        fun installIntent(action: String) = Intent(action)
+            .setDataAndType(uri, APK_MIME)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+            .also { if (Build.VERSION.SDK_INT >= 24) it.clipData = ClipData.newRawUri("", uri) }
+        // Some Fire TV versions do not answer ACTION_VIEW. The package
+        // installer intent is the fallback, like in Streamflix.
+        if (runCatching { context.startActivity(installIntent(Intent.ACTION_VIEW)) }.isSuccess) return
+        if (runCatching { context.startActivity(installIntent(Intent.ACTION_INSTALL_PACKAGE)) }.isSuccess) return
+        throw UpdateError("Der Fire TV hat keinen Installer für APK-Dateien gefunden.")
     }
 }

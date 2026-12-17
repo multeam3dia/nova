@@ -410,7 +410,11 @@ private sealed interface InstallUi {
     data class Downloading(val percent: Int) : InstallUi
     data class Blocked(val file: File) : InstallUi
     data class Ready(val file: File) : InstallUi
-    data class Failed(val message: String, val retryDownload: Boolean = true) : InstallUi
+    data class Failed(
+        val message: String,
+        val retryDownload: Boolean = true,
+        val installFile: File? = null
+    ) : InstallUi
 }
 
 /**
@@ -423,7 +427,7 @@ fun UpdateDialog(
     release: UpdateRelease,
     onLater: () -> Unit,
     onSkip: () -> Unit,
-    onInstallStarted: (File) -> Unit
+    onInstallStarted: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -453,9 +457,18 @@ fun UpdateDialog(
             state = InstallUi.Blocked(file)
             return
         }
-        // The app closes this dialog first, then starts the installer from
-        // the activity, like the button in the settings.
-        onInstallStarted(file)
+        // Start the installer before the dialog closes, like the update in
+        // Streamflix. The dialog closes right after the installer is open.
+        runCatching { Updater.install(context, file) }
+            .onSuccess { onInstallStarted() }
+            .onFailure { error ->
+                Diagnose.record("Update", error)
+                state = InstallUi.Failed(
+                    error.message ?: "Installer nicht gestartet",
+                    retryDownload = false,
+                    installFile = file
+                )
+            }
     }
 
     fun load() {
@@ -683,21 +696,28 @@ fun UpdateDialog(
                                 }
                             }
                             is InstallUi.Failed -> {
+                                val canRetry = s.retryDownload || s.installFile != null
                                 Button(
-                                    onClick = { if (s.retryDownload) load() else onLater() },
+                                    onClick = {
+                                        when {
+                                            s.installFile != null -> start(s.installFile)
+                                            s.retryDownload -> load()
+                                            else -> onLater()
+                                        }
+                                    },
                                     modifier = Modifier
                                         .widthIn(max = maxButtonWidth)
                                         .focusRequester(primaryFocus)
                                         .focusRing(RoundedCornerShape(24.dp))
                                 ) {
                                     Text(
-                                        if (s.retryDownload) "Erneut versuchen" else "Schließen",
+                                        if (canRetry) "Erneut versuchen" else "Schließen",
                                         maxLines = 1,
                                         softWrap = false,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                if (s.retryDownload) {
+                                if (canRetry) {
                                     FilledTonalButton(
                                         onClick = onLater,
                                         modifier = Modifier

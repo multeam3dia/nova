@@ -837,6 +837,11 @@ Umschalten des Layouts an.
 
 - „Mehr“ steht wieder direkt mit dem normalen Abstand neben dem letzten Knopf.
 
+## Stand 0.9.22 (17.12.2026)
+
+- Update-Dialog startet den Installer jetzt direkt mit den Fire-TV-Zusatzoptionen aus Streamflix.
+- Fallback auf den Paket-Installer und Manifest-Abfrage ergänzt.
+
 ## Weitere eigene Idee (17.12.2026)
 
 71. **Downloads mit Auswahl**
