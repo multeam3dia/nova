@@ -899,3 +899,32 @@ Umschalten des Layouts an.
     Folge oder Film, ganze Staffel, alle noch nicht gesehenen Folgen einer Staffel
     oder die ganze Serie. Am Fire TV gelten Speicherplatz und Rechte als Grenze.
     Noch nicht umgesetzt.
+
+## Weitere eigene Idee (17.12.2026)
+
+80. **Quellen und Hoster-Auflösung in ein gemeinsames Repo auslagern**
+    Für Android, Desktop und Switch dieselben Quellen (AniWorld, Filmo, Serienstream)
+    und dieselbe Hoster-Auflösung nur einmal warten. Analyse am 17.12.2026:
+    - Geeignet: `source/` (Aniworld 192, Filmo 234, Serienstream 169, ContentSource
+      235 Zeilen) und `stream/Extractors.kt` (175 Zeilen). Dieser Teil ändert sich am
+      häufigsten (Seitenumbau, tote Hoster) und ist in allen Versionen gleich.
+    - Kaum Android-Bindung: nur `android.util.Log` in `Net.kt` und `Extractors.kt`.
+      Der Rest ist OkHttp + jsoup + kotlinx.serialization. HTML-Fixtures für Tests
+      sind vorhanden.
+    - `Net` nicht mitnehmen, sondern hinter eine kleine Schnittstelle legen
+      (`fetch(url)` mit Cookies/Headern). Dann ist die Quellen-Logik reines Parsen.
+    - Vorschlag: 1. Android-frei machen (Logger-Schnittstelle, `Net` als Interface,
+      reine Datenmodelle ins gemeinsame Modul). 2. Repo `nova-sources` (Kotlin/JVM
+      oder Multiplatform) mit `source/`, `stream/` und den Fixtures als Tests.
+      Android und Desktop binden es per Gradle-Composite-Build oder Submodul ein,
+      feste Version per Tag. 3. Switch: Kotlin/JVM läuft dort nicht. Entweder die
+      Logik in C/C++/Rust umsetzen und mit denselben Testdaten prüfen, oder nur den
+      Kern (Hoster-Auflösung) in C/C++ schreiben und per JNI nutzen. Die Hoster-
+      Extraktoren sind nur Regex + JSON, also gut portierbar.
+    - Nicht ins gemeinsame Repo: UI, Player, Update-Code, Keys, Cookies und
+      plattformspezifisches Netzwerk. Keine API-Keys in das Repo.
+    - Risiko: Quellen sind der instabilste Teil. Jede App pinnt eine feste Version,
+      damit ein Quellen-Update nicht alle drei gleichzeitig bricht.
+    - Erst angehen, wenn die zweite Version (Desktop oder Switch) die Quellen
+      wirklich nutzt. Vorher bleibt der Code in Nova.
+    Noch nicht umgesetzt.
