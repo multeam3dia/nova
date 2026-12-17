@@ -872,6 +872,11 @@ Umschalten des Layouts an.
     Belegten Platz anzeigen, Cache leeren, alte Update-Dateien und Logs begrenzen.
     Teils umgesetzt in 0.9.24: Anzeige, Cache leeren und alte Update-Dateien. Logs sind
     auf 200 Zeilen begrenzt; APK verkleinern (R8) offen.
+    Stand 17.12.2026 zurückgestellt: Ein lokaler Test mit R8 machte die Release-APK
+    3,1 MB klein statt 15,3 MB. 14,5 MB sind aber schon klein, und der Gewinn beim
+    Update ist gering. Dafür steigt das Risiko für Laufzeitfehler, weil umbenannte
+    Klassen und Sonderregeln (Sichern, Datenbank, HTML-Parser) erst auf einem Gerät
+    geprüft werden können. Nur wieder aufnehmen, wenn es einen konkreten Bedarf gibt.
 
 76. **Datensparen / nur WLAN**
     Update-Download, Cover und automatische Prüfungen nur im WLAN. Noch nicht umgesetzt.
