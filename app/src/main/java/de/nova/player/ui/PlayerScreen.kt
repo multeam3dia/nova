@@ -170,7 +170,6 @@ fun PlayerScreen(
     var skipSeek by remember(now.url) { mutableStateOf<SkipSeek?>(null) }
     var seekId by remember { mutableStateOf(0) }
     var hasNextEpisode by remember(now.url) { mutableStateOf(false) }
-    var controllerVisible by remember(now.url) { mutableStateOf(false) }
     var hasNextButtonEpisode by remember(now.url) { mutableStateOf(false) }
     var skipUi by remember(now.url) {
         mutableStateOf(SkipUiState(false, null, "", null, false, false))
@@ -450,7 +449,6 @@ fun PlayerScreen(
                             chrome = true
                             skipController.onUserInteraction()
                         },
-                        onControllerVisibilityChanged = { controllerVisible = it },
                         onPosition = { position, duration ->
                             durationMs = duration
                             skipUi = skipController.onPosition(position, duration, hasNextEpisode)
@@ -551,43 +549,21 @@ fun PlayerScreen(
             }
         }
 
-        val showComposeSkip = if (isTv) tvSkipActive && !controllerVisible else skipUi.visible
-        if (showComposeSkip) {
-            if (isTv) {
-                // A quiet hint while the TV controls are hidden. It takes no
-                // focus; the remote opens the controls with the skip button.
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(16.dp)
-                        .background(Color(0xFFFF6B3D), RoundedCornerShape(24.dp))
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = skipUi.label +
-                            (skipUi.countdownSeconds?.let { " ($it)" } ?: ""),
-                        color = Color.Black,
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = FontWeight.Bold
-                        ),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            } else {
-                FilledTonalButton(
-                    onClick = { performSkip(skipController.onSkipPressed()) },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(16.dp)
-                ) {
-                    Text(
-                        text = skipUi.label +
-                            (skipUi.countdownSeconds?.let { " ($it)" } ?: ""),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
+        // On TV the skip button lives inside the native controls, like
+        // Streamflix and Cloudstream. Compose does not draw over the player.
+        if (skipUi.visible && !isTv) {
+            FilledTonalButton(
+                onClick = { performSkip(skipController.onSkipPressed()) },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(16.dp)
+            ) {
+                Text(
+                    text = skipUi.label +
+                        (skipUi.countdownSeconds?.let { " ($it)" } ?: ""),
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
 
@@ -915,7 +891,6 @@ private fun VideoSurface(
     onPlayingChanged: (Boolean) -> Unit = {},
     onPlaybackStarted: () -> Unit = {},
     onUserInteraction: () -> Unit = {},
-    onControllerVisibilityChanged: (Boolean) -> Unit = {},
     onEnded: (Long, Long) -> Unit = { _, _ -> },
     /** Size of the subtitles in sp. */
     subtitleSizeSp: Float = 24f,
@@ -1082,6 +1057,8 @@ private fun VideoSurface(
         if (isTv && skipVisible) {
             withFrameNanos { }
             showControlsQuietly()
+            withFrameNanos { }
+            runCatching { focusPlaybackControls() }
         }
     }
 
@@ -1107,10 +1084,8 @@ private fun VideoSurface(
                             lastVisibility = visibility
                             if (visibility == View.VISIBLE) {
                                 if (!quietShow.getAndSet(false)) onUserInteraction()
-                                onControllerVisibilityChanged(true)
                             } else {
                                 quietShow.set(false)
-                                onControllerVisibilityChanged(false)
                                 if (isTv) playerView?.let { focusPlayerIfIdle(it) }
                             }
                         }
@@ -1147,6 +1122,12 @@ private fun VideoSurface(
                 alpha = if (hasNextEpisode) 1f else 0.35f
                 setOnClickListener { if (hasNextEpisode) onNextEpisode() }
             }
+            // Only point to the skip button while it is visible. Otherwise the
+            // remote falls back to the normal focus search.
+            val skipFocusTarget = if (skipVisible) R.id.btn_skip else View.NO_ID
+            view.findViewById<View>(R.id.btn_next_episode)?.nextFocusRightId = skipFocusTarget
+            view.findViewById<View>(androidx.media3.ui.R.id.exo_ffwd)?.nextFocusRightId =
+                skipFocusTarget
             view.findViewById<AndroidButton>(R.id.btn_skip)?.apply {
                 val hadFocus = isFocused
                 text = skipLabel

@@ -911,6 +911,11 @@ Umschalten des Layouts an.
 - TV: Die Wiedergabesteuerung wie Pause, Vor- und Zurückspulen bleibt mit der Fernbedienung bedienbar, auch während der Skip-Hinweis erscheint. Der Skip-Knopf liegt in den TV-Steuerungen und nimmt den Fokus nicht mehr weg. Bei ausgeblendeten Steuerungen bleibt der Skip-Hinweis sichtbar.
 - Player: Der Knopf für die nächste Folge ist aktiv, sobald eine weitere Folge vorhanden ist, und springt am Staffelende zur ersten Folge der nächsten Staffel.
 
+## Stand 0.9.29 (18.12.2026)
+
+- TV: Der Skip-Knopf liegt jetzt direkt im nativen TV-Steuerungslayout unten rechts, wie bei Streamflix und Cloudstream. Compose zeichnet auf dem TV nicht mehr über den Player.
+- TV: Feste Fokuswege führen vom Skip-Knopf zurück zu Pause; Pause, Vor- und Zurückspulen bleiben mit der Fernbedienung erreichbar. Beim Start eines Skip-Segments erscheint die Steuerung mit Fokus auf Play/Pause. Der Skip-Knopf erscheint mit den TV-Steuerungen; Auto-Skip läuft weiter.
+
 ## Weitere eigene Ideen (17.12.2026)
 
 72. **Update im Hintergrund vorladen**
