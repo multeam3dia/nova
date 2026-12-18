@@ -1,0 +1,66 @@
+package de.nova.player.skip
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+class SkipStore(
+    private val read: () -> String?,
+    private val write: (String) -> Unit
+) {
+    @Serializable
+    private data class Entry(
+        val key: String,
+        val stamps: List<SkipStamp>,
+        val fetchedAt: Long
+    )
+
+    @Serializable
+    private data class StorageFile(
+        val format: Int = 1,
+        val entries: List<Entry> = emptyList()
+    )
+
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private var loaded = false
+    private val entries = LinkedHashMap<String, Entry>()
+
+    private fun load() {
+        if (loaded) return
+        loaded = true
+        val raw = read() ?: return
+        val file = runCatching { json.decodeFromString<StorageFile>(raw) }.getOrNull() ?: return
+        if (file.format != 1) return
+        for (entry in file.entries) entries[entry.key] = entry
+    }
+
+    private fun save() {
+        write(json.encodeToString(StorageFile.serializer(), StorageFile(entries = entries.values.toList())))
+    }
+
+    fun get(key: String, now: Long): List<SkipStamp>? {
+        load()
+        val entry = entries[key] ?: return null
+        val ttl = if (entry.stamps.isEmpty()) EMPTY_TTL_MS else NON_EMPTY_TTL_MS
+        val age = now - entry.fetchedAt
+        return if (age in 0..ttl) entry.stamps else null
+    }
+
+    fun put(key: String, stamps: List<SkipStamp>, now: Long) {
+        load()
+        entries[key] = Entry(key, stamps, now)
+        while (entries.size > MAX_RECORDS) {
+            val oldest = entries.entries.minByOrNull { it.value.fetchedAt }?.key ?: break
+            entries.remove(oldest)
+        }
+        save()
+    }
+
+    companion object {
+        const val NON_EMPTY_TTL_MS = 7L * 24 * 60 * 60 * 1000
+        const val EMPTY_TTL_MS = 6L * 60 * 60 * 1000
+        const val MAX_RECORDS = 500
+
+        fun key(query: SkipQuery): String =
+            "${query.titleKey}|${query.season ?: 0}|${query.episode}"
+    }
+}

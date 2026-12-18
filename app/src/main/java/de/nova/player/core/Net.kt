@@ -56,6 +56,9 @@ object Net {
     /** Test seam for API calls with headers and an optional form body. */
     var apiTransport: (suspend (url: String, headers: Map<String, String>, form: Map<String, String>?) -> String)? = null
 
+    /** Test seam for API calls with a JSON request body. */
+    var jsonTransport: (suspend (url: String, headers: Map<String, String>, json: String) -> String)? = null
+
     suspend fun apiText(url: String, headers: Map<String, String> = emptyMap()): String {
         apiTransport?.let { return it(url, headers, null) }
         return withContext(Dispatchers.IO) {
@@ -63,6 +66,28 @@ object Net {
                 .url(url)
                 .header("User-Agent", UA)
                 .header("Accept", "application/json")
+                .apply { headers.forEach { (k, v) -> header(k, v) } }
+                .build()
+            client.newCall(b).execute().use { resp ->
+                if (!resp.isSuccessful) throw HttpError(resp.code, url)
+                resp.body?.string().orEmpty()
+            }
+        }
+    }
+
+    suspend fun apiPostJson(
+        url: String,
+        json: String,
+        headers: Map<String, String> = emptyMap()
+    ): String {
+        jsonTransport?.let { return it(url, headers, json) }
+        return withContext(Dispatchers.IO) {
+            val b = Request.Builder()
+                .url(url)
+                .post(json.toRequestBody("application/json".toMediaType()))
+                .header("User-Agent", UA)
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
                 .apply { headers.forEach { (k, v) -> header(k, v) } }
                 .build()
             client.newCall(b).execute().use { resp ->

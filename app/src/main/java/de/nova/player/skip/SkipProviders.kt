@@ -1,0 +1,258 @@
+package de.nova.player.skip
+
+import de.nova.player.core.Kind
+import de.nova.player.core.Net
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import java.util.Locale
+import kotlin.math.roundToLong
+
+class AniSkipProvider : SkipProvider {
+    override val name = "AniSkip"
+    override val supportedKinds = setOf(Kind.ANIME)
+
+    override suspend fun fetch(query: SkipQuery): List<SkipStamp> {
+        if (query.kind != Kind.ANIME) return emptyList()
+        val malId = query.malId ?: return emptyList()
+        val episode = query.absoluteEpisode ?: query.episode
+        val lengthSec = query.durationMs / 1000
+        val url = "https://api.aniskip.com/v2/skip-times/$malId/$episode?" +
+            "types[]=op&types[]=ed&types[]=mixed-op&types[]=mixed-ed&types[]=recap&episodeLength=$lengthSec"
+        val root = Net.json.parseToJsonElement(Net.apiText(url)).jsonObject
+        if (root.bool("found") == false) return emptyList()
+        val results = root["results"] as? JsonArray ?: return emptyList()
+        val out = ArrayList<SkipStamp>()
+        for (el in results) {
+            val obj = el as? JsonObject ?: continue
+            val interval = obj["interval"] as? JsonObject ?: continue
+            val start = interval.double("startTime")?.let { (it * 1000.0).roundToLong() } ?: continue
+            val end = interval.double("endTime")?.let { (it * 1000.0).roundToLong() } ?: continue
+            val type = when (obj.str("skipType")) {
+                "op" -> SkipType.OPENING
+                "ed" -> SkipType.ENDING
+                "recap" -> SkipType.RECAP
+                "mixed-op" -> SkipType.MIXED_OPENING
+                "mixed-ed" -> SkipType.MIXED_ENDING
+                else -> continue
+            }
+            validStamp(type, start, end)?.let { out.add(it) }
+        }
+        return clean(out)
+    }
+}
+
+class TheIntroDbProvider : SkipProvider {
+    override val name = "TheIntroDB"
+    override val supportedKinds = setOf(Kind.MOVIE, Kind.SERIES, Kind.ANIME)
+
+    override suspend fun fetch(query: SkipQuery): List<SkipStamp> {
+        val idPart = when {
+            query.tmdbId != null -> "tmdb_id=${query.tmdbId}"
+            !query.imdbId.isNullOrBlank() -> "imdb_id=${enc(query.imdbId)}"
+            else -> return emptyList()
+        }
+        val seasonPart = if (query.kind != Kind.MOVIE) {
+            val season = query.season ?: return emptyList()
+            "&season=$season&episode=${query.episode}"
+        } else ""
+        val url = "https://api.theintrodb.org/v4/media?$idPart$seasonPart"
+        val root = Net.json.parseToJsonElement(Net.apiText(url)).jsonObject
+        val out = ArrayList<SkipStamp>()
+        addSegments(root["intro"], SkipType.INTRO, out)
+        addSegments(root["credits"], SkipType.CREDITS, out)
+        addSegments(root["recap"], SkipType.RECAP, out)
+        addSegments(root["preview"], SkipType.PREVIEW, out)
+        return clean(out)
+    }
+}
+
+class IntroDbProvider : SkipProvider {
+    override val name = "IntroDB"
+    override val supportedKinds = setOf(Kind.SERIES, Kind.ANIME)
+
+    override suspend fun fetch(query: SkipQuery): List<SkipStamp> {
+        val imdb = query.imdbId?.takeIf { it.isNotBlank() } ?: return emptyList()
+        val season = query.season ?: return emptyList()
+        val url = "https://api.introdb.app/segments?imdb_id=${enc(imdb)}&season=$season&episode=${query.episode}"
+        val root = Net.json.parseToJsonElement(Net.apiText(url)).jsonObject
+        val out = ArrayList<SkipStamp>()
+        addSegments(root["intro"], SkipType.INTRO, out, skipLowConfidence = true)
+        addSegments(root["recap"], SkipType.RECAP, out, skipLowConfidence = true)
+        addSegments(root["outro"], SkipType.ENDING, out, skipLowConfidence = true)
+        return clean(out)
+    }
+}
+
+class AnimeSkipProvider(
+    private val clientId: suspend () -> String
+) : SkipProvider {
+    override val name = "AnimeSkip"
+    override val supportedKinds = setOf(Kind.ANIME)
+
+    private data class Timestamp(val at: Double, val type: SkipType)
+    private data class ShowEpisode(
+        val number: String?,
+        val absoluteNumber: String?,
+        val season: String?,
+        val timestamps: List<Timestamp>
+    )
+    private data class Show(
+        val name: String?,
+        val originalName: String?,
+        val episodes: List<ShowEpisode>
+    )
+    private data class CachedShow(val at: Long, val show: Show?)
+
+    private val cache = HashMap<String, CachedShow>()
+
+    override suspend fun fetch(query: SkipQuery): List<SkipStamp> {
+        if (query.kind != Kind.ANIME) return emptyList()
+        val id = clientId().trim()
+        if (id.isEmpty()) return emptyList()
+        val normalized = asciiName(query.title)
+        val now = System.currentTimeMillis()
+        val cached = synchronized(cache) {
+            cache[normalized]?.takeIf { now - it.at < SHOW_CACHE_MS }
+        }
+        val show = if (cached != null) {
+            cached.show
+        } else {
+            val gql = "query { searchShows(search: ${JsonPrimitive(query.title)}, limit: 1) { " +
+                "name originalName seasonCount episodeCount baseDuration " +
+                "episodes { number absoluteNumber season baseDuration timestamps { at type { name } } } } }"
+            val body = buildJsonObject { put("query", gql) }.toString()
+            val raw = Net.apiPostJson(
+                "https://api.anime-skip.com/graphql",
+                body,
+                mapOf("X-Client-ID" to id, "Accept" to "*/*")
+            )
+            val root = Net.json.parseToJsonElement(raw).jsonObject
+            val shows = root["data"]?.jsonObject?.get("searchShows") as? JsonArray
+            val match = shows
+                ?.mapNotNull { it as? JsonObject }
+                ?.firstOrNull { show ->
+                    asciiName(show.str("name").orEmpty()) == normalized ||
+                        asciiName(show.str("originalName").orEmpty()) == normalized
+                }
+                ?.let(::parseShow)
+            synchronized(cache) { cache[normalized] = CachedShow(now, match) }
+            match
+        } ?: return emptyList()
+
+        val targetAbs = query.absoluteEpisode ?: query.episode
+        val episode = show.episodes.firstOrNull {
+            it.absoluteNumber?.toIntOrNull() == targetAbs
+        } ?: show.episodes.firstOrNull {
+            it.number?.toIntOrNull() == query.episode
+        } ?: return emptyList()
+
+        val out = ArrayList<SkipStamp>()
+        for (i in episode.timestamps.indices) {
+            val ts = episode.timestamps[i]
+            val start = (ts.at * 1000.0).roundToLong()
+            val end = if (i + 1 < episode.timestamps.size) {
+                (episode.timestamps[i + 1].at * 1000.0).roundToLong()
+            } else query.durationMs
+            validStamp(ts.type, start, end)?.let { out.add(it) }
+        }
+        return clean(out)
+    }
+
+    private fun parseShow(obj: JsonObject): Show {
+        val episodes = (obj["episodes"] as? JsonArray).orEmpty().mapNotNull { el ->
+            val ep = el as? JsonObject ?: return@mapNotNull null
+            val timestamps = (ep["timestamps"] as? JsonArray).orEmpty().mapNotNull { tsEl ->
+                val ts = tsEl as? JsonObject ?: return@mapNotNull null
+                val at = ts.double("at") ?: return@mapNotNull null
+                val typeName = (ts["type"] as? JsonObject)?.str("name") ?: return@mapNotNull null
+                val type = mapTimestampType(typeName) ?: return@mapNotNull null
+                Timestamp(at, type)
+            }.sortedBy { it.at }
+            ShowEpisode(
+                number = ep.str("number"),
+                absoluteNumber = ep.str("absoluteNumber"),
+                season = ep.str("season"),
+                timestamps = timestamps
+            )
+        }
+        return Show(obj.str("name"), obj.str("originalName"), episodes)
+    }
+
+    private fun mapTimestampType(name: String): SkipType? = when (name.trim().lowercase(Locale.ROOT)) {
+        "intro", "new intro" -> SkipType.INTRO
+        "recap" -> SkipType.RECAP
+        "credits" -> SkipType.CREDITS
+        "preview" -> SkipType.PREVIEW
+        "mixed credits" -> SkipType.MIXED_ENDING
+        else -> null
+    }
+
+    private fun asciiName(text: String): String =
+        text.lowercase(Locale.ROOT).filter { it in 'a'..'z' || it in '0'..'9' }
+
+    companion object {
+        private const val SHOW_CACHE_MS = 60L * 60 * 1000
+    }
+}
+
+private fun enc(value: String): String =
+    java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+private fun clean(stamps: List<SkipStamp>): List<SkipStamp> =
+    stamps.filter { it.startMs >= 0 && it.endMs > it.startMs }.sortedBy { it.startMs }
+
+private fun validStamp(type: SkipType, start: Long, end: Long): SkipStamp? =
+    if (start >= 0 && end > start) SkipStamp(type, start, end) else null
+
+private fun addSegments(
+    value: JsonElement?,
+    type: SkipType,
+    out: MutableList<SkipStamp>,
+    skipLowConfidence: Boolean = false
+) {
+    val objects: List<JsonObject> = when (value) {
+        is JsonObject -> listOf(value)
+        is JsonArray -> value.filterIsInstance<JsonObject>()
+        else -> return
+    }
+    for (obj in objects) {
+        if (skipLowConfidence) {
+            val confidence = obj.double("confidence")
+            if (confidence != null && confidence < 0.5) continue
+        }
+        val start = obj.long("start_ms") ?: obj.double("start_sec")?.let { (it * 1000.0).roundToLong() } ?: continue
+        val end = obj.long("end_ms") ?: obj.double("end_sec")?.let { (it * 1000.0).roundToLong() } ?: continue
+        validStamp(type, start, end)?.let { out.add(it) }
+    }
+}
+
+private fun JsonObject.str(key: String): String? =
+    this[key]?.jsonPrimitive?.contentOrNull
+
+private fun JsonObject.bool(key: String): Boolean? =
+    this[key]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull()
+
+private fun JsonObject.double(key: String): Double? {
+    val p = this[key]?.jsonPrimitive ?: return null
+    return p.doubleOrNull ?: p.contentOrNull?.toDoubleOrNull()
+}
+
+private fun JsonObject.long(key: String): Long? {
+    val p = this[key]?.jsonPrimitive ?: return null
+    return p.longOrNull ?: p.contentOrNull?.toLongOrNull()
+}
+
+private fun JsonObject.int(key: String): Int? {
+    val p = this[key]?.jsonPrimitive ?: return null
+    return p.intOrNull ?: p.contentOrNull?.toIntOrNull()
+}
