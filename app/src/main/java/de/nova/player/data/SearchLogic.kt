@@ -6,8 +6,6 @@ import de.nova.player.source.Sources
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import java.text.Normalizer
-import java.util.Locale
 
 /** Search across all three catalogs at once. */
 object SearchLogic {
@@ -15,7 +13,6 @@ object SearchLogic {
     private val CONNECTOR_WORD = Regex("""(?i)(?<!\p{L})(?:und|and)(?!\p{L})""")
     private val AMPERSAND = Regex("""\s*[&+]\s*""")
     private val SPACES = Regex("""\s+""")
-    private val MARKS = Regex("""\p{M}+""")
 
     /** Searches movies, series and anime together and joins the results in that order. */
     suspend fun all(query: String): List<Card> = coroutineScope {
@@ -72,7 +69,7 @@ object SearchLogic {
         val out = LinkedHashSet<String>()
         out.add(base)
         // A lone "und", "and" or "&" has no other word to search with.
-        if (!words(base).any { it != "und" }) return out.toList()
+        if (!TitleText.words(base).any { it != "und" }) return out.toList()
         fun add(text: String) {
             val clean = text.replace(SPACES, " ").trim()
             if (clean.isNotEmpty() && clean.any { it.isLetterOrDigit() }) out.add(clean)
@@ -131,10 +128,10 @@ object SearchLogic {
     fun relevance(cards: List<Card>, query: String): List<Card> {
         val needle = titleKey(query)
         if (needle.isEmpty()) return cards
-        val wanted = words(query)
+        val wanted = TitleText.words(query)
         fun rank(card: Card): Int {
             val key = titleKey(card.title)
-            val titleWords = words(card.title)
+            val titleWords = TitleText.words(card.title)
             return when {
                 key == needle -> 0
                 key.startsWith(needle) -> 1
@@ -157,45 +154,7 @@ object SearchLogic {
     }
 
     /** Lower case letters and digits only: "One Piece" and "one-piece!" give the same key. */
-    fun titleKey(title: String): String = words(title).joinToString("")
-
-    /**
-     * Splits a title into words. "&" and "+" count as "und", the English "and"
-     * counts as "und" too, umlauts become ae/oe/ue and accents are dropped.
-     */
-    private fun words(title: String): List<String> {
-        val out = ArrayList<String>()
-        val token = StringBuilder()
-        fun flush() {
-            if (token.isNotEmpty()) {
-                val word = token.toString()
-                out.add(if (word == "and") "und" else word)
-                token.setLength(0)
-            }
-        }
-        for (ch in fold(title)) {
-            when {
-                ch.isLetterOrDigit() -> token.append(ch)
-                ch == '&' || ch == '+' -> {
-                    flush()
-                    out.add("und")
-                }
-                else -> flush()
-            }
-        }
-        flush()
-        return out
-    }
-
-    /** Lower case, umlauts spelled out, accents dropped: "Pokémon" -> "pokemon". */
-    private fun fold(text: String): String {
-        val lower = text.lowercase(Locale.ROOT)
-            .replace("ä", "ae")
-            .replace("ö", "oe")
-            .replace("ü", "ue")
-            .replace("ß", "ss")
-        return MARKS.replace(Normalizer.normalize(lower, Normalizer.Form.NFD), "")
-    }
+    fun titleKey(title: String): String = TitleText.key(title)
 
     /** True when every [wanted] word appears in [title] in the same order. */
     private fun inOrder(title: List<String>, wanted: List<String>): Boolean {

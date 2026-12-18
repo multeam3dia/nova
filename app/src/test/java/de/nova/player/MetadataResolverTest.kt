@@ -192,6 +192,148 @@ class MetadataResolverTest {
     }
 
     @Test
+    fun mergeMatchesMdbCandidateByTmdbWhenMdbLacksImdb() = runBlocking {
+        val tmdb = FakeProvider(MetadataOrigin.TMDB, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW,
+            ExternalIds(imdb = "tt21209876", tmdb = 127532, tvdb = 12345), episodeCount = 12)))
+        val mdb = FakeProvider(MetadataOrigin.MDBLIST, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW,
+            ExternalIds(tmdb = 127532, mal = 52299))))
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val result = MetadataResolver(FakeProvider(MetadataOrigin.IMDB), mdb, MetadataCorrections(), store, tmdb = tmdb)
+            .resolve(query(imdb = null))
+        assertEquals(MetadataStatus.FILLED, result.status)
+        assertEquals("tt21209876", result.ids.imdb)
+        assertEquals(52299, result.ids.mal)
+        assertEquals(12345, result.ids.tvdb)
+    }
+
+    @Test
+    fun sourceImdbAnimeFetchesMalByIdWhenSearchMissesIt() = runBlocking {
+        val tmdb = FakeProvider(MetadataOrigin.TMDB, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW,
+            ExternalIds(imdb = "tt21209876", tmdb = 127532, tvdb = 12345), episodeCount = 12)))
+        val mdb = FakeProvider(MetadataOrigin.MDBLIST, hits = emptyList(), byId = MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW,
+            ExternalIds(imdb = "tt21209876", tmdb = 127532, mal = 52299)))
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val result = MetadataResolver(FakeProvider(MetadataOrigin.IMDB), mdb, MetadataCorrections(), store, tmdb = tmdb)
+            .resolve(query())
+        assertEquals(MetadataStatus.CONFIRMED, result.status)
+        assertEquals(52299, result.ids.mal)
+        assertEquals(1, mdb.lookups)
+    }
+
+    @Test
+    fun sourceImdbStaysKeptWhenNoCandidateMatches() = runBlocking {
+        val imdb = FakeProvider(MetadataOrigin.IMDB, hits = emptyList())
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val result = MetadataResolver(imdb, null, MetadataCorrections(), store).resolve(query(imdb = "tt21209876"))
+        assertEquals(MetadataStatus.KEPT, result.status)
+        assertEquals("tt21209876", result.ids.imdb)
+        assertEquals(MetadataStatus.KEPT, store.reports().single().record.status)
+    }
+
+    @Test
+    fun duplicateTargetOnAnotherPageIsFlaggedForReview() = runBlocking {
+        val tmdb = FakeProvider(MetadataOrigin.TMDB, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW,
+            ExternalIds(imdb = "tt21209876", tmdb = 127532), episodeCount = 12)))
+        val imdb = FakeProvider(MetadataOrigin.IMDB, error = IllegalStateException("darf nicht laufen"))
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val resolver = MetadataResolver(imdb, null, MetadataCorrections(), store, tmdb = tmdb, now = { 1000L })
+        val first = resolver.resolve(query(imdb = null))
+        assertEquals(MetadataStatus.FILLED, first.status)
+
+        val second = resolver.resolve(query(imdb = null).copy(
+            key = "https://aniworld.to/anime/solo-leveling-2",
+            title = "Solo Leveling"
+        ))
+        assertEquals(MetadataStatus.UNRESOLVED, second.status)
+        assertEquals("target_collision", second.note)
+        assertNull(second.ids.imdb)
+        assertNull(second.ids.tmdb)
+        assertTrue(second.evidence.contains("target_collision"))
+        val firstAfter = store.get(first.key)
+        assertEquals(MetadataStatus.UNRESOLVED, firstAfter?.status)
+        assertEquals("target_collision", firstAfter?.note)
+        assertTrue(firstAfter?.evidence?.contains("target_collision") == true)
+        assertEquals(
+            "target_collision",
+            store.reports().first { it.record.key == first.key }.record.note
+        )
+
+        val third = resolver.resolve(query(imdb = null).copy(
+            key = "https://aniworld.to/anime/solo-leveling-3",
+            title = "Solo Leveling"
+        ))
+        assertEquals(MetadataStatus.UNRESOLVED, third.status)
+        assertEquals("target_collision", third.note)
+        assertEquals(3, store.reports().count { it.record.note == "target_collision" })
+
+        val withSourceImdb = resolver.resolve(query(imdb = "tt21209876").copy(
+            key = "https://aniworld.to/anime/solo-leveling-4",
+            title = "Solo Leveling"
+        ))
+        assertEquals(MetadataStatus.KEPT, withSourceImdb.status)
+        assertEquals("target_collision", withSourceImdb.note)
+        assertEquals("tt21209876", withSourceImdb.ids.imdb)
+        assertNull(withSourceImdb.ids.tmdb)
+        assertTrue(withSourceImdb.collisionIds?.tmdb == 127532)
+
+        val otherSource = resolver.resolve(query(imdb = null).copy(
+            key = "https://serienstream.to/serie/solo-leveling",
+            title = "Solo Leveling",
+            kind = Kind.SERIES,
+            source = SourceId.SERIENSTREAM
+        ))
+        assertEquals(MetadataStatus.FILLED, otherSource.status)
+        assertEquals(127532, otherSource.ids.tmdb)
+    }
+
+    @Test
+    fun collisionFlagsConfirmedEntryAndCreatesReport() = runBlocking {
+        val mdb = FakeProvider(MetadataOrigin.MDBLIST, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW,
+            ExternalIds(imdb = "tt21209876", mal = 52299))))
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val resolver = MetadataResolver(FakeProvider(MetadataOrigin.IMDB), mdb, MetadataCorrections(), store, now = { 1000L })
+        val first = resolver.resolve(query())
+        assertEquals(MetadataStatus.CONFIRMED, first.status)
+        assertTrue(store.reports().isEmpty())
+
+        val second = resolver.resolve(query().copy(key = "https://aniworld.to/anime/solo-leveling-2"))
+        assertEquals(MetadataStatus.KEPT, second.status)
+        assertEquals("target_collision", second.note)
+        val firstAfter = store.get(first.key)
+        assertEquals(MetadataStatus.KEPT, firstAfter?.status)
+        assertEquals("target_collision", firstAfter?.note)
+        assertEquals(2, store.reports().count { it.record.note == "target_collision" })
+        assertTrue(store.reports().any { it.record.key == first.key })
+        assertTrue(store.reports().any { it.record.key == second.key })
+    }
+
+    @Test
+    fun collisionDoesNotOverwriteCuratedCorrection() = runBlocking {
+        val curatedKey = "https://aniworld.to/anime/solo-leveling-curated"
+        val corrections = MetadataCorrections.parse("""{"format":1,"titles":[{"key":"$curatedKey","ids":{"imdb":"tt21209876","mal":52299}}]}""")!!
+        val mdb = FakeProvider(MetadataOrigin.MDBLIST, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW,
+            ExternalIds(imdb = "tt21209876", mal = 52299))))
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val resolver = MetadataResolver(FakeProvider(MetadataOrigin.IMDB), mdb, corrections, store, now = { 1000L })
+        val curated = resolver.resolve(query(imdb = null).copy(key = curatedKey))
+        assertEquals(MetadataStatus.CURATED, curated.status)
+
+        val other = resolver.resolve(query().copy(key = "https://aniworld.to/anime/solo-leveling-other", sourceImdb = null))
+        assertEquals(MetadataStatus.UNRESOLVED, other.status)
+        assertEquals("target_collision", other.note)
+        val kept = store.get(curatedKey)
+        assertEquals(MetadataStatus.CURATED, kept?.status)
+        assertEquals(52299, kept?.ids?.mal)
+        assertEquals("tt21209876", kept?.ids?.imdb)
+    }
+
+    @Test
     fun freshRecordSkipsNetworkAndForceRepeats() = runBlocking {
         val mdb = FakeProvider(MetadataOrigin.MDBLIST, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW, ExternalIds(imdb = "tt21209876", mal = 52299))))
         var file: String? = null

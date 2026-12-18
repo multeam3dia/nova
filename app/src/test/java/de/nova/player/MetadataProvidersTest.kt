@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -22,12 +23,14 @@ class MetadataProvidersTest {
     fun setUp() {
         Net.transport = null
         Net.apiTransport = null
+        TmdbClient.clearCache()
     }
 
     @After
     fun tearDown() {
         Net.transport = null
         Net.apiTransport = null
+        TmdbClient.clearCache()
     }
 
     @Test
@@ -41,6 +44,47 @@ class MetadataProvidersTest {
         assertTrue(seen.contains("/suggestion/titles/x/dark.json"))
         assertEquals(listOf("tt5753856", "tt0000002"), list.map { it.ids.imdb })
         assertEquals(listOf(MediaType.SHOW, MediaType.MOVIE), list.map { it.type })
+    }
+
+    @Test
+    fun imdbSuggestionRetriesWithoutParenthesizedYear() = runBlocking {
+        val urls = mutableListOf<String>()
+        Net.transport = { url ->
+            urls += url
+            if (url.contains("kanon_%282006%29")) """{"d":[]}"""
+            else """{"d":[{"id":"tt0928093","l":"Kanon","y":2006,"qid":"tvSeries"}]}"""
+        }
+        val list = ImdbSuggestionClient().search("Kanon (2006)", 2006, Kind.ANIME)
+        assertEquals("tt0928093", list.single().ids.imdb)
+        assertTrue(urls.any { it.contains("/kanon.json") })
+    }
+
+    @Test
+    fun imdbSuggestionErrorIsNotTreatedAsEmpty() = runBlocking {
+        Net.transport = { url -> throw HttpError(500, url) }
+        val error = runCatching { ImdbSuggestionClient().search("Dark", 2017, Kind.SERIES) }.exceptionOrNull()
+        assertTrue(error is HttpError)
+    }
+
+    @Test
+    fun tmdbUsesOriginalTitleWhenGermanIsLocalized() = runBlocking {
+        val urls = mutableListOf<String>()
+        Net.apiTransport = { url, _, _ ->
+            urls += url
+            when {
+                url.contains("/search/tv?") && url.contains("language=de-DE") ->
+                    """{"results":[{"id":1,"name":"Frieren – Nach dem Ende der Reise","original_name":"Frieren: Beyond Journey's End","first_air_date":"2023-09-29"}]}"""
+                url.contains("/search/") -> """{"results":[]}"""
+                url.contains("/tv/1/external_ids") -> """{"imdb_id":"tt22248376","tvdb_id":12345}"""
+                url.contains("/tv/1?") -> """{"id":1,"number_of_episodes":28}"""
+                else -> error("unerwartet: $url")
+            }
+        }
+        val list = TmdbClient("t").search("Frieren: Beyond Journey's End", 2023, Kind.ANIME)
+        val c = list.single()
+        assertEquals("Frieren: Beyond Journey's End", c.title)
+        assertEquals("tt22248376", c.ids.imdb)
+        assertFalse(urls.any { it.contains("language=en-US") && it.contains("/search/tv?") })
     }
 
     @Test
@@ -108,7 +152,7 @@ class MetadataProvidersTest {
                 url.contains("/search/tv?") -> """{"results":[{"id":1,"name":"Solo Leveling","first_air_date":"2024-01-07"}]}"""
                 url.contains("/search/movie?") -> """{"results":[]}"""
                 url.contains("/tv/1/external_ids") -> """{"imdb_id":"tt21209876","tvdb_id":12345}"""
-                url.contains("/tv/1?") -> """{"id":1,"number_of_episodes":12}"""
+                url.contains("/tv/1?") -> """{"id":1,"number_of_episodes":12,"created_by":[{"name":"Chugong"}],"production_countries":[{"name":"Japan","iso_3166_1":"JP"}],"credits":{"cast":[{"name":"Taito Ban"}],"crew":[{"name":"Shunsuke Nakashige","job":"Director"}]}}"""
                 else -> error("unerwartet: $url")
             }
         }
@@ -118,8 +162,12 @@ class MetadataProvidersTest {
         assertEquals(1, c.ids.tmdb)
         assertEquals(12345, c.ids.tvdb)
         assertEquals(12, c.episodeCount)
+        assertEquals(listOf("Shunsuke Nakashige", "Chugong"), c.directors)
+        assertEquals(listOf("Taito Ban"), c.actors)
+        assertTrue(c.countries.contains("Japan"))
         assertTrue(seen.all { it.second["Authorization"] == "Bearer tmdb-token" })
         assertFalse(seen.any { it.first.contains("tmdb-token") })
+        assertTrue(seen.any { it.first.contains("/tv/1?") && it.first.contains("append_to_response=credits") })
     }
 
     @Test
@@ -140,6 +188,115 @@ class MetadataProvidersTest {
         val list = TmdbClient("t").search("Dark", 2017, Kind.SERIES)
         assertEquals(listOf("de", "en"), langs)
         assertEquals("tt5753856", list.single().ids.imdb)
+    }
+
+    @Test
+    fun tmdbMovieEnrichesGenresRuntimeAndAlternativeTitle() = runBlocking {
+        val urls = mutableListOf<String>()
+        Net.apiTransport = { url, _, _ ->
+            urls += url
+            when {
+                url.contains("/search/movie?") && url.contains("language=de-DE") ->
+                    """{"results":[{"id":9,"title":"Kokuho - Meister des Kabuki","original_title":"Kokuho","release_date":"2025-06-06"}]}"""
+                url.contains("/search/movie?") -> """{"results":[]}"""
+                url.contains("/movie/9/external_ids") -> """{"imdb_id":"tt1234567"}"""
+                url.contains("/movie/9?") ->
+                    """{"id":9,"runtime":174,"genres":[{"name":"Drama"},{"name":"Musik"}],"overview":"Kikuo wird Kabuki-Schauspieler.","production_countries":[{"name":"Japan","iso_3166_1":"JP"}],"credits":{"cast":[{"name":"Ryusei Yokohama"}],"crew":[{"name":"Takashi Yamazaki","job":"Director"}]}}"""
+                else -> error("unerwartet: $url")
+            }
+        }
+        val list = TmdbClient("t").search("Kokuho - Meister des Kabuki", 2025, Kind.MOVIE)
+        val c = list.single()
+        assertEquals("Kokuho - Meister des Kabuki", c.title)
+        assertTrue(c.alternativeTitles.contains("Kokuho"))
+        assertEquals(listOf("Drama", "Musik"), c.genres)
+        assertEquals(174, c.runtimeMinutes)
+        assertTrue(c.description.orEmpty().contains("Kabuki"))
+        assertEquals(listOf("Takashi Yamazaki"), c.directors)
+        assertEquals(listOf("Ryusei Yokohama"), c.actors)
+        assertTrue(c.countries.contains("Japan"))
+        assertTrue(urls.any { it.contains("/movie/9?language=de-DE") })
+        assertTrue(urls.any { it.contains("append_to_response=credits") })
+    }
+
+    @Test
+    fun tmdbKeepsCandidateWithoutImdb() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            when {
+                url.contains("/search/tv?") && url.contains("language=de-DE") ->
+                    """{"results":[{"id":7,"name":"Tenchi Muyo!","first_air_date":"1992-09-25"}]}"""
+                url.contains("/search/tv?") -> """{"results":[]}"""
+                url.contains("/search/movie?") -> """{"results":[]}"""
+                url.contains("/tv/7/external_ids") -> """{"tvdb_id":456}"""
+                url.contains("/tv/7?") -> """{"id":7,"number_of_episodes":26}"""
+                else -> error("unerwartet: $url")
+            }
+        }
+        val c = TmdbClient("t").search("Tenchi Muyo!", 1992, Kind.ANIME).single()
+        assertEquals(7, c.ids.tmdb)
+        assertEquals(456, c.ids.tvdb)
+        assertEquals(null, c.ids.imdb)
+    }
+
+    @Test
+    fun tmdbTransientExternalIdsFailureKeepsCandidate() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            when {
+                url.contains("/search/tv?") && url.contains("language=de-DE") ->
+                    """{"results":[{"id":8,"name":"Dark","first_air_date":"2017-12-01"}]}"""
+                url.contains("/search/") -> """{"results":[]}"""
+                url.contains("/tv/8/external_ids") -> throw HttpError(500, url)
+                url.contains("/tv/8?") -> """{"id":8,"number_of_episodes":26}"""
+                else -> error("unerwartet: $url")
+            }
+        }
+        val c = TmdbClient("t").search("Dark", 2017, Kind.SERIES).single()
+        assertEquals(8, c.ids.tmdb)
+        assertNull(c.ids.imdb)
+        assertEquals(26, c.episodeCount)
+    }
+
+    @Test
+    fun tmdbDoesNotCacheMalformedJson() = runBlocking {
+        var calls = 0
+        Net.apiTransport = { url, _, _ ->
+            calls++
+            if (calls == 1) "{kaputt"
+            else when {
+                url.contains("/search/tv?") && url.contains("language=de-DE") ->
+                    """{"results":[{"id":2,"name":"Dark","first_air_date":"2017-12-01"}]}"""
+                url.contains("/search/") -> """{"results":[]}"""
+                url.contains("/tv/2/external_ids") -> """{"imdb_id":"tt5753856"}"""
+                url.contains("/tv/2?") -> """{"id":2,"number_of_episodes":26}"""
+                else -> error("unerwartet: $url")
+            }
+        }
+        assertTrue(runCatching { TmdbClient("t").search("Dark", 2017, Kind.SERIES) }.isFailure)
+        val second = TmdbClient("t").search("Dark", 2017, Kind.SERIES)
+        assertEquals("tt5753856", second.single().ids.imdb)
+    }
+
+    @Test
+    fun tmdbCachesSuccessfulResponses() = runBlocking {
+        var calls = 0
+        Net.apiTransport = { url, _, _ ->
+            calls++
+            when {
+                url.contains("/search/tv?") && url.contains("language=de-DE") ->
+                    """{"results":[{"id":2,"name":"Dark","first_air_date":"2017-12-01"}]}"""
+                url.contains("/tv/2/external_ids") -> """{"imdb_id":"tt5753856"}"""
+                url.contains("/tv/2?") -> """{"id":2,"number_of_episodes":26}"""
+                else -> error("unerwartet: $url")
+            }
+        }
+        val first = TmdbClient("same-token").search("Dark", 2017, Kind.SERIES)
+        assertEquals("tt5753856", first.single().ids.imdb)
+        val afterFirst = calls
+        val second = TmdbClient("same-token").search("Dark", 2017, Kind.SERIES)
+        assertEquals("tt5753856", second.single().ids.imdb)
+        assertEquals(afterFirst, calls)
+        TmdbClient("other-token").search("Dark", 2017, Kind.SERIES)
+        assertTrue(calls > afterFirst)
     }
 
     @Test

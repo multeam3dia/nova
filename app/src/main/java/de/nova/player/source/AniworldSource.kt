@@ -99,9 +99,23 @@ class AniworldSource : ContentSource {
             ?: doc.selectFirst("meta[property=og:image]")?.attr("content")
                 ?.takeUnless { it.isBlank() || it.contains("og-default") || it.contains("/assets/logos/") }
             ?: doc.selectFirst("meta[itemprop=image]")?.attr("content")
-        val year = Regex("""/jahr/(\d{4})""").find(doc.html())?.groupValues?.get(1)
-        val genres = doc.select("a[href*=/genre/]").map { it.text().trim() }
-            .filter { it.isNotEmpty() }.distinct().take(6)
+        // Year ranges like "2023 – 2026" use the first (start) year.
+        val year = doc.selectFirst("a[href*=/jahr/]")?.text()?.trim()
+            ?.let { Regex("""(?:19|20)\d{2}""").find(it)?.value }
+            ?: Regex("""/jahr/(\d{4})""").find(doc.html())?.groupValues?.get(1)
+        val genres = doc.select("a[href*=/genre/]").mapNotNull { link ->
+            val slug = link.attr("href").substringAfterLast("/genre/")
+                .substringBefore("/").substringBefore("?").lowercase(java.util.Locale.ROOT)
+            val text = link.text().trim()
+            if (text.isEmpty() || slug in LANGUAGE_GENRE_SLUGS || link.hasClass("lang-chip")) {
+                null
+            } else if (text.uppercase(java.util.Locale.ROOT).let { it.startsWith("DUB ") || it.startsWith("SUB ") }) {
+                null
+            } else text
+        }.distinct().take(6)
+        val directors = Cards.seriesGroup(doc, setOf("regie", "regisseur", "regisseure"))
+        val actors = Cards.seriesGroup(doc, setOf("besetzung", "darsteller", "schauspieler"))
+        val countries = Cards.seriesGroup(doc, setOf("land", "länder"))
 
         val seasons = LinkedHashMap<String, Season>()
         for (a in doc.select("a[href*=/staffel-]")) {
@@ -131,7 +145,10 @@ class AniworldSource : ContentSource {
             rating = doc.selectFirst("meta[itemprop=ratingValue]")?.attr("content"),
             imdbId = Cards.imdbId(doc),
             // Numbered seasons first, then named seasons, films last.
-            seasons = SeasonOrder.sort(seasons.values)
+            seasons = SeasonOrder.sort(seasons.values),
+            directors = directors,
+            actors = actors,
+            countries = countries
         )
     }
 
@@ -183,6 +200,9 @@ class AniworldSource : ContentSource {
 
     override suspend fun resolve(hoster: Hoster, pageUrl: String): Stream =
         Extractors.resolve(hoster.name, hoster.url, pageUrl)
+
+    // AniWorld lists audio and subtitle availability with /genre/ links too.
+    private val LANGUAGE_GENRE_SLUGS = setOf("ger", "gerdub", "gersub", "eng", "engdub", "engsub")
 
     private val fallbackGenres = listOf(
         Genre("Action", "action"), Genre("Abenteuer", "abenteuer"),

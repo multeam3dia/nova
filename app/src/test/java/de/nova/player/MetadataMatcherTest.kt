@@ -204,6 +204,168 @@ class MetadataMatcherTest {
     }
 
     @Test
+    fun yearRangeUsesTheStartYear() {
+        assertEquals(1990, MetadataMatcher.parseYear("1990 - 1998"))
+        assertEquals(1990, MetadataMatcher.parseYear("1990 bis 1998"))
+        assertEquals(1990, MetadataMatcher.parseYear("1990–1998"))
+        assertEquals(2023, MetadataMatcher.parseYear("Frieren (2023 – 2026)"))
+    }
+
+    @Test
+    fun parenthesizedYearIsIgnoredForMatchingAndSearchVariants() {
+        assertEquals(1.0, MetadataMatcher.similarity("Kanon (2006)", "Kanon"), 0.0001)
+        assertEquals(1.0, MetadataMatcher.similarity("Berserk (1997)", "Berserk"), 0.0001)
+        assertTrue(MetadataMatcher.searchQueries("Kanon (2006)").contains("Kanon"))
+        assertTrue(MetadataMatcher.searchQueries("Loveless: SD Theatre").contains("Loveless"))
+        assertTrue(MetadataMatcher.searchQueries("Frieren: Beyond Journey's End").contains("Frieren"))
+    }
+
+    @Test
+    fun noisyDerivedSearchVariantsAreDropped() {
+        val rezero = MetadataMatcher.searchQueries("Re:ZERO - Starting Break Time From Zero")
+        assertFalse(rezero.contains("Re"))
+        assertTrue(rezero.contains("Re:ZERO"))
+
+        val persona = MetadataMatcher.searchQueries("Persona 3: The Movie")
+        assertFalse(persona.contains("Persona 3: The"))
+        assertTrue(persona.contains("Persona 3"))
+        assertTrue(persona.contains("Persona 3: The Movie"))
+
+        val trailing = MetadataMatcher.searchQueries("Persona 3: The - Movie")
+        assertFalse(trailing.contains("Persona 3: The"))
+        assertTrue(trailing.contains("Persona 3"))
+    }
+
+    @Test
+    fun languageLabelsAreIgnoredAsGenres() {
+        val query = q(title = "Kokuho - Meister des Kabuki", year = 2025, kind = Kind.MOVIE, imdb = null)
+            .copy(genres = listOf(
+                "Ger", "GerSub", "EngSub", "Ger Dub",
+                "DUB Deutsche Synchronisation", "SUB Deutsche Untertitel", "SUB Englische Untertitel"
+            ))
+        val candidate = MetadataCandidate(
+            "Kokuho", 2025, MediaType.MOVIE, ExternalIds(imdb = "tt1234567"),
+            genres = listOf("Ger", "GerSub", "Drama")
+        )
+        val r = MetadataMatcher.decide(query, listOf(candidate))
+        assertEquals(MetadataStatus.UNRESOLVED, r.status)
+        assertFalse(r.evidence.contains("metadata_genres"))
+    }
+
+    @Test
+    fun tmdbCombinedGenresMapToSignals() {
+        val query = q(title = "Kokuho", year = 2025, kind = Kind.MOVIE, imdb = null)
+            .copy(genres = listOf("Action & Abenteuer", "Sci-Fi & Fantasy"))
+        val candidate = MetadataCandidate(
+            "Kokuho", 2025, MediaType.MOVIE, ExternalIds(imdb = "tt1234567"),
+            genres = listOf("Action", "Science Fiction", "Fantasy")
+        )
+        val r = MetadataMatcher.decide(query, listOf(candidate))
+        assertEquals(MetadataStatus.FILLED, r.status)
+        assertTrue(r.evidence.contains("metadata_genres"))
+    }
+
+    @Test
+    fun actorsDirectorsAndCountryAllowLargerYearGap() {
+        val query = MetadataQuery(
+            "https://filmo.to/movies/kokuho-meister-des-kabuki",
+            "Kokuho - Meister des Kabuki", 2022, Kind.MOVIE, SourceId.FILMO, null,
+            directors = listOf("Takashi Yamazaki"),
+            actors = listOf("Ryusei YOKOHAMA"),
+            countries = listOf("Japan")
+        )
+        val candidate = MetadataCandidate(
+            "Kokuho", 2025, MediaType.MOVIE, ExternalIds(imdb = "tt1234567"),
+            directors = listOf("Takashi Yamazaki"),
+            actors = listOf("Ryusei Yokohama"),
+            countries = listOf("Japan", "JP")
+        )
+        val rescued = MetadataMatcher.decide(query, listOf(candidate))
+        assertEquals(MetadataStatus.FILLED, rescued.status)
+        assertTrue(rescued.evidence.contains("title_base_match"))
+        assertTrue(rescued.evidence.contains("metadata_actors"))
+        assertTrue(rescued.evidence.contains("metadata_directors"))
+        assertTrue(rescued.evidence.contains("metadata_country"))
+        assertTrue(rescued.evidence.contains("year_tolerance"))
+
+        val tooFar = MetadataMatcher.decide(query.copy(year = 2021), listOf(candidate))
+        assertEquals(MetadataStatus.UNRESOLVED, tooFar.status)
+        assertTrue(tooFar.evidence.contains("year_out_of_tolerance"))
+    }
+
+    @Test
+    fun samePersonInBothRolesCountsOnce() {
+        val query = MetadataQuery(
+            "https://filmo.to/movies/test",
+            "Kokuho - Meister des Kabuki", 2025, Kind.MOVIE, SourceId.FILMO, null,
+            directors = listOf("Takashi Yamazaki"),
+            actors = listOf("Takashi Yamazaki")
+        )
+        val candidate = MetadataCandidate(
+            "Kokuho", 2025, MediaType.MOVIE, ExternalIds(imdb = "tt1234567"),
+            directors = listOf("Takashi Yamazaki"),
+            actors = listOf("Takashi Yamazaki")
+        )
+        val r = MetadataMatcher.decide(query, listOf(candidate))
+        assertEquals(MetadataStatus.UNRESOLVED, r.status)
+        assertTrue(r.evidence.contains("metadata_actors"))
+        assertFalse(r.evidence.contains("metadata_directors"))
+    }
+
+    @Test
+    fun tmdbOnlyCandidateIsFilledWithoutImdb() {
+        val r = MetadataMatcher.decide(
+            q(title = "Tenchi Muyo!", year = 1992, kind = Kind.SERIES, imdb = null),
+            listOf(MetadataCandidate("Tenchi Muyo!", 1992, MediaType.SHOW, ExternalIds(tmdb = 43004)))
+        )
+        assertEquals(MetadataStatus.FILLED, r.status)
+        assertEquals(43004, r.ids.tmdb)
+        assertNull(r.ids.imdb)
+        assertEquals("identified_without_imdb", r.note)
+    }
+
+    @Test
+    fun normalizationFoldsLigaturesAndKeepsNonLatinMarks() {
+        assertEquals(1.0, MetadataMatcher.similarity("Æon Flux", "Aeon Flux"), 0.0001)
+        assertEquals(1.0, MetadataMatcher.similarity("Œuvre", "Oeuvre"), 0.0001)
+        assertEquals(1.0, MetadataMatcher.similarity("がくえん", "がくえん"), 0.0001)
+        assertTrue(MetadataMatcher.similarity("がくえん", "かくえん") < 0.999)
+    }
+
+    @Test
+    fun formatSuffixDifferenceIsNotAutoMatched() {
+        val r = MetadataMatcher.decide(
+            q(title = "Animal Crossing", year = 2006, kind = Kind.SERIES, imdb = null),
+            listOf(c(title = "Animal Crossing Shorts", year = 2006, type = MediaType.SHOW, imdb = "tt1234567", mal = null, episodeCount = 10)),
+            episodeCount = 10
+        )
+        assertEquals(MetadataStatus.UNRESOLVED, r.status)
+        assertTrue(r.evidence.contains("format_suffix_mismatch"))
+    }
+
+    @Test
+    fun sourceIdStaysKeptWhenNoCandidateMatches() {
+        val r = MetadataMatcher.decide(q(imdb = "tt21209876"), emptyList())
+        assertEquals(MetadataStatus.KEPT, r.status)
+        assertEquals("tt21209876", r.ids.imdb)
+    }
+
+    @Test
+    fun sourceIdStaysKeptOnShortTitleCollision() {
+        val r = MetadataMatcher.decide(
+            q(title = "Dark", year = null, kind = Kind.SERIES, imdb = "tt5753856"),
+            listOf(
+                c(title = "Dark", year = 2017, imdb = "tt5753856", mal = 52299),
+                c(title = "Dark", year = 2020, imdb = "tt0000003", mal = null)
+            )
+        )
+        assertEquals(MetadataStatus.KEPT, r.status)
+        assertEquals("tt5753856", r.ids.imdb)
+        assertEquals(52299, r.ids.mal)
+        assertEquals("short_title_collision", r.note)
+    }
+
+    @Test
     fun duePolicyRetriesFailuresAndMissingMal() {
         val rec = TitleMetadata(
             "k", "T", 2024, Kind.ANIME, SourceId.ANIWORLD, "tt21209876",

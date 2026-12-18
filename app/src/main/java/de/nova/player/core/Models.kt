@@ -60,7 +60,10 @@ data class Details(
     val extra: String? = null,
     val imdbId: String? = null,
     val seasons: List<Season> = emptyList(),
-    val single: Boolean = false
+    val single: Boolean = false,
+    val directors: List<String> = emptyList(),
+    val actors: List<String> = emptyList(),
+    val countries: List<String> = emptyList()
 )
 
 @Serializable

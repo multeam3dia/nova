@@ -1,7 +1,6 @@
 package de.nova.player.metadata
 
 import de.nova.player.core.Kind
-import de.nova.player.data.SearchLogic
 import kotlinx.coroutines.CancellationException
 
 class MetadataResolver(
@@ -40,6 +39,7 @@ class MetadataResolver(
         var candidates: List<MetadataCandidate> = emptyList()
         var origin = MetadataOrigin.IMDB
         var failed = false
+        var mdbSearchOk = false
 
         if (tmdb != null || mdb != null) {
             var tmdbOk = false
@@ -61,6 +61,7 @@ class MetadataResolver(
                 try {
                     mdbHits = mdb.search(query.title, query.year, query.kind)
                     mdbOk = true
+                    mdbSearchOk = true
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
@@ -107,7 +108,7 @@ class MetadataResolver(
                 kind = query.kind,
                 source = query.source,
                 sourceImdb = query.sourceImdb,
-                ids = ExternalIds(imdb = query.sourceImdb),
+                ids = ExternalIds(imdb = query.sourceImdb?.takeIf { MetadataMatcher.isValidImdb(it) }),
                 status = MetadataStatus.FAILED,
                 origin = MetadataOrigin.IMDB,
                 checkedAt = ts,
@@ -118,33 +119,53 @@ class MetadataResolver(
         }
 
         val sourceImdb = query.sourceImdb?.takeIf { MetadataMatcher.isValidImdb(it) }
-        if (sourceImdb != null && candidates.none { it.ids.imdb == sourceImdb }) {
-            val wasEmpty = candidates.isEmpty()
-            var hit: MetadataCandidate? = null
-            var hitOrigin: MetadataOrigin? = null
-            if (tmdb != null) {
+        if (sourceImdb != null) {
+            var matching = candidates.firstOrNull { it.ids.imdb == sourceImdb }
+            var triedMdbById = false
+            if (matching == null) {
+                val wasEmpty = candidates.isEmpty()
+                var hit: MetadataCandidate? = null
+                var hitOrigin: MetadataOrigin? = null
+                if (tmdb != null) {
+                    try {
+                        hit = tmdb.byImdb(sourceImdb, query.kind)
+                        if (hit != null) hitOrigin = MetadataOrigin.TMDB
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        onError(t)
+                    }
+                }
+                if (hit == null && mdb != null) {
+                    triedMdbById = true
+                    try {
+                        hit = mdb.byImdb(sourceImdb, query.kind)
+                        if (hit != null) hitOrigin = MetadataOrigin.MDBLIST
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        onError(t)
+                    }
+                }
+                if (hit != null) {
+                    candidates = candidates + hit
+                    if (wasEmpty && hitOrigin != null) origin = hitOrigin
+                    matching = candidates.firstOrNull { it.ids.imdb == sourceImdb }
+                }
+            }
+            // Search results can know the IMDb ID but miss the MAL ID (for example
+            // when the title is localized). One direct lookup fills it in.
+            if (matching != null && query.kind == Kind.ANIME && matching.ids.mal == null &&
+                mdb != null && mdbSearchOk && !triedMdbById
+            ) {
                 try {
-                    hit = tmdb.byImdb(sourceImdb, query.kind)
-                    if (hit != null) hitOrigin = MetadataOrigin.TMDB
+                    val hit = mdb.byImdb(sourceImdb, query.kind)
+                    if (hit != null) candidates = mergeCandidates(candidates, listOf(hit))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
                     onError(t)
                 }
-            }
-            if (hit == null && mdb != null) {
-                try {
-                    hit = mdb.byImdb(sourceImdb, query.kind)
-                    if (hit != null) hitOrigin = MetadataOrigin.MDBLIST
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (t: Throwable) {
-                    onError(t)
-                }
-            }
-            if (hit != null) {
-                candidates = candidates + hit
-                if (wasEmpty && hitOrigin != null) origin = hitOrigin
             }
         }
 
@@ -154,7 +175,7 @@ class MetadataResolver(
             MetadataStatus.FAILED -> MetadataOrigin.IMDB
             else -> origin
         }
-        val record = TitleMetadata(
+        val provisional = TitleMetadata(
             key = query.key,
             title = query.title,
             year = query.year,
@@ -170,11 +191,30 @@ class MetadataResolver(
             margin = match.margin,
             evidence = match.evidence
         )
-        store.put(record)
-        if (match.status == MetadataStatus.CORRECTED ||
+        val assigned = match.status == MetadataStatus.CONFIRMED ||
+            match.status == MetadataStatus.CORRECTED ||
             match.status == MetadataStatus.FILLED ||
-            match.status == MetadataStatus.KEPT ||
-            match.status == MetadataStatus.UNRESOLVED
+            match.status == MetadataStatus.KEPT
+        val collisions = if (assigned && (match.ids.imdb != null || match.ids.tmdb != null)) {
+            store.findCollisions(provisional)
+        } else emptyList()
+        val record = if (collisions.isNotEmpty()) {
+            val targetIds = match.ids
+            for (other in collisions) {
+                // A manual correction stays as it is. The new match takes the review flag.
+                if (other.status == MetadataStatus.CURATED) continue
+                val flagged = reviewForCollision(other, other.collisionIds ?: targetIds)
+                store.put(flagged)
+                val report = store.report(flagged.key)
+                store.putReport(report?.copy(record = flagged) ?: MetadataReport(flagged))
+            }
+            reviewForCollision(provisional, targetIds)
+        } else provisional
+        store.put(record)
+        if (record.status == MetadataStatus.CORRECTED ||
+            record.status == MetadataStatus.FILLED ||
+            record.status == MetadataStatus.KEPT ||
+            record.status == MetadataStatus.UNRESOLVED
         ) {
             store.putReport(MetadataReport(record, candidates.take(5)))
         }
@@ -187,33 +227,30 @@ internal fun mergeCandidates(
     secondary: List<MetadataCandidate>
 ): List<MetadataCandidate> {
     val out = ArrayList<MetadataCandidate>()
-    val seen = HashSet<String>()
-    val secondaryByKey = LinkedHashMap<String, MetadataCandidate>()
-    for (s in secondary) secondaryByKey.putIfAbsent(candidateKey(s), s)
-    val matched = HashSet<String>()
-
     for (p in primary) {
-        val key = candidateKey(p)
-        if (!seen.add(key)) continue
-        val s = secondaryByKey[key]
-        if (s != null) matched.add(key)
-        out.add(if (s == null) p else mergeCandidate(p, s))
+        val idx = out.indexOfFirst { sharesIdentity(it, p) }
+        if (idx >= 0) out[idx] = mergeCandidate(out[idx], p) else out.add(p)
     }
     for (s in secondary) {
-        val key = candidateKey(s)
-        if (key in matched) continue
-        if (!seen.add(key)) continue
-        out.add(s)
+        val idx = out.indexOfFirst { sharesIdentity(it, s) }
+        if (idx >= 0) out[idx] = mergeCandidate(out[idx], s) else out.add(s)
     }
     return out
 }
 
-private fun candidateKey(c: MetadataCandidate): String {
-    val imdb = c.ids.imdb
-    if (MetadataMatcher.isValidImdb(imdb)) return "imdb:$imdb"
-    val tmdb = c.ids.tmdb
-    if (tmdb != null) return "tmdb:$tmdb"
-    return "title:${SearchLogic.titleKey(c.title)}|${c.year}|${c.type}"
+private fun sharesIdentity(a: MetadataCandidate, b: MetadataCandidate): Boolean {
+    val aImdb = a.ids.imdb?.takeIf { MetadataMatcher.isValidImdb(it) }
+    val bImdb = b.ids.imdb?.takeIf { MetadataMatcher.isValidImdb(it) }
+    if (aImdb != null && bImdb != null) return aImdb == bImdb
+    val aTmdb = a.ids.tmdb
+    val bTmdb = b.ids.tmdb
+    if (aImdb != null || bImdb != null) {
+        return aTmdb != null && bTmdb != null && aTmdb == bTmdb
+    }
+    if (aTmdb != null && bTmdb != null) return aTmdb == bTmdb
+    if (aTmdb != null || bTmdb != null) return false
+    return MetadataMatcher.titleKey(a.title) == MetadataMatcher.titleKey(b.title) &&
+        a.year == b.year && a.type == b.type
 }
 
 private fun mergeCandidate(primary: MetadataCandidate, secondary: MetadataCandidate): MetadataCandidate =
@@ -226,5 +263,29 @@ private fun mergeCandidate(primary: MetadataCandidate, secondary: MetadataCandid
             mal = primary.ids.mal ?: secondary.ids.mal,
             mdblist = primary.ids.mdblist ?: secondary.ids.mdblist
         ),
-        episodeCount = primary.episodeCount ?: secondary.episodeCount
+        episodeCount = primary.episodeCount ?: secondary.episodeCount,
+        alternativeTitles = (primary.alternativeTitles + secondary.alternativeTitles)
+            .map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+        genres = primary.genres.ifEmpty { secondary.genres },
+        runtimeMinutes = primary.runtimeMinutes ?: secondary.runtimeMinutes,
+        description = primary.description ?: secondary.description,
+        directors = mergeValues(primary.directors, secondary.directors),
+        actors = mergeValues(primary.actors, secondary.actors),
+        countries = mergeValues(primary.countries, secondary.countries)
     )
+
+private fun reviewForCollision(record: TitleMetadata, targetIds: ExternalIds): TitleMetadata {
+    val keepImdb = record.sourceImdb?.takeIf { MetadataMatcher.isValidImdb(it) }
+    return record.copy(
+        ids = if (keepImdb != null) ExternalIds(imdb = keepImdb) else ExternalIds(),
+        status = if (keepImdb != null) MetadataStatus.KEPT else MetadataStatus.UNRESOLVED,
+        origin = if (keepImdb != null) MetadataOrigin.SOURCE else record.origin,
+        note = "target_collision",
+        band = ConfidenceBand.MEDIUM,
+        evidence = (record.evidence + "target_collision").distinct(),
+        collisionIds = targetIds
+    )
+}
+
+private fun mergeValues(a: List<String>, b: List<String>): List<String> =
+    (a + b).map { it.trim() }.filter { it.isNotEmpty() }.distinct()

@@ -24,7 +24,13 @@ data class MetadataQuery(
     val year: Int?,
     val kind: Kind,
     val source: SourceId,
-    val sourceImdb: String?
+    val sourceImdb: String?,
+    val genres: List<String> = emptyList(),
+    val runtimeMinutes: Int? = null,
+    val description: String? = null,
+    val directors: List<String> = emptyList(),
+    val actors: List<String> = emptyList(),
+    val countries: List<String> = emptyList()
 )
 
 @Serializable
@@ -33,7 +39,14 @@ data class MetadataCandidate(
     val year: Int?,
     val type: MediaType,
     val ids: ExternalIds,
-    val episodeCount: Int? = null
+    val episodeCount: Int? = null,
+    val alternativeTitles: List<String> = emptyList(),
+    val genres: List<String> = emptyList(),
+    val runtimeMinutes: Int? = null,
+    val description: String? = null,
+    val directors: List<String> = emptyList(),
+    val actors: List<String> = emptyList(),
+    val countries: List<String> = emptyList()
 )
 
 @Serializable
@@ -62,7 +75,8 @@ data class TitleMetadata(
     val note: String?,
     val band: ConfidenceBand? = null,
     val margin: Double? = null,
-    val evidence: List<String> = emptyList()
+    val evidence: List<String> = emptyList(),
+    val collisionIds: ExternalIds? = null
 )
 
 @Serializable

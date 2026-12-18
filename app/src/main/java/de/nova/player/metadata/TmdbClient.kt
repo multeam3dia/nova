@@ -17,12 +17,20 @@ class TmdbClient(private val token: String) : MetadataProvider {
 
     private suspend fun get(path: String): JsonObject {
         val url = "$base$path"
+        val cacheKey = "${token.hashCode()}:$url"
+        TmdbResponseCache.get(cacheKey)?.let { raw ->
+            val cached = runCatching { Net.json.parseToJsonElement(raw).jsonObject }.getOrNull()
+            if (cached != null) return cached
+            TmdbResponseCache.remove(cacheKey)
+        }
         val raw = try {
             Net.apiText(url, mapOf("Authorization" to "Bearer $token"))
         } catch (e: HttpError) {
             throw HttpError(e.code, "https://api.themoviedb.org")
         }
-        return Net.json.parseToJsonElement(raw).jsonObject
+        val parsed = Net.json.parseToJsonElement(raw).jsonObject
+        TmdbResponseCache.put(cacheKey, raw)
+        return parsed
     }
 
     override suspend fun search(title: String, year: Int?, kind: Kind?): List<MetadataCandidate> {
@@ -31,39 +39,80 @@ class TmdbClient(private val token: String) : MetadataProvider {
             Kind.SERIES -> listOf("tv")
             Kind.ANIME, null -> listOf("tv", "movie")
         }
-        val found = LinkedHashMap<Int, MetadataCandidate>()
+        val found = LinkedHashMap<String, MetadataCandidate>()
         for (type in types) {
-            val results = searchType(type, title, "de-DE")
-            val best = results.maxOfOrNull { MetadataMatcher.similarity(title, it.title) } ?: 0.0
-            val chosen = if (results.isEmpty() || best < 0.78) searchType(type, title, "en-US") else results
-            for (c in chosen) {
-                val id = c.ids.tmdb ?: continue
-                found.putIfAbsent(id, c)
+            for (query in MetadataMatcher.searchQueries(title)) {
+                val de = searchType(type, query, "de-DE", title)
+                addFound(found, de, title)
+                var best = de.maxOfOrNull { MetadataMatcher.similarity(title, it.title) } ?: 0.0
+                if (de.isEmpty() || best < 0.94) {
+                    val en = searchType(type, query, "en-US", title)
+                    addFound(found, en, title)
+                    best = maxOf(best, en.maxOfOrNull { MetadataMatcher.similarity(title, it.title) } ?: 0.0)
+                }
+                if (best >= 0.94) break
             }
         }
         val out = ArrayList<MetadataCandidate>()
-        for (c in found.values.take(5)) {
+        val ranked = found.values.sortedByDescending { MetadataMatcher.similarity(title, it.title) }
+        for (c in ranked.take(5)) {
             enrich(c)?.let { out.add(it) }
         }
         return out
     }
 
-    private suspend fun searchType(type: String, title: String, language: String): List<MetadataCandidate> {
-        val path = "/search/$type?query=${enc(title)}&language=$language&include_adult=false&page=1"
+    private fun addFound(
+        found: LinkedHashMap<String, MetadataCandidate>,
+        list: List<MetadataCandidate>,
+        queryTitle: String
+    ) {
+        for (c in list) {
+            val id = c.ids.tmdb ?: continue
+            // TMDB uses the same number space for movies and shows.
+            val key = "${c.type}:$id"
+            val old = found[key]
+            if (old == null ||
+                MetadataMatcher.similarity(queryTitle, c.title) > MetadataMatcher.similarity(queryTitle, old.title)
+            ) {
+                found[key] = c
+            }
+        }
+    }
+
+    private fun pickTitle(queryTitle: String, localized: String?, original: String?): String {
+        val variants = listOfNotNull(
+            localized?.trim()?.takeIf { it.isNotBlank() },
+            original?.trim()?.takeIf { it.isNotBlank() }
+        )
+        if (variants.isEmpty()) return ""
+        return variants.maxByOrNull { MetadataMatcher.similarity(queryTitle, it) } ?: variants.first()
+    }
+
+    private suspend fun searchType(
+        type: String,
+        query: String,
+        language: String,
+        title: String
+    ): List<MetadataCandidate> {
+        val path = "/search/$type?query=${enc(query)}&language=$language&include_adult=false&page=1"
         val root = get(path)
         val results = root["results"] as? JsonArray ?: return emptyList()
         val out = ArrayList<MetadataCandidate>()
         for (el in results) {
             val obj = el as? JsonObject ?: continue
             val id = obj["id"]?.jsonPrimitive?.intOrNull ?: continue
-            val name = (if (type == "tv") obj["name"] else obj["title"])?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val localized = (if (type == "tv") obj["name"] else obj["title"])?.jsonPrimitive?.contentOrNull?.trim()
+            val original = (if (type == "tv") obj["original_name"] else obj["original_title"])?.jsonPrimitive?.contentOrNull?.trim()
+            val name = pickTitle(title, localized, original)
             if (name.isBlank()) continue
+            val alternatives = listOfNotNull(localized, original)
+                .filter { it.isNotBlank() && it != name }.distinct()
             val date = (if (type == "tv") obj["first_air_date"] else obj["release_date"])?.jsonPrimitive?.contentOrNull
             val y = MetadataMatcher.parseYear(date)
             out.add(
                 MetadataCandidate(
                     name, y, if (type == "tv") MediaType.SHOW else MediaType.MOVIE,
-                    ExternalIds(tmdb = id)
+                    ExternalIds(tmdb = id), alternativeTitles = alternatives
                 )
             )
         }
@@ -77,28 +126,80 @@ class TmdbClient(private val token: String) : MetadataProvider {
             get("/$type/$id/external_ids")
         } catch (e: HttpError) {
             if (e.code == 401 || e.code == 403) throw e
-            return null
+            null
         } catch (t: Throwable) {
-            return null
+            null
         }
-        val imdb = ext["imdb_id"]?.jsonPrimitive?.contentOrNull?.takeIf { MetadataMatcher.isValidImdb(it) } ?: return null
-        val tvdb = ext["tvdb_id"]?.jsonPrimitive?.intOrNull
+        // TMDB can know a title without an IMDb ID, and a short outage must not
+        // discard the candidate. Keep the TMDB identity in both cases.
+        val imdb = ext?.get("imdb_id")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { MetadataMatcher.isValidImdb(it) }
+        val tvdb = ext?.get("tvdb_id")?.jsonPrimitive?.intOrNull
         var episodes: Int? = null
-        if (candidate.type == MediaType.SHOW) {
-            episodes = try {
-                get("/tv/$id?language=de-DE")["number_of_episodes"]?.jsonPrimitive?.intOrNull
-            } catch (e: HttpError) {
-                if (e.code == 401 || e.code == 403) throw e
-                null
-            } catch (t: Throwable) {
-                null
+        var genres: List<String> = emptyList()
+        var runtime: Int? = null
+        var overview: String? = null
+        var directors: List<String> = emptyList()
+        var actors: List<String> = emptyList()
+        var countries: List<String> = emptyList()
+        val details = try {
+            get("/$type/$id?language=de-DE&append_to_response=credits")
+        } catch (e: HttpError) {
+            if (e.code == 401 || e.code == 403) throw e
+            null
+        } catch (t: Throwable) {
+            null
+        }
+        if (details != null) {
+            if (candidate.type == MediaType.SHOW) {
+                episodes = details["number_of_episodes"]?.jsonPrimitive?.intOrNull
+            } else {
+                runtime = details["runtime"]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 }
             }
+            genres = names(details["genres"] as? JsonArray)
+            overview = details["overview"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+            countries = countries(details["production_countries"] as? JsonArray)
+            val credits = details["credits"] as? JsonObject
+            val cast = names(credits?.get("cast") as? JsonArray)
+            val crewDirectors = people(credits?.get("crew") as? JsonArray, "Director")
+            val creators = names(details["created_by"] as? JsonArray)
+            directors = (crewDirectors + creators).distinct()
+            actors = cast
         }
         return candidate.copy(
             ids = candidate.ids.copy(imdb = imdb, tvdb = tvdb),
-            episodeCount = episodes
+            episodeCount = episodes,
+            genres = genres.ifEmpty { candidate.genres },
+            runtimeMinutes = runtime ?: candidate.runtimeMinutes,
+            description = overview ?: candidate.description,
+            directors = directors.ifEmpty { candidate.directors },
+            actors = actors.ifEmpty { candidate.actors },
+            countries = countries.ifEmpty { candidate.countries }
         )
     }
+
+    private fun names(array: JsonArray?): List<String> =
+        array?.mapNotNull { element ->
+            val name = (element as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull?.trim()
+            name?.takeIf { it.isNotBlank() }
+        }.orEmpty()
+
+    private fun people(array: JsonArray?, job: String): List<String> =
+        array?.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            if (obj["job"]?.jsonPrimitive?.contentOrNull != job) return@mapNotNull null
+            val name = obj["name"]?.jsonPrimitive?.contentOrNull?.trim()
+            name?.takeIf { it.isNotBlank() }
+        }.orEmpty()
+
+    private fun countries(array: JsonArray?): List<String> =
+        array?.flatMap { element ->
+            val obj = element as? JsonObject ?: return@flatMap emptyList()
+            listOfNotNull(
+                obj["name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() },
+                obj["iso_3166_1"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+            )
+        }.orEmpty().distinct()
 
     override suspend fun byImdb(imdbId: String, kind: Kind): MetadataCandidate? {
         val root = get("/find/${enc(imdbId)}?external_source=imdb_id&language=de-DE")
@@ -112,16 +213,60 @@ class TmdbClient(private val token: String) : MetadataProvider {
         for ((type, array) in order) {
             val obj = array?.firstOrNull() as? JsonObject ?: continue
             val id = obj["id"]?.jsonPrimitive?.intOrNull ?: continue
-            val name = (if (type == "tv") obj["name"] else obj["title"])?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val localized = (if (type == "tv") obj["name"] else obj["title"])?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val original = (if (type == "tv") obj["original_name"] else obj["original_title"])?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val name = localized.ifBlank { original }
             if (name.isBlank()) continue
+            val alternatives = listOf(localized, original)
+                .filter { it.isNotBlank() && it != name }.distinct()
             val date = (if (type == "tv") obj["first_air_date"] else obj["release_date"])?.jsonPrimitive?.contentOrNull
             val candidate = MetadataCandidate(
                 name, MetadataMatcher.parseYear(date),
                 if (type == "tv") MediaType.SHOW else MediaType.MOVIE,
-                ExternalIds(tmdb = id)
+                ExternalIds(tmdb = id), alternativeTitles = alternatives
             )
             return enrich(candidate)
         }
         return null
+    }
+
+    companion object {
+        fun clearCache() = TmdbResponseCache.clear()
+    }
+}
+
+private object TmdbResponseCache {
+    private const val TTL_MS = 10L * 60 * 1000
+    private const val MAX_ENTRIES = 256
+    private data class Entry(val raw: String, val at: Long)
+    private val entries = object : LinkedHashMap<String, Entry>(64, 0.75f, true) {}
+
+    fun get(key: String, now: Long = System.currentTimeMillis()): String? = synchronized(entries) {
+        val entry = entries[key] ?: return null
+        if (now - entry.at > TTL_MS) {
+            entries.remove(key)
+            return null
+        }
+        entry.raw
+    }
+
+    fun put(key: String, raw: String, now: Long = System.currentTimeMillis()) {
+        synchronized(entries) {
+            entries[key] = Entry(raw, now)
+            while (entries.size > MAX_ENTRIES) {
+                val it = entries.entries.iterator()
+                if (!it.hasNext()) break
+                it.next()
+                it.remove()
+            }
+        }
+    }
+
+    fun remove(key: String) {
+        synchronized(entries) { entries.remove(key) }
+    }
+
+    fun clear() {
+        synchronized(entries) { entries.clear() }
     }
 }

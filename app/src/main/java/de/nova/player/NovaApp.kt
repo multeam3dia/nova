@@ -21,6 +21,7 @@ import de.nova.player.metadata.MetadataResolver
 import de.nova.player.metadata.MetadataService
 import de.nova.player.metadata.MetadataStore
 import de.nova.player.metadata.TitleMetadata
+import de.nova.player.metadata.completeEpisodeCount
 import de.nova.player.skip.AniSkipProvider
 import de.nova.player.skip.AnimeSkipProvider
 import de.nova.player.skip.IntroDbProvider
@@ -207,9 +208,7 @@ class NovaApp : Application() {
                     tmdb = tmdb,
                     onError = { Diagnose.record("Metadaten", it) },
                     episodeCount = { key ->
-                        cache.savedDetails(key)?.seasons?.sumOf { season ->
-                            cache.savedEpisodes(season.url)?.size ?: 0
-                        }?.takeIf { it > 0 }
+                        completeEpisodeCount(cache.savedDetails(key)) { cache.savedEpisodes(it) }
                     }
                 )
             }

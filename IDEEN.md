@@ -898,6 +898,13 @@ Umschalten des Layouts an.
 - Player: Skip-Knopf mit passendem Text, optionaler Auto-Skip mit Countdown (Pause oder Tipp bricht ab), „Nächste Folge“ am Ende und generischer Rückfall (3–120 s, einmal 85 s pro Folge). Der Knopf ist auf dem TV fokussierbar und verschwindet nach einigen Sekunden.
 - Einstellungen: Neue Bereiche für Metadaten, Skip und Diagnose mit MDBList-Anmeldung, API-Schlüsseln, Anbieterauswahl und Skip-Zeiten.
 
+## Stand 0.9.27 (18.12.2026)
+
+- Metadaten: Die ID-Auflösung ist genauer. Zu kurze oder unvollständige Suchvarianten werden verworfen. Sprach- und Untertitel-Angaben der Quellen gelten nicht mehr als Genres.
+- Metadaten: Regie, Besetzung und Produktionsland helfen bei der Zuordnung. Mehr passende Angaben erlauben einen größeren Jahresabstand.
+- Metadaten: Gleiche Ziel-IDs auf verschiedenen Seiten einer Quelle werden als Kollision erkannt. Alle betroffenen Einträge werden zur Prüfung markiert.
+- Metadaten: TMDB-Treffer ohne IMDb-ID bleiben erhalten und werden als ohne IMDb erkannt gespeichert. TMDB-Antworten werden kurz zwischengespeichert.
+
 ## Weitere eigene Ideen (17.12.2026)
 
 72. **Update im Hintergrund vorladen**

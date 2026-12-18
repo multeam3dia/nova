@@ -1,11 +1,29 @@
 package de.nova.player.metadata
 
 import de.nova.player.core.Details
+import de.nova.player.core.Episode
 import de.nova.player.core.Kind
 import de.nova.player.source.Sources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+
+/** Total episode count only when every numbered season has a cached non-empty episode list. */
+fun completeEpisodeCount(details: Details?, episodesOf: (String) -> List<Episode>?): Int? {
+    val seasons = details?.seasons?.filter { it.number != null }.orEmpty()
+    if (seasons.isEmpty()) return null
+    var total = 0
+    for (season in seasons) {
+        val episodes = episodesOf(season.url)
+        if (episodes.isNullOrEmpty()) return null
+        total += episodes.size
+    }
+    return total.takeIf { it > 0 }
+}
+
+/** Reads a runtime like "174 Min." from the source details. */
+internal fun parseRuntimeMinutes(extra: String?): Int? =
+    Regex("""(?i)(\d{1,4})\s*min""").find(extra.orEmpty())?.groupValues?.get(1)?.toIntOrNull()
 
 class MetadataService(
     private val scope: CoroutineScope,
@@ -80,7 +98,13 @@ class MetadataService(
             year = MetadataMatcher.parseYear(details?.year),
             kind = kind,
             source = Sources.of(kind).id,
-            sourceImdb = details?.imdbId
+            sourceImdb = details?.imdbId,
+            genres = details?.genres.orEmpty(),
+            runtimeMinutes = parseRuntimeMinutes(details?.extra),
+            description = details?.description,
+            directors = details?.directors.orEmpty(),
+            actors = details?.actors.orEmpty(),
+            countries = details?.countries.orEmpty()
         )
         val tmdb = token.trim().takeIf { it.isNotBlank() }?.let(::TmdbClient)
         val mdb = auth?.let(::MdbListClient)

@@ -141,6 +141,9 @@ class FilmoSource : ContentSource {
         val year = field(doc, "Erscheinungsdatum")?.let { Regex("""(19|20)\d{2}""").find(it)?.value }
         val runtime = field(doc, "Laufzeit")?.trim()
         val genres = fieldLinks(doc, "Genres")
+        val directors = fieldLinks(doc, "Regie")
+        val actors = fieldLinks(doc, "Darsteller")
+        val countries = fieldLinks(doc, "Länder")
 
         return Details(
             title = title.ifBlank { trim(url).substringAfterLast("/") },
@@ -154,7 +157,10 @@ class FilmoSource : ContentSource {
             extra = runtime,
             imdbId = Cards.imdbId(doc),
             seasons = listOf(Season("Film", trim(url), 1)),
-            single = true
+            single = true,
+            directors = directors,
+            actors = actors,
+            countries = countries
         )
     }
 

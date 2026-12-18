@@ -121,6 +121,14 @@ class SourceParsingTest {
         val source = AniworldSource()
         val details = source.details("https://aniworld.to/anime/solo-leveling")
         assertEquals("Solo Leveling", details.title.trim())
+        // The fixture shows 2024 – 2025; the start year wins.
+        assertEquals("2024", details.year)
+        assertEquals(listOf("Abenteuer", "Action", "Fantasy", "Fighting-Shounen"), details.genres)
+        assertTrue("language label in genres: ${details.genres}", details.genres.none {
+            it.startsWith("DUB") || it.startsWith("SUB")
+        })
+        assertTrue("cast missing: ${details.actors}", details.actors.contains("Taito Ban"))
+        assertTrue("country missing: ${details.countries}", details.countries.contains("Japan"))
         // The cover is the channel image, not the wide backdrop from og:image.
         assertTrue(
             "poster is not the cover: ${details.poster}",
@@ -166,8 +174,14 @@ class SourceParsingTest {
 
         val details = source.details("https://serienstream.to/serie/dark")
         assertEquals("Dark", details.title.trim())
+        // The fixture shows 2017 – 2020; the start year wins.
+        assertEquals("2017", details.year)
         assertTrue("no seasons", details.seasons.isNotEmpty())
-        assertTrue("no genres", details.genres.isNotEmpty())
+        assertTrue("genres missing: ${details.genres}", details.genres.contains("Thriller"))
+        assertTrue("director listed as genre: ${details.genres}", details.genres.none { it == "Baran bo Odar" })
+        assertTrue("director missing: ${details.directors}", details.directors.contains("Baran bo Odar"))
+        assertTrue("cast missing: ${details.actors}", details.actors.contains("Oliver Masucci"))
+        assertTrue("country missing: ${details.countries}", details.countries.contains("Deutschland"))
     }
 
     @Test
@@ -199,6 +213,9 @@ class SourceParsingTest {
         assertTrue("no description", !details.description.isNullOrBlank())
         assertTrue("no genres: ${details.genres}", details.genres.isNotEmpty())
         assertTrue("no year", !details.year.isNullOrBlank())
+        assertTrue("director missing: ${details.directors}", details.directors.contains("Jake Szymanski"))
+        assertTrue("cast missing: ${details.actors}", details.actors.contains("Cameron Diaz"))
+        assertTrue("country missing: ${details.countries}", details.countries.contains("United States"))
     }
 
     @Test

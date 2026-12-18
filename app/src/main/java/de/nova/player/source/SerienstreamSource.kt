@@ -86,11 +86,18 @@ class SerienstreamSource : ContentSource {
             ?: doc.selectFirst("meta[name=description]")?.attr("content")
         val posterRaw = doc.selectFirst("img[data-src*=/media/images/channel/]")?.attr("data-src")
             ?: doc.selectFirst("meta[property=og:image]")?.attr("content")
-        val year = Regex("""/jahr/(\d{4})""").find(doc.html())?.groupValues?.get(1)
+        // Year ranges like "2017 – 2020" use the first (start) year.
+        val year = doc.selectFirst("a[href*=/jahr/]")?.text()?.trim()
+            ?.let { Regex("""(?:19|20)\d{2}""").find(it)?.value }
+            ?: Regex("""/jahr/(\d{4})""").find(doc.html())?.groupValues?.get(1)
         val fsk = Regex("""FSK\s+(\d+|NA)""").find(doc.text())?.groupValues?.get(1)
-        val genres = doc.select("li.series-group").firstNotNullOfOrNull { li ->
-            li.select("a").map { it.text().trim() }.takeIf { it.isNotEmpty() }
-        } ?: emptyList()
+        val genres = Cards.seriesGroup(doc, setOf("genre", "genres")).ifEmpty {
+            doc.select("a[href*=/genre/]").map { it.text().trim() }
+                .filter { it.isNotEmpty() }.distinct()
+        }
+        val directors = Cards.seriesGroup(doc, setOf("regie", "regisseur", "regisseure"))
+        val actors = Cards.seriesGroup(doc, setOf("besetzung", "darsteller", "schauspieler"))
+        val countries = Cards.seriesGroup(doc, setOf("land", "länder"))
 
         val slug = trim(url).substringAfter("/serie/")
         val seasons = LinkedHashMap<String, Season>()
@@ -116,7 +123,10 @@ class SerienstreamSource : ContentSource {
             genres = genres,
             rating = fsk?.let { if (it == "NA") null else "FSK $it" },
             imdbId = Cards.imdbId(doc),
-            seasons = SeasonOrder.sort(seasons.values)
+            seasons = SeasonOrder.sort(seasons.values),
+            directors = directors,
+            actors = actors,
+            countries = countries
         )
     }
 

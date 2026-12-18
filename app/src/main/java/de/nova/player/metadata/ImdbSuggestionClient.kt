@@ -14,25 +14,28 @@ class ImdbSuggestionClient : MetadataProvider {
     override val origin = MetadataOrigin.IMDB
 
     override suspend fun search(title: String, year: Int?, kind: Kind?): List<MetadataCandidate> {
-        val slug = title.trim().lowercase(Locale.ROOT).replace(Regex("""\s+"""), "_")
-        val url = "https://v3.sg.media-imdb.com/suggestion/titles/x/${enc(slug)}.json?includeVideos=0"
-        val root = runCatching { Net.json.parseToJsonElement(Net.text(url)).jsonObject }.getOrNull() ?: return emptyList()
-        val list = root["d"] as? JsonArray ?: return emptyList()
-        val out = ArrayList<MetadataCandidate>()
-        for (el in list) {
-            val obj = el as? JsonObject ?: continue
-            val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: continue
-            if (!MetadataMatcher.isValidImdb(id)) continue
-            val name = obj["l"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-            if (name.isBlank()) continue
-            val type = when (obj["qid"]?.jsonPrimitive?.contentOrNull) {
-                "movie", "tvMovie", "short", "tvShort", "video" -> MediaType.MOVIE
-                "tvSeries", "tvMiniSeries" -> MediaType.SHOW
-                else -> continue
+        val out = LinkedHashMap<String, MetadataCandidate>()
+        for (query in MetadataMatcher.searchQueries(title)) {
+            val slug = query.trim().lowercase(Locale.ROOT).replace(Regex("""\s+"""), "_")
+            val url = "https://v3.sg.media-imdb.com/suggestion/titles/x/${enc(slug)}.json?includeVideos=0"
+            val root = Net.json.parseToJsonElement(Net.text(url)).jsonObject
+            val list = root["d"] as? JsonArray ?: continue
+            for (el in list) {
+                val obj = el as? JsonObject ?: continue
+                val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: continue
+                if (!MetadataMatcher.isValidImdb(id)) continue
+                val name = obj["l"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (name.isBlank()) continue
+                val type = when (obj["qid"]?.jsonPrimitive?.contentOrNull) {
+                    "movie", "tvMovie", "short", "tvShort", "video" -> MediaType.MOVIE
+                    "tvSeries", "tvMiniSeries" -> MediaType.SHOW
+                    else -> continue
+                }
+                val y = obj["y"]?.jsonPrimitive?.intOrNull
+                out.putIfAbsent(id, MetadataCandidate(name, y, type, ExternalIds(imdb = id)))
             }
-            val y = obj["y"]?.jsonPrimitive?.intOrNull
-            out.add(MetadataCandidate(name, y, type, ExternalIds(imdb = id)))
+            if (out.values.any { MetadataMatcher.similarity(title, it.title) >= 0.94 }) break
         }
-        return out
+        return out.values.toList()
     }
 }

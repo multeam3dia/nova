@@ -40,6 +40,25 @@ class MetadataStore(
         return records[key]
     }
 
+    /** Finds other entries of the same source with the same target IMDb/TMDB ID. */
+    fun findCollisions(record: TitleMetadata): List<TitleMetadata> {
+        load()
+        val target = record.collisionIds ?: record.ids
+        return records.values.filter { other ->
+            other.key != record.key &&
+                other.source == record.source &&
+                other.status != MetadataStatus.FAILED &&
+                sharedTarget(other.collisionIds ?: other.ids, target)
+        }
+    }
+
+    private fun sharedTarget(a: ExternalIds, b: ExternalIds): Boolean {
+        val aImdb = a.imdb?.takeIf { MetadataMatcher.isValidImdb(it) }
+        val bImdb = b.imdb?.takeIf { MetadataMatcher.isValidImdb(it) }
+        if (aImdb != null && bImdb != null && aImdb == bImdb) return true
+        return a.tmdb != null && b.tmdb != null && a.tmdb == b.tmdb
+    }
+
     fun put(record: TitleMetadata) {
         load()
         records[record.key] = record
@@ -53,6 +72,11 @@ class MetadataStore(
     fun reports(): List<MetadataReport> {
         load()
         return reportMap.values.sortedByDescending { it.record.checkedAt }
+    }
+
+    fun report(key: String): MetadataReport? {
+        load()
+        return reportMap[key]
     }
 
     fun putReport(report: MetadataReport) {

@@ -33,15 +33,27 @@ class MdbListClient(private val auth: MdbListAuth) : MetadataProvider {
     }
 
     override suspend fun search(title: String, year: Int?, kind: Kind?): List<MetadataCandidate> {
-        val url = "$base/search/any?query=${enc(title)}&limit=10${authQuery()}"
-        val root = Net.json.parseToJsonElement(get(url)).jsonObject
-        val list = root["search"] as? JsonArray ?: return emptyList()
-        val out = ArrayList<MetadataCandidate>()
-        for (el in list) {
-            val obj = el as? JsonObject ?: continue
-            parseCandidate(obj)?.let { out.add(it) }
+        val out = LinkedHashMap<String, MetadataCandidate>()
+        for (query in MetadataMatcher.searchQueries(title)) {
+            val url = "$base/search/any?query=${enc(query)}&limit=10${authQuery()}"
+            val root = Net.json.parseToJsonElement(get(url)).jsonObject
+            val list = root["search"] as? JsonArray ?: continue
+            for (el in list) {
+                val obj = el as? JsonObject ?: continue
+                val candidate = parseCandidate(obj) ?: continue
+                out.putIfAbsent(candidateKey(candidate), candidate)
+            }
+            if (out.values.any { MetadataMatcher.similarity(title, it.title) >= 0.94 }) break
         }
-        return out
+        return out.values.toList()
+    }
+
+    private fun candidateKey(c: MetadataCandidate): String {
+        val imdb = c.ids.imdb
+        if (MetadataMatcher.isValidImdb(imdb)) return "imdb:$imdb"
+        val tmdb = c.ids.tmdb
+        if (tmdb != null) return "tmdb:$tmdb"
+        return "title:${MetadataMatcher.titleKey(c.title)}|${c.year}|${c.type}"
     }
 
     override suspend fun byImdb(imdbId: String, kind: Kind): MetadataCandidate? {

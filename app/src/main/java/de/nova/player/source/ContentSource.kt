@@ -89,6 +89,17 @@ internal object Cards {
         return Regex("""imdb\.com/title/(tt\d+)""").find(href)?.groupValues?.get(1)
     }
 
+    /** Reads the links of one labelled "li.series-group" row, e.g. "Besetzung" or "Land". */
+    fun seriesGroup(doc: Element, labels: Set<String>): List<String> {
+        for (li in doc.select("li.series-group")) {
+            val raw = li.selectFirst("strong")?.text()?.trim()?.trimEnd(':') ?: continue
+            if (raw.lowercase(java.util.Locale.ROOT) !in labels) continue
+            return li.select("a").map { it.text().trim() }
+                .filter { it.isNotEmpty() }.distinct()
+        }
+        return emptyList()
+    }
+
     fun poster(img: Element): String? {
         val raw = sequenceOf("data-src", "data-original", "src")
             .map { img.attr(it) }
