@@ -890,6 +890,14 @@ Umschalten des Layouts an.
 - Fehler und Daten: Nur eigene deutsche Meldungen erscheinen; die App-Daten zeigen auch die Datenbank, Sicherungen dürfen höchstens 5 MB groß sein.
 - Fernbedienung: Ein langer Druck auf OK löst keinen Klick mehr aus und bleibt nicht hängen. Filme-A–Z merkt sich keine alten Seiten mehr.
 
+## Stand 0.9.26 (18.12.2026)
+
+- Metadaten: Nova ermittelt beim Abspielen IMDb-, TMDB- und MAL-IDs, ordnet Titeljahr, Typ und Folgenzahl ein und speichert das Ergebnis. Quellen sind IMDb-Vorschläge, optional TMDB (Token in den Einstellungen) und MDBList (OAuth oder API-Schlüssel).
+- Metadaten: Die Zuordnung zeigt eine Vertrauensstufe, berücksichtigt Korrekturregeln und lässt sich in der Diagnose als Bericht teilen.
+- Skip: Echte Segmente für Intro, Rückblick, Credits, Vorschau und Ending statt fester 85 Sekunden. Die Kette nutzt AniSkip, TheIntroDB, IntroDB und optional AnimeSkip, filtert nach Titeltyp und führt Treffer zusammen. Ein Fehler bei einem Anbieter stoppt die anderen nicht; Ergebnisse werden pro Folge zwischengespeichert.
+- Player: Skip-Knopf mit passendem Text, optionaler Auto-Skip mit Countdown (Pause oder Tipp bricht ab), „Nächste Folge“ am Ende und generischer Rückfall (3–120 s, einmal 85 s pro Folge). Der Knopf ist auf dem TV fokussierbar und verschwindet nach einigen Sekunden.
+- Einstellungen: Neue Bereiche für Metadaten, Skip und Diagnose mit MDBList-Anmeldung, API-Schlüsseln, Anbieterauswahl und Skip-Zeiten.
+
 ## Weitere eigene Ideen (17.12.2026)
 
 72. **Update im Hintergrund vorladen**
