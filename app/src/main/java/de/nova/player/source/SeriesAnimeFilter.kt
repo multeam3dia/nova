@@ -10,6 +10,9 @@ import de.nova.player.metadata.ExternalIds
 import de.nova.player.metadata.MetadataMatcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -30,6 +33,9 @@ internal object SeriesAnimeFilter {
     private const val MAX_ST_ANIME_RESULTS = 40
     private const val MAX_IMDB_FETCH = 8
     private const val MAX_RESOLVER_CALLS = 4
+    private const val MAX_POSTER_FETCH = 12
+    private const val POSTER_TTL_MS = 30 * 60 * 1000L
+    private const val POSTER_MISS_TTL_MS = 60 * 1000L
 
     private data class CatalogEntry(
         val url: String,
@@ -48,6 +54,7 @@ internal object SeriesAnimeFilter {
 
     private data class CachedImdb(val imdb: String?, val at: Long)
     private data class CachedIds(val ids: ExternalIds?, val at: Long)
+    private data class CachedPoster(val poster: String?, val at: Long)
 
     private val stMutex = Mutex()
     private val awMutex = Mutex()
@@ -59,6 +66,7 @@ internal object SeriesAnimeFilter {
     @Volatile private var awFailedAt = 0L
     private val imdbCache = ConcurrentHashMap<String, CachedImdb>()
     private val resolvedCache = ConcurrentHashMap<String, CachedIds>()
+    private val posterCache = ConcurrentHashMap<String, CachedPoster>()
 
     /** Cached IMDb ID by URL from the local cache or metadata store; no request. */
     @Volatile var cachedImdb: ((String) -> String?)? = null
@@ -224,22 +232,53 @@ internal object SeriesAnimeFilter {
         val imdbBudget = AtomicInteger(MAX_IMDB_FETCH)
         val resolverBudget = AtomicInteger(MAX_RESOLVER_CALLS)
         val out = ArrayList<Card>(annotated)
+        val stOnly = ArrayList<CatalogEntry>()
         for (entry in stMatches) {
             val duplicate = aniworld.isNotEmpty() &&
                 isDuplicate(entry, aniworld, imdbBudget, resolverBudget)
-            if (!duplicate) {
-                out.add(
-                    Card(
-                        title = entry.title,
-                        url = entry.url,
-                        source = SourceId.SERIENSTREAM,
-                        kind = Kind.ANIME,
-                        aliases = entry.aliases
-                    )
+            if (!duplicate) stOnly.add(entry)
+        }
+        val posterBudget = AtomicInteger(MAX_POSTER_FETCH)
+        val posters = coroutineScope {
+            stOnly.map { entry ->
+                async { posterFor(entry.url, posterBudget) }
+            }.awaitAll()
+        }
+        for ((index, entry) in stOnly.withIndex()) {
+            out.add(
+                Card(
+                    title = entry.title,
+                    url = entry.url,
+                    poster = posters[index],
+                    source = SourceId.SERIENSTREAM,
+                    kind = Kind.ANIME,
+                    aliases = entry.aliases
                 )
-            }
+            )
         }
         return out
+    }
+
+    /** Loads the cover of a SerienStream anime title from its detail page. */
+    private suspend fun posterFor(url: String, budget: AtomicInteger): String? {
+        val now = System.currentTimeMillis()
+        posterCache[url]?.let { cached ->
+            val ttl = if (cached.poster == null) POSTER_MISS_TTL_MS else POSTER_TTL_MS
+            if (now - cached.at <= ttl) return cached.poster
+        }
+        if (budget.decrementAndGet() < 0) return null
+        return try {
+            val details = Sources.byId(SourceId.SERIENSTREAM).details(url)
+            saveDetails?.invoke(details)
+            val poster = details.poster?.takeIf { it.isNotBlank() }
+            posterCache[url] = CachedPoster(poster, System.currentTimeMillis())
+            poster
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            posterCache[url] = CachedPoster(null, System.currentTimeMillis())
+            null
+        }
     }
 
     private fun searchRank(keys: Set<String>, needle: String): Int = when {
@@ -362,5 +401,6 @@ internal object SeriesAnimeFilter {
         awFailedAt = 0L
         imdbCache.clear()
         resolvedCache.clear()
+        posterCache.clear()
     }
 }

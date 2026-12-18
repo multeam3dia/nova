@@ -941,6 +941,10 @@ Umschalten des Layouts an.
 - Anime aus Serienstream: Titel, die nur Serienstream hat, erscheinen als Anime und werden in Detail, Player, Favoriten, Weiterschauen, Neue Folgen und Metadaten wie Anime behandelt. Alte Serien-Favoriten und -Fortschritte solcher Titel werden automatisch zu Anime verschoben.
 - Aufgeräumt: Alte Filterfelder und Helfer entfernt, Alias-Lesen vereinheitlicht und Quelle getrennt von der Kategorie geführt.
 
+## Stand 0.9.34 (18.12.2026)
+
+- Anime-Suche: Titel, die nur Serienstream hat, bekommen jetzt ihr Cover aus der Detailseite der Serie. Die Cover werden nebenbei geladen und im Speicher sowie im Metadaten-Cache abgelegt. Pro Suche werden höchstens 12 Detailseiten geladen.
+
 ## Weitere eigene Ideen (17.12.2026)
 
 72. **Update im Hintergrund vorladen**

@@ -135,6 +135,9 @@ class SeriesAnimeFilterTest {
             detail("tt3692292")
         url.contains("aniworld.to/anime/different-name") -> detail("tt7777777")
         url.contains("aniworld.to/anime/jujutsu-kaisen") -> detail(null)
+        url.contains("serienstream.to/serie/30-sai-made-doutei") ->
+            """<html><body><h1>30-sai made Doutei</h1>
+               <img data-src="https://x/media/images/channel/st-cover.jpg"></body></html>"""
         url.contains("serienstream.to/serie/30-sai-no-hoken-taiiku") -> detail("tt3692292")
         url.contains("serienstream.to/serie/some-title") -> detail("tt7777777")
         url.contains("serienstream.to/serie/some-other") -> detail("tt8888888")
@@ -227,6 +230,7 @@ class SeriesAnimeFilterTest {
         assertEquals(SourceId.SERIENSTREAM, second.source)
         assertEquals(Kind.ANIME, second.kind)
         assertEquals("https://serienstream.to/serie/30-sai-made-doutei", second.url)
+        assertEquals("https://x/media/images/channel/st-cover.jpg", second.poster)
     }
 
     @Test
