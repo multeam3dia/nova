@@ -7,7 +7,6 @@ import de.nova.player.data.db.LibraryDao
 import de.nova.player.data.db.NovaDatabase
 import de.nova.player.data.db.ProgressEntity
 import de.nova.player.data.db.WatchEntity
-import de.nova.player.source.SeriesAnimeFilter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,7 +14,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -179,42 +177,6 @@ class LibraryStore(
                 dao.watchlist(profile).collect { rows ->
                     _watchlist.value = rows.associate { it.url to it.toDomain() }
                     _loaded.value = true
-                }
-            }
-            launch migration@{
-                try {
-                    _progressLoaded.first { it }
-                    _loaded.first { it }
-                    val hasOldSeriesAnime = _progress.value.values.any {
-                        it.source == SourceId.SERIENSTREAM.name &&
-                            LibraryStore.kindOf(it.kind) == Kind.SERIES
-                    } || _watchlist.value.values.any {
-                        it.source == SourceId.SERIENSTREAM.name &&
-                            LibraryStore.kindOf(it.kind) == Kind.SERIES
-                    }
-                    if (!hasOldSeriesAnime) return@migration
-                    val urls = SeriesAnimeFilter.animeUrls()
-                    if (urls.isEmpty()) return@migration
-                    watchLock.withLock {
-                        val current = _watchlist.value
-                        val moved = LibraryLogic.migrateWatchlistAnime(current.values, urls)
-                        if (moved.isNotEmpty()) {
-                            _watchlist.value = current + moved.associateBy { it.url }
-                            dao.upsertWatch(moved.map { it.toEntity(profile) })
-                        }
-                    }
-                    progressLock.withLock {
-                        val current = _progress.value
-                        val moved = LibraryLogic.migrateProgressAnime(current.values, urls)
-                        if (moved.isNotEmpty()) {
-                            _progress.value = current + moved.associateBy { it.key }
-                            dao.upsertProgress(moved.map { it.toEntity(profile) })
-                        }
-                    }
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (t: Throwable) {
-                    Diagnose.record("Anime-Zuordnung", t)
                 }
             }
         }

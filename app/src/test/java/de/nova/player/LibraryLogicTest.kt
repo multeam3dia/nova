@@ -347,49 +347,4 @@ class LibraryLogicTest {
         assertEquals(listOf("s"), LibraryLogic.watchlist(map, Kind.SERIES).map { it.url })
         assertEquals(listOf("a"), LibraryLogic.watchlist(map, Kind.ANIME).map { it.url })
     }
-
-    @Test
-    fun oldSerienstreamAnimeEntriesMoveToAnime() {
-        val animeUrl = "https://serienstream.to/serie/30-sai-no-hoken-taiiku"
-        val urls = setOf(animeUrl)
-        fun watch(url: String, source: String, kind: Kind) = WatchEntry(
-            url = url,
-            title = url,
-            source = source,
-            kind = kind.name
-        )
-        val oldAnime = watch(animeUrl, "SERIENSTREAM", Kind.SERIES)
-        val dark = watch("https://serienstream.to/serie/dark", "SERIENSTREAM", Kind.SERIES)
-        val otherSource = watch(animeUrl, "ANIWORLD", Kind.SERIES)
-        val movedWatch = LibraryLogic.migrateWatchlistAnime(
-            listOf(oldAnime, dark, otherSource), urls
-        )
-        assertEquals(listOf(animeUrl), movedWatch.map { it.url })
-        assertEquals(Kind.ANIME.name, movedWatch.single().kind)
-        assertEquals("SERIENSTREAM", movedWatch.single().source)
-
-        val oldProgress = ProgressEntry(
-            key = "ep1",
-            title = "Folge 1",
-            showTitle = "30-sai no Hoken Taiiku",
-            url = "$animeUrl/staffel-1/episode-1",
-            source = "SERIENSTREAM",
-            kind = Kind.SERIES.name,
-            positionMs = 60_000,
-            durationMs = 1_440_000
-        )
-        val darkProgress = oldProgress.copy(
-            key = "ep2",
-            url = "https://serienstream.to/serie/dark/staffel-1/episode-1"
-        )
-        val movedProgress = LibraryLogic.migrateProgressAnime(
-            listOf(oldProgress, darkProgress), urls
-        )
-        assertEquals(listOf("ep1"), movedProgress.map { it.key })
-        assertEquals(Kind.ANIME.name, movedProgress.single().kind)
-        // Both categories show the migrated entry only as anime.
-        val movedMap = mapOf("ep1" to movedProgress.single())
-        assertEquals(listOf("ep1"), LibraryLogic.visible(movedMap, Kind.ANIME).map { it.key })
-        assertTrue(LibraryLogic.visible(movedMap, Kind.SERIES).isEmpty())
-    }
 }

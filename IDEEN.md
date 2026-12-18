@@ -938,7 +938,7 @@ Umschalten des Layouts an.
 
 - Serien: Serienstream-Titel mit dem Genre „Anime“ werden immer aus den Serien-Ergebnissen entfernt (Suche, Beliebt, A–Z, Genre, Katalog und Weiterschauen). Die alte AniWorld-Vergleichslogik für Serien ist entfernt; die Genre-Liste von Serienstream wird einmal geladen und 30 Minuten im Speicher gehalten.
 - Anime-Suche: Die Suche (auch bei ausgewähltem Anime ohne „Alle Kategorien“) sucht zusätzlich Serienstream-Anime. Dubletten zu AniWorld werden über Name/Alias und vorhandene IMDb-IDs erkannt; bei Zweifeln entscheidet die Metadaten-Auflösung wie beim Skip-Feature. AniWorld steht bei Dubletten vorn.
-- Anime aus Serienstream: Titel, die nur Serienstream hat, erscheinen als Anime und werden in Detail, Player, Favoriten, Weiterschauen, Neue Folgen und Metadaten wie Anime behandelt. Alte Serien-Favoriten und -Fortschritte solcher Titel werden automatisch zu Anime verschoben.
+- Anime aus Serienstream: Titel, die nur Serienstream hat, erscheinen als Anime und werden in Detail, Player, Favoriten, Weiterschauen, Neue Folgen und Metadaten wie Anime behandelt.
 - Aufgeräumt: Alte Filterfelder und Helfer entfernt, Alias-Lesen vereinheitlicht und Quelle getrennt von der Kategorie geführt.
 
 ## Stand 0.9.34 (18.12.2026)
@@ -948,6 +948,10 @@ Umschalten des Layouts an.
 ## Stand 0.9.35 (18.12.2026)
 
 - MDBList: Der MDBList-API-Schlüssel ist jetzt fest in der App eingebaut, verschlüsselt wie der TMDB-Token. Ein eigener Schlüssel in den Einstellungen oder OAuth überschreibt ihn. Die Einstellungen zeigen den Status „eingebauter API-Schlüssel aktiv“.
+
+## Stand 0.9.36 (18.12.2026)
+
+- Aufräumen: Das Verschieben alter Serien-Einträge von Serienstream-Anime beim App-Start ist entfernt. Es gab keine alte Version mit solchen Einträgen.
 
 ## Weitere eigene Ideen (17.12.2026)
 
