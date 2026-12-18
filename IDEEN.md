@@ -945,6 +945,10 @@ Umschalten des Layouts an.
 
 - Anime-Suche: Titel, die nur Serienstream hat, bekommen jetzt ihr Cover aus der Detailseite der Serie. Die Cover werden nebenbei geladen und im Speicher sowie im Metadaten-Cache abgelegt. Pro Suche werden höchstens 12 Detailseiten geladen.
 
+## Stand 0.9.35 (18.12.2026)
+
+- MDBList: Der MDBList-API-Schlüssel ist jetzt fest in der App eingebaut, verschlüsselt wie der TMDB-Token. Ein eigener Schlüssel in den Einstellungen oder OAuth überschreibt ihn. Die Einstellungen zeigen den Status „eingebauter API-Schlüssel aktiv“.
+
 ## Weitere eigene Ideen (17.12.2026)
 
 72. **Update im Hintergrund vorladen**

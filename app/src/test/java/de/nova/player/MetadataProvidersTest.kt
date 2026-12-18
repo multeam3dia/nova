@@ -360,4 +360,12 @@ class MetadataProvidersTest {
         assertTrue(token.isNotBlank())
         assertTrue(token.matches(Regex("[0-9a-fA-F]{32}")))
     }
+
+    @Test
+    fun embeddedMdbListKeyDecrypts() {
+        val key = EmbeddedSecrets.mdbListKey
+        assertTrue(key.isNotBlank())
+        assertTrue(key.length >= 16)
+        assertTrue(key.none { it.isWhitespace() })
+    }
 }

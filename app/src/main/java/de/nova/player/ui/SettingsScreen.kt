@@ -49,6 +49,7 @@ import de.nova.player.data.SettingsChoices
 import de.nova.player.data.SettingsStore
 import de.nova.player.data.StorageInfo
 import de.nova.player.data.SubtitleOptions
+import de.nova.player.metadata.EmbeddedSecrets
 import de.nova.player.metadata.MdbListOAuth
 import de.nova.player.metadata.MetadataStore
 import de.nova.player.skip.SkipType
@@ -590,7 +591,8 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
 
     val status = when {
         settings.mdbListAccessToken.isNotBlank() -> "MDBList: OAuth verbunden"
-        settings.mdbListKey.isNotBlank() -> "MDBList: API-Schlüssel gesetzt"
+        settings.mdbListKey.isNotBlank() -> "MDBList: eigener API-Schlüssel gesetzt"
+        EmbeddedSecrets.mdbListKey.isNotBlank() -> "MDBList: eingebauter API-Schlüssel aktiv"
         else -> "MDBList: nicht verbunden"
     }
     Text(
@@ -707,10 +709,10 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
     SettingsDivider()
 
     Text(
-        text = "OAuth ist der empfohlene Weg. Der API-Schlüssel ist der Rückfall, wenn OAuth " +
-            "fehlt oder nicht erneuert werden kann. Ohne MDBList gibt es keine MAL-ID und kein " +
-            "AniSkip; der generische Skip-Knopf bleibt. Tokens und Schlüssel bleiben auf diesem " +
-            "Gerät und sind nicht in der Sicherung.",
+        text = "Ein MDBList API-Schlüssel ist bereits eingebaut. Ein eigener Schlüssel oder OAuth " +
+            "überschreibt ihn. OAuth ist der empfohlene Weg, wenn du ihn nutzen willst. Ohne " +
+            "MDBList gibt es keine MAL-ID und kein AniSkip; der generische Skip-Knopf bleibt. " +
+            "Eigene Tokens und Schlüssel bleiben auf diesem Gerät und sind nicht in der Sicherung.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
@@ -724,7 +726,7 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
         TvTextField(
             value = keyText,
             onValueChange = { keyText = it },
-            label = "MDBList API-Schlüssel (Fallback, optional)",
+            label = "Eigener MDBList API-Schlüssel (optional)",
             secret = true,
             modifier = Modifier.weight(1f)
         )

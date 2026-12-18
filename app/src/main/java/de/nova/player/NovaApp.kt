@@ -468,6 +468,8 @@ class NovaApp : Application() {
             }
         }
         if (prefs.mdbListKey.isNotBlank()) return MdbListAuth.ApiKey(prefs.mdbListKey)
+        val embedded = EmbeddedSecrets.mdbListKey
+        if (embedded.isNotBlank()) return MdbListAuth.ApiKey(embedded)
         return null
     }
 
