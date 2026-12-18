@@ -36,6 +36,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.nova.player.NovaApp
@@ -90,6 +92,7 @@ fun TvTextField(
     onValueChange: (String) -> Unit,
     label: String,
     modifier: Modifier = Modifier,
+    secret: Boolean = false,
     onDone: () -> Unit = {}
 ) {
     val isTv = LocalIsTv.current
@@ -110,6 +113,7 @@ fun TvTextField(
         onValueChange = onValueChange,
         singleLine = true,
         readOnly = !active,
+        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         label = { Text(label) },
         trailingIcon = if (!active) {
             { Icon(Icons.Default.Edit, contentDescription = null) }

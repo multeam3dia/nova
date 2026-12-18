@@ -3,6 +3,7 @@ package de.nova.player
 import android.app.Application
 import android.os.SystemClock
 import de.nova.player.core.Kind
+import de.nova.player.core.Net
 import de.nova.player.data.ContentCache
 import de.nova.player.data.Diagnose
 import de.nova.player.data.LayoutMode
@@ -12,6 +13,13 @@ import de.nova.player.data.NewEpisodesStore
 import de.nova.player.data.SettingsStore
 import de.nova.player.data.StorageInfo
 import de.nova.player.data.isTelevision
+import de.nova.player.metadata.ImdbSuggestionClient
+import de.nova.player.metadata.MdbListAuth
+import de.nova.player.metadata.MdbListOAuth
+import de.nova.player.metadata.MetadataCorrections
+import de.nova.player.metadata.MetadataResolver
+import de.nova.player.metadata.MetadataService
+import de.nova.player.metadata.MetadataStore
 import de.nova.player.source.Sources
 import de.nova.player.update.UpdateCheckResult
 import de.nova.player.update.UpdateDecision
@@ -52,6 +60,13 @@ class NovaApp : Application() {
 
     lateinit var newEpisodes: NewEpisodesStore
         private set
+
+    lateinit var metadata: MetadataStore
+        private set
+
+    private lateinit var metadataService: MetadataService
+    @Volatile
+    private var metadataCorrections = MetadataCorrections()
 
     private val libraries = mutableMapOf<String, LibraryStore>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -114,6 +129,80 @@ class NovaApp : Application() {
                 cacheWriter.execute {
                     runCatching { newFile.writeText(text) }
                 }
+            }
+        )
+        val metadataFile = File(filesDir, "metadata.json")
+        metadata = MetadataStore(
+            read = {
+                runCatching {
+                    if (metadataFile.exists()) metadataFile.readText() else null
+                }.getOrNull()
+            },
+            write = { text ->
+                cacheWriter.execute {
+                    runCatching { metadataFile.writeText(text) }
+                }
+            }
+        )
+        val assetText = runCatching {
+            assets.open("metadata/corrections.json").bufferedReader().use { it.readText() }
+        }.getOrNull()
+        val correctionsFile = File(filesDir, "metadata_corrections.json")
+        val cachedCorrections = runCatching {
+            if (correctionsFile.exists()) correctionsFile.readText() else null
+        }.getOrNull()
+        metadataCorrections = MetadataCorrections.load(assetText, cachedCorrections)
+        scope.launch {
+            val repo = quietly { settings.flow.first().updateRepo }.orEmpty()
+            if (repo.isNotBlank()) {
+                val remote = quietly {
+                    Net.text(
+                        "https://raw.githubusercontent.com/${repo.trim().trim('/')}/main/" +
+                            "app/src/main/assets/metadata/corrections.json"
+                    )
+                }
+                if (remote != null && MetadataCorrections.parse(remote) != null) {
+                    val merged = MetadataCorrections.load(assetText, remote)
+                    cacheWriter.execute { runCatching { correctionsFile.writeText(remote) } }
+                    metadataCorrections = merged
+                }
+            }
+        }
+        metadataService = MetadataService(
+            scope = scope,
+            store = metadata,
+            corrections = { metadataCorrections },
+            loadDetails = { kind, titleUrl ->
+                val cached = cache.savedDetails(titleUrl)
+                if (cached == null || (kind != Kind.MOVIE && cached.imdbId == null)) {
+                    try {
+                        val fresh = Sources.of(kind).details(titleUrl)
+                        cache.putDetails(titleUrl, fresh)
+                        fresh
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        Diagnose.record("Metadaten", t)
+                        cached
+                    }
+                } else cached
+            },
+            tmdbToken = { settings.flow.first().tmdbToken },
+            mdbAuth = { mdbListAuth() },
+            newResolver = { tmdb, mdb, corrections ->
+                MetadataResolver(
+                    imdb = ImdbSuggestionClient(),
+                    mdb = mdb,
+                    corrections = corrections,
+                    store = metadata,
+                    tmdb = tmdb,
+                    onError = { Diagnose.record("Metadaten", it) },
+                    episodeCount = { key ->
+                        cache.savedDetails(key)?.seasons?.sumOf { season ->
+                            cache.savedEpisodes(season.url)?.size ?: 0
+                        }?.takeIf { it > 0 }
+                    }
+                )
             }
         )
         scope.launch { libraryFor(LibraryStore.DEFAULT_PROFILE).load() }
@@ -301,6 +390,43 @@ class NovaApp : Application() {
                 Diagnose.log("Update-Hinweis", "Im Dialog auf Später geklickt (24 h)")
             }
         }
+    }
+
+    /** OAuth access token, refreshed token or API key for MDBList. */
+    suspend fun mdbListAuth(): MdbListAuth? {
+        val prefs = try {
+            settings.flow.first()
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            Diagnose.record("Metadaten", t)
+            return null
+        }
+        val now = System.currentTimeMillis()
+        val access = prefs.mdbListAccessToken
+        if (access.isNotBlank() && (prefs.mdbListExpiresAt == 0L || now < prefs.mdbListExpiresAt - 60_000L)) {
+            return MdbListAuth.Bearer(access)
+        }
+        val refresh = prefs.mdbListRefreshToken
+        val clientId = BuildConfig.MDBLIST_CLIENT_ID
+        if (refresh.isNotBlank() && clientId.isNotBlank()) {
+            try {
+                val tokens = MdbListOAuth(clientId).refresh(refresh)
+                settings.setMdbListTokens(tokens.accessToken, tokens.refreshToken, tokens.expiresAt)
+                return MdbListAuth.Bearer(tokens.accessToken)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                Diagnose.record("Metadaten", t)
+            }
+        }
+        if (prefs.mdbListKey.isNotBlank()) return MdbListAuth.ApiKey(prefs.mdbListKey)
+        return null
+    }
+
+    /** Starts metadata lookup in the background when playback really begins. */
+    fun ensureMetadata(kind: Kind, pageUrl: String, title: String) {
+        metadataService.ensure(kind, pageUrl, title)
     }
 
     /** One store per profile. Each profile has its own watchlist and progress. */

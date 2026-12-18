@@ -40,7 +40,12 @@ data class Settings(
     val searches: Map<Int, List<String>> = emptyMap(),
     val layout: String = LayoutMode.AUTO.name,
     val newEpisodesCheck: String = CheckMode.BACKGROUND.name,
-    val newEpisodesHours: Int = CheckInterval.DEFAULT_HOURS
+    val newEpisodesHours: Int = CheckInterval.DEFAULT_HOURS,
+    val tmdbToken: String = "",
+    val mdbListKey: String = "",
+    val mdbListAccessToken: String = "",
+    val mdbListRefreshToken: String = "",
+    val mdbListExpiresAt: Long = 0
 )
 
 /** Values the settings screen offers and a backup may restore. */
@@ -79,6 +84,11 @@ class SettingsStore(private val context: Context) {
     private val keyCheck = stringPreferencesKey("new_episodes_check")
     private val keyCheckHours = intPreferencesKey("new_episodes_hours")
     private val keyGenreUsage = stringPreferencesKey("genre_usage")
+    private val keyTmdbToken = stringPreferencesKey("tmdb_token")
+    private val keyMdbListKey = stringPreferencesKey("mdblist_key")
+    private val keyMdbListAccess = stringPreferencesKey("mdblist_access_token")
+    private val keyMdbListRefresh = stringPreferencesKey("mdblist_refresh_token")
+    private val keyMdbListExpires = stringPreferencesKey("mdblist_expires_at")
 
     val flow: Flow<Settings> = context.dataStore.data.map { prefs ->
         val profiles = Profiles.decode(prefs[keyProfiles])
@@ -112,7 +122,12 @@ class SettingsStore(private val context: Context) {
             newEpisodesCheck = CheckMode.parse(prefs[keyCheck]).name,
             newEpisodesHours = CheckInterval.clamp(
                 prefs[keyCheckHours] ?: CheckInterval.DEFAULT_HOURS
-            )
+            ),
+            tmdbToken = prefs[keyTmdbToken].orEmpty(),
+            mdbListKey = prefs[keyMdbListKey].orEmpty(),
+            mdbListAccessToken = prefs[keyMdbListAccess].orEmpty(),
+            mdbListRefreshToken = prefs[keyMdbListRefresh].orEmpty(),
+            mdbListExpiresAt = prefs[keyMdbListExpires]?.toLongOrNull() ?: 0L
         )
     }
 
@@ -331,6 +346,30 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setNewEpisodesHours(value: Int) {
         context.dataStore.edit { it[keyCheckHours] = CheckInterval.clamp(value) }
+    }
+
+    suspend fun setTmdbToken(value: String) {
+        context.dataStore.edit { it[keyTmdbToken] = value.trim().take(500) }
+    }
+
+    suspend fun setMdbListKey(value: String) {
+        context.dataStore.edit { it[keyMdbListKey] = value.trim().take(200) }
+    }
+
+    suspend fun setMdbListTokens(accessToken: String, refreshToken: String, expiresAt: Long) {
+        context.dataStore.edit {
+            it[keyMdbListAccess] = accessToken
+            it[keyMdbListRefresh] = refreshToken
+            it[keyMdbListExpires] = expiresAt.toString()
+        }
+    }
+
+    suspend fun clearMdbListTokens() {
+        context.dataStore.edit {
+            it.remove(keyMdbListAccess)
+            it.remove(keyMdbListRefresh)
+            it.remove(keyMdbListExpires)
+        }
     }
 
     /** Confirmed genre choices of one profile and category. */

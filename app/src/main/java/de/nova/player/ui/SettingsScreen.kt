@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import de.nova.player.BuildConfig
 import de.nova.player.data.BackupLogic
 import de.nova.player.data.CheckInterval
 import de.nova.player.data.CheckMode
@@ -45,8 +46,11 @@ import de.nova.player.data.SettingsChoices
 import de.nova.player.data.SettingsStore
 import de.nova.player.data.StorageInfo
 import de.nova.player.data.SubtitleOptions
+import de.nova.player.metadata.MdbListOAuth
 import de.nova.player.update.Updater
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -366,6 +370,213 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
         }
     }
     profileNote?.let { note ->
+        Text(
+            text = note,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+    }
+
+    SettingsDivider()
+
+    MetadataSettings(store, settings)
+}
+
+@Composable
+private fun MetadataSettings(store: SettingsStore, settings: Settings) {
+    val scope = rememberCoroutineScope()
+    var tmdbText by remember(settings.tmdbToken) { mutableStateOf(settings.tmdbToken) }
+    var keyText by remember(settings.mdbListKey) { mutableStateOf(settings.mdbListKey) }
+    var keyNote by remember { mutableStateOf<String?>(null) }
+    var oauthBusy by remember { mutableStateOf(false) }
+    var oauthNote by remember { mutableStateOf<String?>(null) }
+
+    SectionTitle("Metadaten")
+    Text(
+        text = "Optional. Mit Token liefert TMDB IMDb- und TVDB-IDs sowie die Episodenzahl. " +
+            "Ohne Token bleiben MDBList und IMDb.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TvTextField(
+            value = tmdbText,
+            onValueChange = { tmdbText = it },
+            label = "TMDB API Read Access Token (optional)",
+            secret = true,
+            modifier = Modifier.weight(1f)
+        )
+        FilledTonalButton(
+            onClick = { scope.launch { store.setTmdbToken(tmdbText) } },
+            modifier = Modifier
+                .padding(start = 10.dp)
+                .focusRing(RoundedCornerShape(24.dp))
+        ) {
+            Text("Speichern", maxLines = 1, softWrap = false)
+        }
+    }
+
+    SettingsDivider()
+
+    val status = when {
+        settings.mdbListAccessToken.isNotBlank() -> "MDBList: OAuth verbunden"
+        settings.mdbListKey.isNotBlank() -> "MDBList: API-Schlüssel gesetzt"
+        else -> "MDBList: nicht verbunden"
+    }
+    Text(
+        text = status,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    if (BuildConfig.MDBLIST_CLIENT_ID.isBlank()) {
+        Text(
+            text = "OAuth nicht verfügbar: Client-ID fehlt.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+    } else {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilledTonalButton(
+                onClick = {
+                    if (!oauthBusy) {
+                        oauthBusy = true
+                        oauthNote = null
+                        scope.launch {
+                            try {
+                                val oauth = MdbListOAuth(BuildConfig.MDBLIST_CLIENT_ID)
+                                val code = oauth.start()
+                                val target = code.verificationUriComplete ?: code.verificationUri
+                                oauthNote = "Öffne $target und gib den Code ${code.userCode} ein."
+                                var interval = code.interval
+                                val deadline = System.currentTimeMillis() + code.expiresIn * 1000L
+                                while (true) {
+                                    delay(interval * 1000L)
+                                    if (System.currentTimeMillis() > deadline) {
+                                        oauthNote = "Code abgelaufen."
+                                        break
+                                    }
+                                    when (val result = oauth.poll(code.deviceCode, interval)) {
+                                        is MdbListOAuth.PollResult.Pending -> interval = result.interval
+                                        is MdbListOAuth.PollResult.Approved -> {
+                                            store.setMdbListTokens(
+                                                result.tokens.accessToken,
+                                                result.tokens.refreshToken,
+                                                result.tokens.expiresAt
+                                            )
+                                            oauthNote = "Verbunden."
+                                            break
+                                        }
+                                        MdbListOAuth.PollResult.Denied -> {
+                                            oauthNote = "Abgebrochen."
+                                            break
+                                        }
+                                        MdbListOAuth.PollResult.Expired -> {
+                                            oauthNote = "Code abgelaufen."
+                                            break
+                                        }
+                                    }
+                                }
+                            } catch (c: CancellationException) {
+                                throw c
+                            } catch (t: Throwable) {
+                                oauthNote = "Anmeldung fehlgeschlagen."
+                            } finally {
+                                oauthBusy = false
+                            }
+                        }
+                    }
+                },
+                enabled = !oauthBusy,
+                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+            ) {
+                Text("Mit MDBList anmelden", maxLines = 1, softWrap = false)
+            }
+            if (settings.mdbListAccessToken.isNotBlank()) {
+                FilledTonalButton(
+                    onClick = {
+                        scope.launch {
+                            val token = settings.mdbListAccessToken
+                            store.clearMdbListTokens()
+                            if (token.isNotBlank()) {
+                                try {
+                                    MdbListOAuth(BuildConfig.MDBLIST_CLIENT_ID).revoke(token)
+                                } catch (c: CancellationException) {
+                                    throw c
+                                } catch (_: Throwable) {
+                                }
+                            }
+                            oauthNote = "Abgemeldet."
+                        }
+                    },
+                    modifier = Modifier
+                        .padding(start = 10.dp)
+                        .focusRing(RoundedCornerShape(24.dp))
+                ) {
+                    Text("Abmelden", maxLines = 1, softWrap = false)
+                }
+            }
+        }
+    }
+    oauthNote?.let { note ->
+        Text(
+            text = note,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+    }
+
+    SettingsDivider()
+
+    Text(
+        text = "OAuth ist der empfohlene Weg. Der API-Schlüssel ist der Rückfall, wenn OAuth " +
+            "fehlt oder nicht erneuert werden kann. Ohne MDBList gibt es keine MAL-ID und kein " +
+            "AniSkip; der generische Skip-Knopf bleibt. Tokens und Schlüssel bleiben auf diesem " +
+            "Gerät und sind nicht in der Sicherung.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TvTextField(
+            value = keyText,
+            onValueChange = { keyText = it },
+            label = "MDBList API-Schlüssel (Fallback, optional)",
+            secret = true,
+            modifier = Modifier.weight(1f)
+        )
+        FilledTonalButton(
+            onClick = {
+                scope.launch {
+                    store.setMdbListKey(keyText)
+                    keyNote = if (keyText.isBlank()) "Schlüssel entfernt." else "Gespeichert."
+                }
+            },
+            modifier = Modifier
+                .padding(start = 10.dp)
+                .focusRing(RoundedCornerShape(24.dp))
+        ) {
+            Text("Speichern", maxLines = 1, softWrap = false)
+        }
+    }
+    keyNote?.let { note ->
         Text(
             text = note,
             style = MaterialTheme.typography.bodySmall,

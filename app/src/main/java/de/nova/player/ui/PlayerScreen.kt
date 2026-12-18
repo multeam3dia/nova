@@ -96,6 +96,7 @@ import de.nova.player.data.Settings
 import de.nova.player.data.SubtitleOptions
 import de.nova.player.player.DynamicRangeCompressor
 import de.nova.player.player.PlaybackChoice
+import de.nova.player.player.PlaybackStartGate
 import de.nova.player.player.PlayerResize
 import de.nova.player.source.ContentSource
 import de.nova.player.source.Sources
@@ -312,6 +313,7 @@ fun PlayerScreen(
                         stream = current.stream,
                         startMs = resumeMs,
                         onPlayingChanged = { isPlaying -> paused = !isPlaying },
+                        onPlaybackStarted = { app.ensureMetadata(kind, active.url, showTitle) },
                         // The player view owns the keys of the remote, so it reports
                         // every key press, seek and shown controller to Compose.
                         onUserInteraction = { chrome = true },
@@ -712,6 +714,7 @@ private fun VideoSurface(
     /** Last report before the player closes. Not throttled. */
     onProgressFinal: (Long, Long) -> Unit = onProgress,
     onPlayingChanged: (Boolean) -> Unit = {},
+    onPlaybackStarted: () -> Unit = {},
     onUserInteraction: () -> Unit = {},
     onEnded: (Long, Long) -> Unit = { _, _ -> },
     /** Size of the subtitles in sp. */
@@ -776,10 +779,13 @@ private fun VideoSurface(
             }
     }
 
+    val gate = remember(stream) { PlaybackStartGate() }
+
     DisposableEffect(stream) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 onPlayingChanged(isPlaying)
+                if (gate.onPlayingChanged(isPlaying)) onPlaybackStarted()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {

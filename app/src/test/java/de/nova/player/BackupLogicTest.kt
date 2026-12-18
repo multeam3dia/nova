@@ -3,8 +3,10 @@ package de.nova.player
 import de.nova.player.data.BackupLogic
 import de.nova.player.data.BackupSettings
 import de.nova.player.data.ProgressEntry
+import de.nova.player.data.Settings
 import de.nova.player.data.WatchEntry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -176,6 +178,16 @@ class BackupLogicTest {
             listOf("m2"),
             BackupLogic.mergeWatchlist(local, incoming).map { it.url }
         )
+    }
+
+    @Test
+    fun metadataTokensAreNotInBackup() {
+        val text = BackupLogic.encode(emptyList(), emptyList(), 1L, BackupLogic.settingsOf(Settings(
+            tmdbToken = "tmdb-geheim", mdbListKey = "key-geheim",
+            mdbListAccessToken = "access-geheim", mdbListRefreshToken = "refresh-geheim", mdbListExpiresAt = 123L)))
+        assertFalse(text.contains("geheim"))
+        assertFalse(text.contains("tmdbToken"))
+        assertFalse(text.contains("mdbListAccessToken"))
     }
 
     @Test
