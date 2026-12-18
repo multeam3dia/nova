@@ -13,6 +13,8 @@ import de.nova.player.core.SourceId
 import de.nova.player.core.Stream
 import de.nova.player.data.SeasonOrder
 import de.nova.player.stream.Extractors
+import kotlinx.coroutines.CancellationException
+import java.util.Locale
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
@@ -70,9 +72,20 @@ class AniworldSource : ContentSource {
     }
 
     override suspend fun genres(): List<Genre> {
-        val doc = Net.doc(base)
-        val list = Cards.genres(doc, base, "/genre/")
-        return list.ifEmpty { fallbackGenres }
+        // The home page only links its top genres. The search page has the
+        // complete "Genres entdecken" list.
+        val list = genreList("$base/suche")
+        if (list.isNotEmpty()) return list
+        return genreList(base).ifEmpty { fallbackGenres }
+    }
+
+    private suspend fun genreList(url: String): List<Genre> = try {
+        Cards.genres(Net.doc(url), base, "/genre/")
+            .filter { it.slug.lowercase(Locale.ROOT) !in LANGUAGE_GENRE_SLUGS }
+    } catch (c: CancellationException) {
+        throw c
+    } catch (t: Throwable) {
+        emptyList()
     }
 
     override suspend fun byGenre(slug: String, page: Int): List<Card> {
@@ -112,7 +125,7 @@ class AniworldSource : ContentSource {
             } else if (text.uppercase(java.util.Locale.ROOT).let { it.startsWith("DUB ") || it.startsWith("SUB ") }) {
                 null
             } else text
-        }.distinct().take(6)
+        }.distinct()
         val directors = Cards.seriesGroup(doc, setOf("regie", "regisseur", "regisseure"))
         val actors = Cards.seriesGroup(doc, setOf("besetzung", "darsteller", "schauspieler"))
         val countries = Cards.seriesGroup(doc, setOf("land", "länder"))

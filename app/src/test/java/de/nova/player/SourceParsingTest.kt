@@ -33,11 +33,13 @@ class SourceParsingTest {
         val name = when {
             url == "https://aniworld.to" || url == "https://aniworld.to/" -> "aniworld_home.html"
             url == "https://serienstream.to" || url == "https://serienstream.to/" -> "st_home.html"
+            url == "https://aniworld.to/suche" -> "aniworld_genres.html"
             url.contains("aniworld.to/suche") -> "aniworld_search.html"
             url.contains("aniworld.to/beliebte-animes") -> "aniworld_popular.html"
             url.contains("aniworld.to/animes") -> "aniworld_catalog.html"
             url.contains("aniworld.to") && url.contains("/episode-") -> "aniworld_episode.html"
             url.contains("aniworld.to") && url.contains("/staffel-") -> "aniworld_series.html"
+            url == "https://aniworld.to/anime/viele-genres" -> "aniworld_many_genres.html"
             url.contains("aniworld.to/anime/") -> "aniworld_series.html"
             url.contains("aniworld.to/genre/") -> "aniworld_popular.html"
 
@@ -54,6 +56,7 @@ class SourceParsingTest {
             url.contains("filmo.to/search") -> "fi_search.html"
             url.contains("filmo.to/movies?page") -> "fi_catalog.html"
             url.contains("filmo.to/movies/") -> "fi_movie.html"
+            url == "https://filmo.to/genres" -> "fi_genres.html"
             url.contains("filmo.to/genres") -> "fi_popular.html"
 
             else -> throw IllegalArgumentException("No fixture for $url")
@@ -146,6 +149,18 @@ class SourceParsingTest {
         assertTrue(episodes.first().url.contains("/staffel-1/episode-1"))
         // The list shows the real episode title, not only "E1".
         assertEquals("Ich bin es bereits gewohnt", episodes.first().title)
+    }
+
+    @Test
+    fun aniworldDetailsKeepAllGenres() = runBlocking {
+        val details = AniworldSource().details("https://aniworld.to/anime/viele-genres")
+        assertEquals(
+            listOf(
+                "Abenteuer", "Action", "Actiondrama", "Drama",
+                "Fantasy", "Fighting-Shounen", "Komödie", "Mecha"
+            ),
+            details.genres
+        )
     }
 
     @Test
@@ -245,14 +260,23 @@ class SourceParsingTest {
     @Test
     fun genresComeFromTheSites() = runBlocking {
         val aniworld = AniworldSource().genres()
-        assertTrue("aniworld genres empty", aniworld.isNotEmpty())
+        assertEquals(31, aniworld.size)
         assertTrue(aniworld.any { it.slug == "action" })
+        assertTrue(aniworld.any { it.slug == "actiondrama" })
+        assertTrue(aniworld.any { it.slug == "ubermassige-gewaltdarstellung" })
+        assertTrue(aniworld.none { it.slug in setOf("ger", "gersub", "engsub") })
 
         val series = SerienstreamSource().genres()
-        assertTrue("serienstream genres empty", series.isNotEmpty())
+        assertEquals(28, series.size)
         assertTrue(series.any { it.slug == "action" })
+        assertTrue(series.any { it.slug == "k-drama" })
+        assertTrue(series.any { it.slug == "true-crime" })
 
-        assertTrue("filmo genres empty", FilmoSource().genres().isNotEmpty())
+        val filmo = FilmoSource().genres()
+        assertEquals(19, filmo.size)
+        assertTrue(filmo.any { it.slug == "adventure" })
+        assertTrue(filmo.any { it.slug == "music" })
+        assertTrue(filmo.any { it.slug == "tv-movie" })
     }
 
     @Test

@@ -6,6 +6,7 @@ import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button as AndroidButton
 import android.widget.ImageButton
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -169,11 +170,11 @@ fun PlayerScreen(
     var skipSeek by remember(now.url) { mutableStateOf<SkipSeek?>(null) }
     var seekId by remember { mutableStateOf(0) }
     var hasNextEpisode by remember(now.url) { mutableStateOf(false) }
+    var controllerVisible by remember(now.url) { mutableStateOf(false) }
+    var hasNextButtonEpisode by remember(now.url) { mutableStateOf(false) }
     var skipUi by remember(now.url) {
         mutableStateOf(SkipUiState(false, null, "", null, false, false))
     }
-    var wasSkipVisible by remember(now.url) { mutableStateOf(false) }
-    val skipFocus = remember { FocusRequester() }
     val skipSettings = remember(
         prefs.skipAutoEnabled,
         prefs.skipAutoCountdownSeconds,
@@ -305,6 +306,31 @@ fun PlayerScreen(
         ProgressSink.save(library, entry, force)
     }
 
+    fun startNextEpisode() {
+        if (advancing) return
+        advancing = true
+        scope.launch {
+            try {
+                val current = now
+                val next = followingEpisode(
+                    Sources.of(kind), current.url, current.season, current.number
+                )
+                if (next != null) {
+                    now = NowPlaying(next.url, next.title, next.season, next.number)
+                    nextUp = null
+                    remaining = 0
+                    chrome = true
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                Diagnose.record("Skip", t)
+            } finally {
+                advancing = false
+            }
+        }
+    }
+
     fun performSkip(action: SkipAction) {
         when (action) {
             SkipAction.None -> Unit
@@ -312,29 +338,7 @@ fun PlayerScreen(
                 seekId += 1
                 skipSeek = SkipSeek(seekId, action.positionMs)
             }
-            SkipAction.NextEpisode -> {
-                if (!advancing) {
-                    advancing = true
-                    scope.launch {
-                        try {
-                            val current = now
-                            val next = nextEpisode(Sources.of(kind), current.url, current.number)
-                            if (next != null) {
-                                now = NowPlaying(next.url, next.title, next.season, next.number)
-                                nextUp = null
-                                remaining = 0
-                                chrome = true
-                            }
-                        } catch (c: CancellationException) {
-                            throw c
-                        } catch (t: Throwable) {
-                            Diagnose.record("Skip", t)
-                        } finally {
-                            advancing = false
-                        }
-                    }
-                }
-            }
+            SkipAction.NextEpisode -> startNextEpisode()
         }
     }
 
@@ -373,28 +377,22 @@ fun PlayerScreen(
 
     LaunchedEffect(now.url, playbackStarted, prefs.autoplayNextSeason) {
         if (!playbackStarted) return@LaunchedEffect
-        hasNextEpisode = try {
+        try {
             val source = Sources.of(kind)
-            nextEpisode(source, now.url, now.number) != null ||
-                (prefs.autoplayNextSeason && nextSeasonEpisode(source, now.url, now.season) != null)
+            val next = nextEpisode(source, now.url, now.number)
+            val nextSeason = if (next == null) nextSeasonEpisode(source, now.url, now.season) else null
+            hasNextButtonEpisode = next != null || nextSeason != null
+            hasNextEpisode = next != null || (prefs.autoplayNextSeason && nextSeason != null)
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
-            false
+            hasNextButtonEpisode = false
+            hasNextEpisode = false
         }
     }
 
     val overlayOpen = trackMissing != null || nextUp != null
-    LaunchedEffect(now.url, isTv, skipUi.visible, overlayOpen) {
-        if (isTv && skipUi.visible && !overlayOpen) {
-            withFrameNanos { }
-            runCatching { skipFocus.requestFocus() }
-        }
-        if (isTv && wasSkipVisible && !skipUi.visible) {
-            playerFocusRequest += 1
-        }
-        wasSkipVisible = skipUi.visible
-    }
+    val tvSkipActive = isTv && skipUi.visible && !overlayOpen
 
     // The next episode starts by itself after the countdown. A cancel clears
     // nextUp, and the key change stops this effect.
@@ -452,6 +450,7 @@ fun PlayerScreen(
                             chrome = true
                             skipController.onUserInteraction()
                         },
+                        onControllerVisibilityChanged = { controllerVisible = it },
                         onPosition = { position, duration ->
                             durationMs = duration
                             skipUi = skipController.onPosition(position, duration, hasNextEpisode)
@@ -477,6 +476,12 @@ fun PlayerScreen(
                         onProgressFinal = { position, duration ->
                             saveProgress(active, position, duration, true)
                         },
+                        hasNextEpisode = hasNextButtonEpisode,
+                        onNextEpisode = { startNextEpisode() },
+                        skipVisible = tvSkipActive,
+                        skipLabel = skipUi.label +
+                            (skipUi.countdownSeconds?.let { " ($it)" } ?: ""),
+                        onSkip = { performSkip(skipController.onSkipPressed()) },
                         onEnded = { position, duration ->
                             saveProgress(active, position, duration, true)
                             // Autoplay offers the next episode of the same season.
@@ -546,21 +551,43 @@ fun PlayerScreen(
             }
         }
 
-        if (skipUi.visible) {
-            FilledTonalButton(
-                onClick = { performSkip(skipController.onSkipPressed()) },
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(16.dp)
-                    .focusRequester(skipFocus)
-                    .focusRing(RoundedCornerShape(24.dp))
-            ) {
-                Text(
-                    text = skipUi.label +
-                        (skipUi.countdownSeconds?.let { " ($it)" } ?: ""),
-                    maxLines = 1,
-                    softWrap = false
-                )
+        val showComposeSkip = if (isTv) tvSkipActive && !controllerVisible else skipUi.visible
+        if (showComposeSkip) {
+            if (isTv) {
+                // A quiet hint while the TV controls are hidden. It takes no
+                // focus; the remote opens the controls with the skip button.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp)
+                        .background(Color(0xFFFF6B3D), RoundedCornerShape(24.dp))
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = skipUi.label +
+                            (skipUi.countdownSeconds?.let { " ($it)" } ?: ""),
+                        color = Color.Black,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.Bold
+                        ),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            } else {
+                FilledTonalButton(
+                    onClick = { performSkip(skipController.onSkipPressed()) },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp)
+                ) {
+                    Text(
+                        text = skipUi.label +
+                            (skipUi.countdownSeconds?.let { " ($it)" } ?: ""),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
 
@@ -839,6 +866,15 @@ internal object ProgressSink {
     }
 }
 
+/** The next episode of the same season, else the first episode of the next season. */
+internal suspend fun followingEpisode(
+    source: ContentSource,
+    pageUrl: String,
+    season: Int,
+    number: Int
+): Episode? = nextEpisode(source, pageUrl, number)
+    ?: nextSeasonEpisode(source, pageUrl, season)
+
 /** The next episode of the same season, or null at the end of the season. */
 internal suspend fun nextEpisode(source: ContentSource, pageUrl: String, number: Int): Episode? {
     val seasonUrl = pageUrl.substringBeforeLast("/episode-", "")
@@ -879,6 +915,7 @@ private fun VideoSurface(
     onPlayingChanged: (Boolean) -> Unit = {},
     onPlaybackStarted: () -> Unit = {},
     onUserInteraction: () -> Unit = {},
+    onControllerVisibilityChanged: (Boolean) -> Unit = {},
     onEnded: (Long, Long) -> Unit = { _, _ -> },
     /** Size of the subtitles in sp. */
     subtitleSizeSp: Float = 24f,
@@ -894,11 +931,54 @@ private fun VideoSurface(
     resize: PlayerResize = PlayerResize.FIT,
     /** The aspect ratio button in the player controls was pressed. */
     onCycleResize: () -> Unit = {},
-    /** A new value takes the focus back to the player, e.g. after a cancel. */
+    /** Shows whether the next-episode button can jump to a following episode. */
+    hasNextEpisode: Boolean = false,
+    onNextEpisode: () -> Unit = {},
+    /** The skip action shown inside the TV controls. */
+    skipVisible: Boolean = false,
+    skipLabel: String = "",
+    onSkip: () -> Unit = {},
+    /** A new value takes the focus back to the player controls, e.g. after a cancel. */
     focusRequest: Int = 0
 ) {
     val context = LocalContext.current
+    val isTv = LocalIsTv.current
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
+    val quietShow = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+
+    fun focusPlaybackControls() {
+        val view = playerView ?: return
+        val playPause = view.findViewById<View>(androidx.media3.ui.R.id.exo_play_pause)
+        if (playPause != null && playPause.isShown) playPause.requestFocus()
+        else view.requestFocus()
+    }
+
+    // A programmatic show must not count as a user interaction, otherwise the
+    // skip countdown would cancel itself when the controls appear.
+    fun showControlsQuietly() {
+        val view = playerView ?: return
+        quietShow.set(true)
+        view.showController()
+        view.post { quietShow.set(false) }
+    }
+
+    // After the controls hide, the remote focus returns to the player itself.
+    // A Compose dialog keeps its own focus.
+    fun focusPlayerIfIdle(view: PlayerView) {
+        view.post {
+            val focused = view.rootView.findFocus()
+            var node: View? = focused
+            var inside = false
+            while (node != null) {
+                if (node === view) {
+                    inside = true
+                    break
+                }
+                node = node.parent as? View
+            }
+            if (focused == null || inside) view.requestFocus()
+        }
+    }
     val player = remember(stream) {
         val headers = buildMap {
             put("User-Agent", Net.UA)
@@ -990,11 +1070,21 @@ private fun VideoSurface(
     LaunchedEffect(focusRequest) {
         if (focusRequest > 0) {
             withFrameNanos { }
-            runCatching { playerView?.requestFocus() }
+            showControlsQuietly()
+            withFrameNanos { }
+            runCatching { focusPlaybackControls() }
         }
     }
 
-    val isTv = LocalIsTv.current
+    // The skip action lives inside the native controls on TV. Showing them
+    // does not steal the focus from play/pause or the skip navigation.
+    LaunchedEffect(isTv, skipVisible) {
+        if (isTv && skipVisible) {
+            withFrameNanos { }
+            showControlsQuietly()
+        }
+    }
+
     AndroidView(
         factory = { ctx ->
             // The phone uses TextureView, so the stretch modes are visible too.
@@ -1007,10 +1097,22 @@ private fun VideoSurface(
                 controllerShowTimeoutMs = 5000
                 setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                 // The controller shows up on pause, seek and key press.
+                var lastVisibility = View.GONE
                 setControllerVisibilityListener(
                     object : PlayerView.ControllerVisibilityListener {
                         override fun onVisibilityChanged(visibility: Int) {
-                            if (visibility == View.VISIBLE) onUserInteraction()
+                            // Media3 reports every UX state change with the same
+                            // view visibility. Only GONE <-> VISIBLE matters here.
+                            if (visibility == lastVisibility) return
+                            lastVisibility = visibility
+                            if (visibility == View.VISIBLE) {
+                                if (!quietShow.getAndSet(false)) onUserInteraction()
+                                onControllerVisibilityChanged(true)
+                            } else {
+                                quietShow.set(false)
+                                onControllerVisibilityChanged(false)
+                                if (isTv) playerView?.let { focusPlayerIfIdle(it) }
+                            }
                         }
                     }
                 )
@@ -1018,8 +1120,19 @@ private fun VideoSurface(
                     onUserInteraction()
                     false
                 }
-                // The remote needs the focus for play, pause and seeking.
+                // The remote needs the focus for play, pause, seeking and
+                // media keys, also while the controls are hidden.
+                if (isTv) {
+                    isFocusable = true
+                    isFocusableInTouchMode = true
+                }
                 requestFocus()
+                post {
+                    if (isTv) {
+                        showControlsQuietly()
+                        focusPlaybackControls()
+                    }
+                }
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
@@ -1029,6 +1142,21 @@ private fun VideoSurface(
         update = { view ->
             view.player = player
             view.resizeMode = resize.resizeMode
+            view.findViewById<ImageButton>(R.id.btn_next_episode)?.apply {
+                isEnabled = hasNextEpisode
+                alpha = if (hasNextEpisode) 1f else 0.35f
+                setOnClickListener { if (hasNextEpisode) onNextEpisode() }
+            }
+            view.findViewById<AndroidButton>(R.id.btn_skip)?.apply {
+                val hadFocus = isFocused
+                text = skipLabel
+                contentDescription = skipLabel
+                visibility = if (skipVisible) View.VISIBLE else View.GONE
+                setOnClickListener { onSkip() }
+                if (!skipVisible && hadFocus) {
+                    view.findViewById<View>(androidx.media3.ui.R.id.exo_play_pause)?.requestFocus()
+                }
+            }
             view.videoSurfaceView?.let { surface ->
                 surface.scaleX = resize.scaleX
                 surface.scaleY = resize.scaleY

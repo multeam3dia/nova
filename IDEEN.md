@@ -905,6 +905,12 @@ Umschalten des Layouts an.
 - Metadaten: Gleiche Ziel-IDs auf verschiedenen Seiten einer Quelle werden als Kollision erkannt. Alle betroffenen Einträge werden zur Prüfung markiert.
 - Metadaten: TMDB-Treffer ohne IMDb-ID bleiben erhalten und werden als ohne IMDb erkannt gespeichert. TMDB-Antworten werden kurz zwischengespeichert.
 
+## Stand 0.9.28 (18.12.2026)
+
+- Genres: Die Anime-Genreliste kommt vollständig von der Suchseite; Sprach-Chips wie DUB und SUB zählen nicht mehr als Genre. Detailseiten zeigen alle Genres ohne die bisherige Begrenzung auf sechs. Serien- und Filmgenres sind vollständig.
+- TV: Die Wiedergabesteuerung wie Pause, Vor- und Zurückspulen bleibt mit der Fernbedienung bedienbar, auch während der Skip-Hinweis erscheint. Der Skip-Knopf liegt in den TV-Steuerungen und nimmt den Fokus nicht mehr weg. Bei ausgeblendeten Steuerungen bleibt der Skip-Hinweis sichtbar.
+- Player: Der Knopf für die nächste Folge ist aktiv, sobald eine weitere Folge vorhanden ist, und springt am Staffelende zur ersten Folge der nächsten Staffel.
+
 ## Weitere eigene Ideen (17.12.2026)
 
 72. **Update im Hintergrund vorladen**

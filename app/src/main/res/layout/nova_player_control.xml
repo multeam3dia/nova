@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Based on the Media3 PlayerControlView layout (Apache License 2.0).
-     Added the aspect ratio button btn_aspect_ratio. -->
+     Added the aspect ratio button btn_aspect_ratio, the next-episode button
+     btn_next_episode and the TV skip button btn_skip. -->
 <merge xmlns:android="http://schemas.android.com/apk/res/android">
 
   <View android:id="@id/exo_controls_background"
@@ -134,8 +135,32 @@
 
     <include layout="@layout/exo_player_control_ffwd_button" />
 
-    <ImageButton android:id="@id/exo_next"
-        style="@style/ExoStyledControls.Button.Center.Next"/>
+    <!-- Own next button, so it can jump to the next Nova episode. -->
+    <ImageButton android:id="@+id/btn_next_episode"
+        style="@style/ExoStyledControls.Button.Center.Next"
+        android:contentDescription="Nächste Folge"/>
+
+    <Button android:id="@+id/btn_skip"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/bg_player_skip"
+        android:clickable="true"
+        android:focusable="true"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:paddingStart="16dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="8dp"
+        android:singleLine="true"
+        android:stateListAnimator="@null"
+        android:text="Überspringen"
+        android:textAllCaps="false"
+        android:textColor="@android:color/black"
+        android:textSize="14sp"
+        android:textStyle="bold"
+        android:visibility="gone"/>
 
   </LinearLayout>
 

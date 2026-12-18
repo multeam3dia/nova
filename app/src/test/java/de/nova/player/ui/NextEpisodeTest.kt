@@ -66,6 +66,33 @@ class NextEpisodeTest {
     }
 
     @Test
+    fun followingEpisodeContinuesIntoNextSeason() = runBlocking {
+        val source = AniworldSource()
+        val page = "https://aniworld.to/anime/solo-leveling/staffel-1/episode-12"
+        val next = followingEpisode(source, page, 1, 12)
+        assertNotNull(next)
+        assertEquals(2, next!!.season)
+        assertEquals(1, next.number)
+    }
+
+    @Test
+    fun followingEpisodeStaysInSeasonWhenNextExists() = runBlocking {
+        val source = AniworldSource()
+        val page = "https://aniworld.to/anime/solo-leveling/staffel-1/episode-1"
+        val next = followingEpisode(source, page, 1, 1)
+        assertNotNull(next)
+        assertEquals(1, next!!.season)
+        assertEquals(2, next.number)
+    }
+
+    @Test
+    fun followingEpisodeStopsAfterLastSeason() = runBlocking {
+        val source = AniworldSource()
+        val page = "https://aniworld.to/anime/solo-leveling/staffel-2/episode-12"
+        assertNull(followingEpisode(source, page, 2, 12))
+    }
+
+    @Test
     fun filmSeasonDoesNotJumpToSeasonOne() = runBlocking {
         val source = AniworldSource()
         val page = "https://aniworld.to/anime/solo-leveling/staffel-0/episode-1"
