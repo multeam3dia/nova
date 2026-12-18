@@ -135,41 +135,41 @@
 
     <include layout="@layout/exo_player_control_ffwd_button" />
 
+    <!-- The skip button sits in the same row as play/pause. Left/right reaches
+         it without crossing the time bar, so the remote never seeks by accident
+         on the way there. -->
+    <Button android:id="@+id/btn_skip"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_vertical"
+        android:layout_marginStart="12dp"
+        android:background="@drawable/bg_player_skip"
+        android:clickable="true"
+        android:focusable="true"
+        android:focusableInTouchMode="true"
+        android:minWidth="0dp"
+        android:minHeight="48dp"
+        android:nextFocusLeft="@id/exo_ffwd"
+        android:nextFocusRight="@+id/btn_next_episode"
+        android:paddingStart="16dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="8dp"
+        android:singleLine="true"
+        android:stateListAnimator="@null"
+        android:text="Überspringen"
+        android:textAllCaps="false"
+        android:textColor="@android:color/black"
+        android:textSize="16sp"
+        android:textStyle="bold"
+        android:visibility="gone"/>
+
     <!-- Own next button, so it can jump to the next Nova episode. -->
     <ImageButton android:id="@+id/btn_next_episode"
         style="@style/ExoStyledControls.Button.Center.Next"
-        android:contentDescription="Nächste Folge"/>
+        android:contentDescription="Nächste Folge"
+        android:nextFocusLeft="@id/btn_skip"/>
 
   </LinearLayout>
-
-  <!-- The skip button sits above the progress bar, outside the button row.
-       Its focus links keep pause and seeking reachable with the remote. -->
-  <Button android:id="@+id/btn_skip"
-      android:layout_width="wrap_content"
-      android:layout_height="wrap_content"
-      android:layout_gravity="bottom|end"
-      android:layout_marginEnd="24dp"
-      android:layout_marginBottom="72dp"
-      android:background="@drawable/bg_player_skip"
-      android:clickable="true"
-      android:focusable="true"
-      android:focusableInTouchMode="true"
-      android:minWidth="0dp"
-      android:minHeight="0dp"
-      android:nextFocusLeft="@id/exo_play_pause"
-      android:nextFocusUp="@id/exo_play_pause"
-      android:nextFocusDown="@id/exo_play_pause"
-      android:paddingStart="16dp"
-      android:paddingTop="8dp"
-      android:paddingEnd="16dp"
-      android:paddingBottom="8dp"
-      android:singleLine="true"
-      android:stateListAnimator="@null"
-      android:text="Überspringen"
-      android:textAllCaps="false"
-      android:textColor="@android:color/black"
-      android:textSize="14sp"
-      android:textStyle="bold"
-      android:visibility="gone"/>
 
 </merge>

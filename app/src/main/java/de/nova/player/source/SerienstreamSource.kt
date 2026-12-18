@@ -13,6 +13,10 @@ import de.nova.player.core.SourceId
 import de.nova.player.core.Stream
 import de.nova.player.data.SeasonOrder
 import de.nova.player.stream.Extractors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
@@ -31,35 +35,67 @@ class SerienstreamSource : ContentSource {
 
     private fun cards(doc: Element) = Cards.parse(doc, base, "/serie/", id, kind, ::trim)
 
-    override suspend fun popular(): List<Card> = cards(Net.doc("$base/beliebte-serien"))
+    // The anime title set loads in parallel with the series page, so the first
+    // series view waits for the slower of the two requests, not for both.
+    private suspend fun filteredCards(url: String): List<Card> = coroutineScope {
+        val doc = async { Net.doc(url) }
+        val anime = async { SeriesAnimeFilter.animeTitleKeys() }
+        val d = doc.await()
+        val keys = anime.await()
+        withContext(Dispatchers.Default) {
+            SeriesAnimeFilter.filter(cards(d), keys)
+        }
+    }
+
+    override suspend fun popular(): List<Card> = filteredCards("$base/beliebte-serien")
 
     // The popular page groups its covers under headings like
     // "Neue Staffeln diese Woche", "Meistgesehen gerade" and one block per
     // genre. The genre blocks link to their own page, which holds the whole
     // list page by page.
-    override suspend fun popularRows(): List<PopularRow> =
-        Cards.rows(Net.doc("$base/beliebte-serien"), "div.mb-5", "h2, h3", ::cards) { block ->
-            block.selectFirst("a[href*=/genre/]")?.attr("href")
-                ?.let { Net.absolute(base, it) }
+    override suspend fun popularRows(): List<PopularRow> = coroutineScope {
+        val rows = async {
+            val doc = Net.doc("$base/beliebte-serien")
+            withContext(Dispatchers.Default) {
+                Cards.rows(doc, "div.mb-5", "h2, h3", ::cards) { block ->
+                    block.selectFirst("a[href*=/genre/]")?.attr("href")
+                        ?.let { Net.absolute(base, it) }
+                }
+            }
         }
+        val anime = async { SeriesAnimeFilter.animeTitleKeys() }
+        val keys = anime.await()
+        val loaded = rows.await()
+        withContext(Dispatchers.Default) {
+            loaded.map { row -> row.copy(cards = SeriesAnimeFilter.filter(row.cards, keys)) }
+        }
+    }
 
     override suspend fun popularPage(row: PopularRow, page: Int): List<Card> {
         val url = row.moreUrl ?: return emptyList()
-        return cards(Net.doc(Cards.withPage(url, page)))
+        return filteredCards(Cards.withPage(url, page))
     }
 
     override suspend fun catalog(page: Int): List<Card> {
         if (page > 1) return emptyList()
-        val doc = Net.doc("$base/serien")
-        val withPoster = cards(doc)
-        if (withPoster.isNotEmpty()) return withPoster
-        return Cards.textList(doc, base, "/serie/", "li.series-item", id, kind)
+        return coroutineScope {
+            val doc = async { Net.doc("$base/serien") }
+            val anime = async { SeriesAnimeFilter.animeTitleKeys() }
+            val d = doc.await()
+            val keys = anime.await()
+            withContext(Dispatchers.Default) {
+                val withPoster = cards(d)
+                val list = if (withPoster.isNotEmpty()) withPoster
+                else Cards.textList(d, base, "/serie/", "li.series-item", id, kind)
+                SeriesAnimeFilter.filter(list, keys)
+            }
+        }
     }
 
     override suspend fun byLetter(letter: String, page: Int): List<Card> {
         val p = page.coerceAtLeast(1)
         val url = if (p == 1) "$base/katalog/$letter" else "$base/katalog/$letter?page=$p"
-        return cards(Net.doc(url))
+        return filteredCards(url)
     }
 
     override suspend fun genres(): List<Genre> {
@@ -70,13 +106,13 @@ class SerienstreamSource : ContentSource {
 
     override suspend fun byGenre(slug: String, page: Int): List<Card> {
         val url = if (page <= 1) "$base/genre/$slug" else "$base/genre/$slug?page=$page"
-        return cards(Net.doc(url))
+        return filteredCards(url)
     }
 
     override suspend fun search(query: String): List<Card> {
         if (query.isBlank()) return emptyList()
         val url = "$base/suche?term=" + java.net.URLEncoder.encode(query.trim(), "UTF-8")
-        return cards(Net.doc(url))
+        return filteredCards(url)
     }
 
     override suspend fun details(url: String): Details {

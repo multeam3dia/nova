@@ -6,6 +6,15 @@ import java.util.Locale
 /** Shared spelling rules for search and metadata matching. */
 internal object TitleText {
 
+    private val PAREN_YEAR = Regex("""\s*[（(](?:19|20)\d{2}[）)]\s*$""")
+
+    /** Removes a trailing release year in parentheses, as AniWorld often puts it in the title. */
+    fun cleanTitle(title: String): String {
+        val trimmed = title.trim()
+        val cleaned = PAREN_YEAR.replace(trimmed, "").trim()
+        return cleaned.ifEmpty { trimmed }
+    }
+
     /** Lower case letters and digits only: "One Piece" and "one-piece!" give the same key. */
     fun key(title: String): String = words(title).joinToString("")
 

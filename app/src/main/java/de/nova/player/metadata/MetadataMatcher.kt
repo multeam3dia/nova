@@ -11,7 +11,6 @@ object MetadataMatcher {
 
     private val IMDB = Regex("""tt\d{5,}""")
     private val YEAR = Regex("""(?:19|20)\d{2}""")
-    private val PAREN_YEAR = Regex("""\s*[（(](?:19|20)\d{2}[）)]\s*$""")
     private val COLON = Regex("""\s*[:：]\s*""")
     private val DASH = Regex("""\s+[-–—]\s+""")
     private val FORMAT_FREE = Regex(
@@ -27,11 +26,7 @@ object MetadataMatcher {
     fun isValidImdb(id: String?): Boolean = id != null && IMDB.matches(id)
 
     /** Removes a trailing release year in parentheses, as AniWorld often puts it in the title. */
-    fun cleanTitle(title: String): String {
-        val trimmed = title.trim()
-        val cleaned = PAREN_YEAR.replace(trimmed, "").trim()
-        return cleaned.ifEmpty { trimmed }
-    }
+    fun cleanTitle(title: String): String = TitleText.cleanTitle(title)
 
     /** Bounded search variants: full title, without year, without format suffix, without subtitle. */
     fun searchQueries(title: String): List<String> {

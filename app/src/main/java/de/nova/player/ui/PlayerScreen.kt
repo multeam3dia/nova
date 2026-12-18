@@ -1084,13 +1084,17 @@ private fun VideoSurface(
     }
 
     // The skip action lives inside the native controls on TV. Showing them
-    // does not steal the focus from play/pause or the skip navigation.
+    // must not steal the focus while the user is already on a control.
     LaunchedEffect(isTv, skipVisible) {
         if (isTv && skipVisible) {
             withFrameNanos { }
             showControlsQuietly()
             withFrameNanos { }
-            runCatching { focusPlaybackControls() }
+            val view = playerView
+            val focused = view?.rootView?.findFocus()
+            if (view != null && (focused == null || focused === view || !isFocusInside(view, focused))) {
+                runCatching { focusPlaybackControls() }
+            }
         }
     }
 
@@ -1154,18 +1158,23 @@ private fun VideoSurface(
                 alpha = if (hasNextEpisode) 1f else 0.35f
                 setOnClickListener { if (hasNextEpisode) onNextEpisode() }
             }
-            // Only point to the skip button while it is visible. Otherwise the
-            // remote falls back to the normal focus search.
-            val skipFocusTarget = if (skipVisible) R.id.btn_skip else View.NO_ID
-            view.findViewById<View>(R.id.btn_next_episode)?.nextFocusRightId = skipFocusTarget
-            view.findViewById<View>(androidx.media3.ui.R.id.exo_ffwd)?.nextFocusRightId =
-                skipFocusTarget
-            view.findViewById<AndroidButton>(R.id.btn_skip)?.apply {
+            // The skip button sits between fast-forward and next episode in
+            // the center row. Left/right reaches it without crossing the time
+            // bar, so the remote never seeks by accident on the way there.
+            val ffwd = view.findViewById<View>(androidx.media3.ui.R.id.exo_ffwd)
+            val next = view.findViewById<View>(R.id.btn_next_episode)
+            val skip = view.findViewById<AndroidButton>(R.id.btn_skip)
+            ffwd?.nextFocusRightId = if (skipVisible) R.id.btn_skip else R.id.btn_next_episode
+            next?.nextFocusLeftId = if (skipVisible) R.id.btn_skip else androidx.media3.ui.R.id.exo_ffwd
+            next?.nextFocusRightId = View.NO_ID
+            skip?.apply {
                 val hadFocus = isFocused
                 text = skipLabel
                 contentDescription = skipLabel
                 visibility = if (skipVisible) View.VISIBLE else View.GONE
                 setOnClickListener { onSkip() }
+                nextFocusLeftId = androidx.media3.ui.R.id.exo_ffwd
+                nextFocusRightId = if (hasNextEpisode) R.id.btn_next_episode else View.NO_ID
                 if (!skipVisible && hadFocus) {
                     view.findViewById<View>(androidx.media3.ui.R.id.exo_play_pause)?.requestFocus()
                 }

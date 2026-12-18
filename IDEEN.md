@@ -923,6 +923,12 @@ Umschalten des Layouts an.
 - TMDB: Der TMDB-Schlüssel ist verschlüsselt in der App eingebettet und wird automatisch genutzt. Ein eigener Token in den Einstellungen überschreibt ihn weiterhin. Der Schlüssel erscheint nicht in Fehlermeldungen oder Logs.
 - Genres: Genres mit weniger als 10 Titeln werden in der Genre-Auswahl als „Sonstige“ zusammengefasst. Die Karten werden zusammengeführt; die Original-Genres bleiben intern unverändert.
 
+## Stand 0.9.31 (18.12.2026)
+
+- TV: Der Skip-Knopf liegt jetzt in der Mitte bei den Wiedergabeknöpfen zwischen Vorspulen und nächster Folge. Mit der Fernbedienung erreicht man ihn nur noch waagerecht; der Zeitregler wird auf dem Weg nicht mehr versehentlich verschoben.
+- Anime: Neues Genre „Deutscher Ton“ für Titel mit deutschem Ton. Es nutzt die „Ger“-Liste des Anime-Katalogs und lädt wie jedes andere Genre. Eine Prüfung jeder einzelnen Tonspur wäre zu langsam.
+- Serien: Titel, die es auch bei Anime gibt, werden in Beliebt, A–Z, Genre, Suche und Weiterschauen ausgeblendet. Die Anime-Titelliste wird beim ersten Öffnen einmal geladen und 30 Minuten im Speicher gehalten.
+
 ## Weitere eigene Ideen (17.12.2026)
 
 72. **Update im Hintergrund vorladen**

@@ -4,6 +4,7 @@ import de.nova.player.core.Net
 import de.nova.player.source.AniworldSource
 import de.nova.player.source.FilmoSource
 import de.nova.player.source.SerienstreamSource
+import de.nova.player.source.SeriesAnimeFilter
 
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -21,12 +22,14 @@ class SourceParsingTest {
 
     @Before
     fun setUp() {
+        SeriesAnimeFilter.clear()
         Net.transport = { url -> page(url) }
     }
 
     @After
     fun tearDown() {
         Net.transport = null
+        SeriesAnimeFilter.clear()
     }
 
     private fun page(url: String): String {
@@ -260,11 +263,13 @@ class SourceParsingTest {
     @Test
     fun genresComeFromTheSites() = runBlocking {
         val aniworld = AniworldSource().genres()
-        assertEquals(31, aniworld.size)
+        assertEquals(32, aniworld.size)
         assertTrue(aniworld.any { it.slug == "action" })
         assertTrue(aniworld.any { it.slug == "actiondrama" })
         assertTrue(aniworld.any { it.slug == "ubermassige-gewaltdarstellung" })
-        assertTrue(aniworld.none { it.slug in setOf("ger", "gersub", "engsub") })
+        assertTrue(aniworld.any { it.slug == "ger" && it.name == "Deutscher Ton" })
+        assertTrue(aniworld.none { it.slug in setOf("gersub", "engsub") })
+        assertTrue(AniworldSource().byGenre("ger", 1).isNotEmpty())
 
         val series = SerienstreamSource().genres()
         assertEquals(28, series.size)
@@ -288,6 +293,10 @@ class SourceParsingTest {
         val series = SerienstreamSource().catalog(1)
         assertTrue("series catalog empty", series.size > 1000)
         assertTrue(series.any { it.title.equals("Dark", ignoreCase = true) })
+        assertTrue(
+            "anime duplicate in series",
+            series.none { it.title.equals("Attack on Titan", ignoreCase = true) }
+        )
 
         val movies = FilmoSource().catalog(1)
         assertTrue("movie catalog empty", movies.size > 10)

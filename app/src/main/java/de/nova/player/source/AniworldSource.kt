@@ -14,9 +14,14 @@ import de.nova.player.core.Stream
 import de.nova.player.data.SeasonOrder
 import de.nova.player.stream.Extractors
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+
+/** Raw titles and search aliases of the anime catalog. */
+internal data class AnimeCatalogTitles(val titles: List<String>, val aliases: List<String>)
 
 /** Anime and anime movies. */
 class AniworldSource : ContentSource {
@@ -71,12 +76,41 @@ class AniworldSource : ContentSource {
         return cards(Net.doc(url))
     }
 
+    /**
+     * Raw titles and search aliases of all anime. The series filter normalizes
+     * them, so this source does not depend on search or metadata code.
+     */
+    internal suspend fun catalogTitles(): AnimeCatalogTitles = withContext(Dispatchers.Default) {
+        val doc = Net.doc("$base/animes")
+        val titles = ArrayList<String>()
+        val aliases = ArrayList<String>()
+        for (item in doc.select("li.series-item")) {
+            item.selectFirst("a[href*=/anime/]")?.text()?.trim()
+                ?.takeIf { it.isNotEmpty() }?.let { titles.add(it) }
+            val raw = item.attr("data-search")
+            if (raw.isNotBlank()) {
+                for (alias in raw.split(',')) {
+                    val clean = alias.trim()
+                    if (clean.isNotEmpty()) aliases.add(clean)
+                }
+            }
+        }
+        if (titles.isEmpty()) {
+            for (card in Cards.textList(doc, base, "/anime/", "li.series-item", id, kind)) {
+                titles.add(card.title)
+            }
+        }
+        AnimeCatalogTitles(titles, aliases)
+    }
+
     override suspend fun genres(): List<Genre> {
         // The home page only links its top genres. The search page has the
         // complete "Genres entdecken" list.
         val list = genreList("$base/suche")
-        if (list.isNotEmpty()) return list
-        return genreList(base).ifEmpty { fallbackGenres }
+        val baseList = if (list.isNotEmpty()) list else genreList(base).ifEmpty { fallbackGenres }
+        // The site's "Ger" list holds the titles with German dubbing. Show it
+        // as its own genre at the front, so it is easy to find.
+        return listOf(Genre(GERMAN_AUDIO_NAME, GERMAN_AUDIO_SLUG)) + baseList
     }
 
     private suspend fun genreList(url: String): List<Genre> = try {
@@ -216,6 +250,8 @@ class AniworldSource : ContentSource {
 
     // AniWorld lists audio and subtitle availability with /genre/ links too.
     private val LANGUAGE_GENRE_SLUGS = setOf("ger", "gerdub", "gersub", "eng", "engdub", "engsub")
+    private val GERMAN_AUDIO_SLUG = "ger"
+    private val GERMAN_AUDIO_NAME = "Deutscher Ton"
 
     private val fallbackGenres = listOf(
         Genre("Action", "action"), Genre("Abenteuer", "abenteuer"),

@@ -51,6 +51,7 @@ import de.nova.player.data.SettingsStore
 import de.nova.player.source.Cards
 import de.nova.player.source.ContentSource
 import de.nova.player.source.Letters
+import de.nova.player.source.SeriesAnimeFilter
 import de.nova.player.source.Sources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -241,7 +242,29 @@ private fun ContinueSection(
     kind: Kind,
     onPlay: (ProgressEntry) -> Unit
 ) {
-    val entries = remember(progress, kind) { LibraryLogic.homeRow(progress, kind) }
+    // Series hide anime titles everywhere, also in the local continue row.
+    // The row waits for the title set, so no anime entry flashes up first.
+    var animeKeys by remember(kind) {
+        mutableStateOf<Set<String>?>(if (kind == Kind.SERIES) null else emptySet())
+    }
+    LaunchedEffect(kind) {
+        if (kind == Kind.SERIES) {
+            animeKeys = try {
+                SeriesAnimeFilter.animeTitleKeys()
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                emptySet()
+            }
+        }
+    }
+    val entries = remember(progress, kind, animeKeys) {
+        val all = LibraryLogic.homeRow(progress, kind)
+        val keys = animeKeys
+        if (kind == Kind.SERIES) {
+            if (keys == null) emptyList() else SeriesAnimeFilter.filterProgress(all, keys)
+        } else all
+    }
     if (entries.isEmpty()) return
     Column(Modifier.fillMaxWidth()) {
         // A flat header and compact cards keep the row short. The poster grid
