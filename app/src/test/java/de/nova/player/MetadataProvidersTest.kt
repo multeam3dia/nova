@@ -3,6 +3,7 @@ package de.nova.player
 import de.nova.player.core.HttpError
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
+import de.nova.player.metadata.EmbeddedSecrets
 import de.nova.player.metadata.ImdbSuggestionClient
 import de.nova.player.metadata.MdbListAuth
 import de.nova.player.metadata.MdbListClient
@@ -322,5 +323,41 @@ class MetadataProvidersTest {
         assertTrue(error is HttpError)
         assertFalse(error?.message.orEmpty().contains("geheim-token"))
         assertFalse((error as? HttpError)?.url.orEmpty().contains("geheim-token"))
+    }
+
+    @Test
+    fun tmdbV3KeyUsesQueryAndDoesNotLeak() = runBlocking {
+        val key = "0123456789abcdef0123456789abcdef"
+        val seen = mutableListOf<Pair<String, Map<String, String>>>()
+        Net.apiTransport = { url, headers, _ ->
+            seen += url to headers
+            """{"results":[]}"""
+        }
+        TmdbClient(key).search("Dark", null, Kind.SERIES)
+        assertTrue(seen.isNotEmpty())
+        assertTrue(seen.all { it.first.contains("api_key=$key") })
+        assertTrue(seen.all { it.second["Authorization"] == null })
+
+        TmdbClient.clearCache()
+        Net.apiTransport = { url, _, _ -> throw HttpError(401, url) }
+        val error = runCatching { TmdbClient(key).search("Dark", null, Kind.SERIES) }.exceptionOrNull()
+        assertTrue(error is HttpError)
+        assertFalse(error?.message.orEmpty().contains(key))
+        assertFalse((error as? HttpError)?.url.orEmpty().contains(key))
+
+        TmdbClient.clearCache()
+        Net.apiTransport = { url, _, _ ->
+            throw java.io.IOException("failed $url")
+        }
+        val netError = runCatching { TmdbClient(key).search("Dark", null, Kind.SERIES) }.exceptionOrNull()
+        assertTrue(netError is java.io.IOException)
+        assertFalse(netError?.message.orEmpty().contains(key))
+    }
+
+    @Test
+    fun embeddedTmdbTokenDecrypts() {
+        val token = EmbeddedSecrets.tmdbToken
+        assertTrue(token.isNotBlank())
+        assertTrue(token.matches(Regex("[0-9a-fA-F]{32}")))
     }
 }

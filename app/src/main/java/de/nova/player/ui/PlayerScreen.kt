@@ -6,6 +6,7 @@ import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.Button as AndroidButton
 import android.widget.ImageButton
 import android.widget.Toast
@@ -53,6 +54,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -512,7 +514,8 @@ fun PlayerScreen(
                                 }
                             }
                         },
-                        focusRequest = playerFocusRequest
+                        focusRequest = playerFocusRequest,
+                        overlayOpen = overlayOpen
                     )
                 }
             }
@@ -620,12 +623,23 @@ fun PlayerScreen(
                     .padding(end = 18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) {
+                if (isTv) {
+                    // The remote must never land on this bar. The back key is
+                    // handled by BackHandler, so the icon needs no focus.
                     Icon(
                         Icons.Default.ArrowBack,
                         contentDescription = "Zurück",
-                        tint = Color.White
+                        tint = Color.White,
+                        modifier = Modifier.padding(12.dp)
                     )
+                } else {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            Icons.Default.ArrowBack,
+                            contentDescription = "Zurück",
+                            tint = Color.White
+                        )
+                    }
                 }
                 val headline = showTitle.ifBlank { now.title }
                 val second = now.title.takeIf { it.isNotBlank() && it != headline }
@@ -877,6 +891,16 @@ internal suspend fun nextSeasonEpisode(source: ContentSource, pageUrl: String, s
         .minByOrNull { it.number }
 }
 
+/** True when [focused] is [view] itself or one of its children. */
+private fun isFocusInside(view: View, focused: View? = view.rootView.findFocus()): Boolean {
+    var node: View? = focused
+    while (node != null) {
+        if (node === view) return true
+        node = node.parent as? View
+    }
+    return false
+}
+
 @UnstableApi
 @Composable
 private fun VideoSurface(
@@ -914,12 +938,15 @@ private fun VideoSurface(
     skipLabel: String = "",
     onSkip: () -> Unit = {},
     /** A new value takes the focus back to the player controls, e.g. after a cancel. */
-    focusRequest: Int = 0
+    focusRequest: Int = 0,
+    /** True while a Compose panel or dialog owns the screen. */
+    overlayOpen: Boolean = false
 ) {
     val context = LocalContext.current
     val isTv = LocalIsTv.current
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
     val quietShow = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val overlayOpenState = rememberUpdatedState(overlayOpen)
 
     fun focusPlaybackControls() {
         val view = playerView ?: return
@@ -938,21 +965,26 @@ private fun VideoSurface(
     }
 
     // After the controls hide, the remote focus returns to the player itself.
-    // A Compose dialog keeps its own focus.
-    fun focusPlayerIfIdle(view: PlayerView) {
+    // A Compose panel or dialog keeps its own focus.
+    fun requestPlayerFocus(view: PlayerView) {
+        if (overlayOpenState.value) return
         view.post {
-            val focused = view.rootView.findFocus()
-            var node: View? = focused
-            var inside = false
-            while (node != null) {
-                if (node === view) {
-                    inside = true
-                    break
-                }
-                node = node.parent as? View
-            }
-            if (focused == null || inside) view.requestFocus()
+            if (!overlayOpenState.value) view.requestFocus()
         }
+    }
+
+    // If the focus ever leaves the player while no panel is open, take it back.
+    // This keeps D-pad keys on the PlayerView, so the controller opens again.
+    DisposableEffect(playerView, isTv) {
+        val view = playerView
+        if (view == null || !isTv) return@DisposableEffect onDispose {}
+        val listener = ViewTreeObserver.OnGlobalFocusChangeListener { _, newFocus ->
+            if (overlayOpenState.value) return@OnGlobalFocusChangeListener
+            if (isFocusInside(view, newFocus)) return@OnGlobalFocusChangeListener
+            requestPlayerFocus(view)
+        }
+        view.viewTreeObserver.addOnGlobalFocusChangeListener(listener)
+        onDispose { view.viewTreeObserver.removeOnGlobalFocusChangeListener(listener) }
     }
     val player = remember(stream) {
         val headers = buildMap {
@@ -1086,7 +1118,7 @@ private fun VideoSurface(
                                 if (!quietShow.getAndSet(false)) onUserInteraction()
                             } else {
                                 quietShow.set(false)
-                                if (isTv) playerView?.let { focusPlayerIfIdle(it) }
+                                if (isTv) playerView?.let { requestPlayerFocus(it) }
                             }
                         }
                     }

@@ -557,8 +557,8 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
 
     SectionTitle("Metadaten")
     Text(
-        text = "Optional. Mit Token liefert TMDB IMDb- und TVDB-IDs sowie die Episodenzahl. " +
-            "Ohne Token bleiben MDBList und IMDb.",
+        text = "TMDB ist bereits eingebaut. Ein eigener Token überschreibt ihn. " +
+            "Mit Token liefert TMDB IMDb- und TVDB-IDs sowie die Episodenzahl.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
@@ -572,7 +572,7 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
         TvTextField(
             value = tmdbText,
             onValueChange = { tmdbText = it },
-            label = "TMDB API Read Access Token (optional)",
+            label = "Eigener TMDB API Read Access Token (optional)",
             secret = true,
             modifier = Modifier.weight(1f)
         )

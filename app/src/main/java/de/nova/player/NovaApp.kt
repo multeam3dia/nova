@@ -13,6 +13,7 @@ import de.nova.player.data.NewEpisodesStore
 import de.nova.player.data.SettingsStore
 import de.nova.player.data.StorageInfo
 import de.nova.player.data.isTelevision
+import de.nova.player.metadata.EmbeddedSecrets
 import de.nova.player.metadata.ImdbSuggestionClient
 import de.nova.player.metadata.MdbListAuth
 import de.nova.player.metadata.MdbListOAuth
@@ -197,7 +198,9 @@ class NovaApp : Application() {
                     }
                 } else cached
             },
-            tmdbToken = { settings.flow.first().tmdbToken },
+            tmdbToken = {
+                settings.flow.first().tmdbToken.ifBlank { EmbeddedSecrets.tmdbToken }
+            },
             mdbAuth = { mdbListAuth() },
             newResolver = { tmdb, mdb, corrections ->
                 MetadataResolver(

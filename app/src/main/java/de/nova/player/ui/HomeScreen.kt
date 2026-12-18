@@ -49,10 +49,14 @@ import de.nova.player.data.SearchLogic
 import de.nova.player.data.Settings
 import de.nova.player.data.SettingsStore
 import de.nova.player.source.Cards
+import de.nova.player.source.ContentSource
 import de.nova.player.source.Letters
 import de.nova.player.source.Sources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
@@ -730,6 +734,9 @@ private fun GenreSection(
     var genres by remember(kind) { mutableStateOf<Load<List<Genre>>>(Load.Loading) }
     var genreAttempt by remember(kind) { mutableStateOf(0) }
     var selected by remember(kind) { mutableStateOf<Genre?>(null) }
+    // Small genres are shown as one "Sonstige" entry. Their cards are kept
+    // here, so the bucket opens without another round of requests.
+    var genreData by remember(kind) { mutableStateOf<GenreUiData?>(null) }
     // The genre bar shows two rows and expands on demand, so no genre is lost.
     var expanded by remember(kind) { mutableStateOf(false) }
     // A chosen genre counts only once the user goes down to the covers.
@@ -750,13 +757,29 @@ private fun GenreSection(
 
     LaunchedEffect(kind, genreAttempt) {
         genres = Load.Loading
+        genreData = null
         genres = try {
-            val loaded = source.genres()
             val counts = runCatching { store.genreCounts(profile, kind.name) }
                 .getOrDefault(emptyMap())
+            val data = GenreUiCache.get(kind) ?: run {
+                val loaded = source.genres()
+                // Count the titles on the first page of each genre. A failed
+                // page keeps its genre in the bar and is loaded when selected.
+                val pages = loadGenreFirstPages(source, loaded)
+                val titleCounts = loaded.associate { it.slug to pages[it.slug]?.size }
+                val grouped = GenreGrouping.uiGenres(loaded, titleCounts)
+                val small = GenreGrouping.otherSlugs(loaded, titleCounts)
+                GenreUiData(
+                    genres = grouped,
+                    pages = pages,
+                    otherSlugs = small,
+                    otherCards = GenreGrouping.combinedCards(small, pages)
+                ).also { GenreUiCache.put(kind, it) }
+            }
+            genreData = data
             // Frequent genres come first. The order stays fixed for this view,
             // so the bar does not reshuffle while the user browses.
-            val ordered = GenreUsage.ordered(loaded, counts)
+            val ordered = GenreUsage.ordered(data.genres, counts)
             // There is no "Alle Genres" entry: the first genre is active at
             // once, so the grid has content as soon as the bar is there.
             if (selected == null || ordered.none { it.slug == selected?.slug }) {
@@ -787,9 +810,15 @@ private fun GenreSection(
             cards = Load.Idle
             return@LaunchedEffect
         }
+        val data = genreData
+        if (genre.slug == GenreGrouping.OTHER_SLUG && data != null && data.otherSlugs.isNotEmpty()) {
+            cards = Load.Ok(data.otherCards)
+            moreDone = true
+            return@LaunchedEffect
+        }
         cards = Load.Loading
         val result = try {
-            Load.Ok(source.byGenre(genre.slug, 1))
+            Load.Ok(data?.pages?.get(genre.slug) ?: source.byGenre(genre.slug, 1))
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
@@ -912,4 +941,32 @@ private fun GenreSection(
             }
         }
     }
+}
+
+/** Loads the first page of every genre in small parallel groups. */
+private suspend fun loadGenreFirstPages(
+    source: ContentSource,
+    genres: List<Genre>
+): Map<String, List<Card>> {
+    val out = LinkedHashMap<String, List<Card>>()
+    for (chunk in genres.chunked(6)) {
+        val results = coroutineScope {
+            chunk.map { genre ->
+                async {
+                    genre.slug to try {
+                        source.byGenre(genre.slug, 1)
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        Diagnose.record("Genre", t)
+                        null
+                    }
+                }
+            }.awaitAll()
+        }
+        for ((slug, cards) in results) {
+            if (cards != null) out[slug] = cards
+        }
+    }
+    return out
 }

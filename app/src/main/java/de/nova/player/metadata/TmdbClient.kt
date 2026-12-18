@@ -3,6 +3,11 @@ package de.nova.player.metadata
 import de.nova.player.core.HttpError
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -15,18 +20,42 @@ class TmdbClient(private val token: String) : MetadataProvider {
 
     private val base = "https://api.themoviedb.org/3"
 
+    // A v3 API key is 32 hex characters and goes into the query. A v4 read
+    // access token is longer and goes into the Authorization header.
+    private val isV3Key = token.matches(Regex("[0-9a-fA-F]{32}"))
+
     private suspend fun get(path: String): JsonObject {
-        val url = "$base$path"
-        val cacheKey = "${token.hashCode()}:$url"
+        val url = if (isV3Key) {
+            val sep = if (path.contains('?')) '&' else '?'
+            "$base$path${sep}api_key=$token"
+        } else {
+            "$base$path"
+        }
+        val headers = if (isV3Key) emptyMap() else mapOf("Authorization" to "Bearer $token")
+        val cacheKey = "${token.hashCode()}:$path"
         TmdbResponseCache.get(cacheKey)?.let { raw ->
             val cached = runCatching { Net.json.parseToJsonElement(raw).jsonObject }.getOrNull()
             if (cached != null) return cached
             TmdbResponseCache.remove(cacheKey)
         }
         val raw = try {
-            Net.apiText(url, mapOf("Authorization" to "Bearer $token"))
+            Net.apiText(url, headers)
         } catch (e: HttpError) {
             throw HttpError(e.code, "https://api.themoviedb.org")
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (e: IOException) {
+            // Keep the friendly network error type, but never pass a URL with
+            // the key to the caller or the log.
+            throw when (e) {
+                is UnknownHostException -> UnknownHostException("api.themoviedb.org")
+                is SocketTimeoutException -> SocketTimeoutException("timeout")
+                is ConnectException -> ConnectException("api.themoviedb.org")
+                is SSLException -> SSLException("api.themoviedb.org")
+                else -> IOException("api.themoviedb.org")
+            }
+        } catch (t: Throwable) {
+            throw IOException("api.themoviedb.org")
         }
         val parsed = Net.json.parseToJsonElement(raw).jsonObject
         TmdbResponseCache.put(cacheKey, raw)

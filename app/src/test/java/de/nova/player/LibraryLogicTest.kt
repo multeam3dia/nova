@@ -45,6 +45,71 @@ class LibraryLogicTest {
     }
 
     @Test
+    fun sameShowKeepsOnlyNewestEntry() {
+        fun episode(key: String, show: String, updatedAt: Long) = ProgressEntry(
+            key = key,
+            title = key,
+            showTitle = show,
+            url = key,
+            source = "ANIWORLD",
+            kind = "ANIME",
+            positionMs = 60_000,
+            durationMs = 1_440_000,
+            updatedAt = updatedAt
+        )
+        val map = mapOf(
+            "s1e1" to episode("s1e1", "Solo Leveling", 100),
+            "s1e2" to episode("s1e2", "Solo Leveling", 300),
+            "other" to episode("other", "Dark", 200),
+            "s1e3" to episode("s1e3", " solo  leveling ", 250),
+            "s1e0" to episode("s1e0", "Solo Leveling", 50).copy(
+                positionMs = 1_400_000,
+                durationMs = 1_440_000
+            )
+        )
+        assertEquals(
+            listOf("s1e2", "other"),
+            LibraryLogic.started(map).map { it.key }
+        )
+        assertEquals(
+            listOf("s1e2", "other"),
+            LibraryLogic.visible(map).map { it.key }
+        )
+        assertEquals(
+            listOf("s1e2", "other"),
+            LibraryLogic.homeRow(map).map { it.key }
+        )
+        assertEquals(
+            mapOf(Kind.ANIME to 2),
+            LibraryLogic.continueCounts(map)
+        )
+        assertEquals(
+            setOf("s1e1", "s1e2", "s1e3"),
+            LibraryLogic.sameShowKeys(map, map.getValue("s1e2")).toSet()
+        )
+    }
+
+    @Test
+    fun finishedNewestEntryHidesOlderUnfinishedEpisode() {
+        fun episode(key: String, updatedAt: Long, finished: Boolean) = ProgressEntry(
+            key = key,
+            title = key,
+            showTitle = "Solo Leveling",
+            url = key,
+            source = "ANIWORLD",
+            kind = "ANIME",
+            positionMs = if (finished) 1_400_000 else 60_000,
+            durationMs = 1_440_000,
+            updatedAt = updatedAt
+        )
+        val map = mapOf(
+            "e1" to episode("e1", 100, false),
+            "e2" to episode("e2", 200, true)
+        )
+        assertTrue(LibraryLogic.started(map).isEmpty())
+    }
+
+    @Test
     fun newestComesFirst() {
         val map = mapOf(
             "old" to progress("old", 60_000, 1_440_000, 100),

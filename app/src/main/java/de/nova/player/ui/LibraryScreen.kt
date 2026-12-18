@@ -236,7 +236,9 @@ fun LibraryScreen(
                             onRemove = {
                                 restoreKey = continueList.getOrNull(index + 1)?.key
                                     ?: continueList.getOrNull(index - 1)?.key
-                                library.removeProgress(entry.key)
+                                // Remove every episode of the title, so an older
+                                // episode does not come back as a new entry.
+                                library.removeProgress(LibraryLogic.sameShowKeys(progress, entry))
                             }
                         )
                     }

@@ -24,11 +24,35 @@ object LibraryLogic {
     /** A season with more episodes than this is split into blocks. */
     const val EPISODE_BLOCK_THRESHOLD = 30
 
-    /** Every started episode or film, newest first. */
+    /**
+     * Every started title, newest first. A series or film appears only once,
+     * with its newest episode or progress entry.
+     */
     fun started(progress: Map<String, ProgressEntry>): List<ProgressEntry> =
         progress.values
-            .filter { it.positionMs >= MIN_PROGRESS_MS && !it.finished }
+            .filter { it.positionMs >= MIN_PROGRESS_MS }
             .sortedByDescending { it.updatedAt }
+            .distinctBy { showKey(it) }
+            .filter { !it.finished }
+
+    /**
+     * Unfinished progress keys of the same title as [entry]. Removing them
+     * clears the title from "Weiterschauen" without deleting watched history.
+     */
+    fun sameShowKeys(progress: Map<String, ProgressEntry>, entry: ProgressEntry): List<String> {
+        val key = showKey(entry)
+        return progress.values
+            .filter { !it.finished && showKey(it) == key }
+            .map { it.key }
+    }
+
+    private fun showKey(entry: ProgressEntry): String {
+        val title = entry.showTitle.ifBlank { entry.title }
+            .trim()
+            .replace(Regex("\\s+"), " ")
+            .lowercase(Locale.ROOT)
+        return "${LibraryStore.kindOf(entry.kind).name}|$title"
+    }
 
     /**
      * The started titles for the "Weiterschauen" section. [kind] and [letter]

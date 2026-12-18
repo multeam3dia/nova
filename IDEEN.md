@@ -916,6 +916,13 @@ Umschalten des Layouts an.
 - TV: Der Skip-Knopf liegt jetzt direkt im nativen TV-Steuerungslayout unten rechts, wie bei Streamflix und Cloudstream. Compose zeichnet auf dem TV nicht mehr über den Player.
 - TV: Feste Fokuswege führen vom Skip-Knopf zurück zu Pause; Pause, Vor- und Zurückspulen bleiben mit der Fernbedienung erreichbar. Beim Start eines Skip-Segments erscheint die Steuerung mit Fokus auf Play/Pause. Der Skip-Knopf erscheint mit den TV-Steuerungen; Auto-Skip läuft weiter.
 
+## Stand 0.9.30 (18.12.2026)
+
+- TV: Die Wiedergabesteuerung bleibt mit der Fernbedienung erreichbar. Die obere Leiste ist auf dem TV nicht mehr fokussierbar, und der Fokus kehrt nach dem Ausblenden der Steuerung oder einem Fokusverlust automatisch zum Player zurück. Damit öffnet eine D-Pad-Taste das Menü wieder zuverlässiger.
+- Weiterschauen: Pro Serie oder Film erscheint nur noch der neueste Eintrag. Ältere Folgen desselben Titels werden ausgeblendet; beim Entfernen verschwindet der Titel aus Weiterschauen, ohne die gesehene Historie zu löschen.
+- TMDB: Der TMDB-Schlüssel ist verschlüsselt in der App eingebettet und wird automatisch genutzt. Ein eigener Token in den Einstellungen überschreibt ihn weiterhin. Der Schlüssel erscheint nicht in Fehlermeldungen oder Logs.
+- Genres: Genres mit weniger als 10 Titeln werden in der Genre-Auswahl als „Sonstige“ zusammengefasst. Die Karten werden zusammengeführt; die Original-Genres bleiben intern unverändert.
+
 ## Weitere eigene Ideen (17.12.2026)
 
 72. **Update im Hintergrund vorladen**
