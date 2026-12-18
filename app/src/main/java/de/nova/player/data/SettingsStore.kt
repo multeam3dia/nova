@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import de.nova.player.player.PlayerResize
+import de.nova.player.skip.SkipType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,7 +46,11 @@ data class Settings(
     val mdbListKey: String = "",
     val mdbListAccessToken: String = "",
     val mdbListRefreshToken: String = "",
-    val mdbListExpiresAt: Long = 0
+    val mdbListExpiresAt: Long = 0,
+    val skipAutoEnabled: Boolean = false,
+    val skipAutoCountdownSeconds: Int = 5,
+    val skipAutoTypes: Set<String> = SkipType.entries.map { it.name }.toSet(),
+    val animeSkipClientId: String = ""
 )
 
 /** Values the settings screen offers and a backup may restore. */
@@ -89,6 +94,11 @@ class SettingsStore(private val context: Context) {
     private val keyMdbListAccess = stringPreferencesKey("mdblist_access_token")
     private val keyMdbListRefresh = stringPreferencesKey("mdblist_refresh_token")
     private val keyMdbListExpires = stringPreferencesKey("mdblist_expires_at")
+    private val keySkipAuto = booleanPreferencesKey("skip_auto_enabled")
+    private val keySkipCountdown = intPreferencesKey("skip_auto_countdown")
+    private val keySkipTypes = stringPreferencesKey("skip_auto_types")
+    private val keyAnimeSkip = stringPreferencesKey("animeskip_client_id")
+    private val skipTypeNames = SkipType.entries.map { it.name }.toSet()
 
     val flow: Flow<Settings> = context.dataStore.data.map { prefs ->
         val profiles = Profiles.decode(prefs[keyProfiles])
@@ -127,7 +137,13 @@ class SettingsStore(private val context: Context) {
             mdbListKey = prefs[keyMdbListKey].orEmpty(),
             mdbListAccessToken = prefs[keyMdbListAccess].orEmpty(),
             mdbListRefreshToken = prefs[keyMdbListRefresh].orEmpty(),
-            mdbListExpiresAt = prefs[keyMdbListExpires]?.toLongOrNull() ?: 0L
+            mdbListExpiresAt = prefs[keyMdbListExpires]?.toLongOrNull() ?: 0L,
+            skipAutoEnabled = prefs[keySkipAuto] ?: false,
+            skipAutoCountdownSeconds = (prefs[keySkipCountdown] ?: 5).coerceIn(0, 10),
+            skipAutoTypes = prefs[keySkipTypes]?.let { raw ->
+                raw.split(",").map { it.trim() }.filter { it in skipTypeNames }.toSet()
+            } ?: skipTypeNames,
+            animeSkipClientId = prefs[keyAnimeSkip].orEmpty()
         )
     }
 
@@ -370,6 +386,24 @@ class SettingsStore(private val context: Context) {
             it.remove(keyMdbListRefresh)
             it.remove(keyMdbListExpires)
         }
+    }
+
+    suspend fun setSkipAutoEnabled(value: Boolean) {
+        context.dataStore.edit { it[keySkipAuto] = value }
+    }
+
+    suspend fun setSkipAutoCountdownSeconds(value: Int) {
+        context.dataStore.edit { it[keySkipCountdown] = value.coerceIn(0, 10) }
+    }
+
+    suspend fun setSkipAutoTypes(types: Set<String>) {
+        context.dataStore.edit {
+            it[keySkipTypes] = skipTypeNames.filter { name -> name in types }.joinToString(",")
+        }
+    }
+
+    suspend fun setAnimeSkipClientId(value: String) {
+        context.dataStore.edit { it[keyAnimeSkip] = value.trim().take(200) }
     }
 
     /** Confirmed genre choices of one profile and category. */

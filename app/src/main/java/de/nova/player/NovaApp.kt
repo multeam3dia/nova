@@ -20,6 +20,13 @@ import de.nova.player.metadata.MetadataCorrections
 import de.nova.player.metadata.MetadataResolver
 import de.nova.player.metadata.MetadataService
 import de.nova.player.metadata.MetadataStore
+import de.nova.player.metadata.TitleMetadata
+import de.nova.player.skip.AniSkipProvider
+import de.nova.player.skip.AnimeSkipProvider
+import de.nova.player.skip.IntroDbProvider
+import de.nova.player.skip.SkipRepository
+import de.nova.player.skip.SkipStore
+import de.nova.player.skip.TheIntroDbProvider
 import de.nova.player.source.Sources
 import de.nova.player.update.UpdateCheckResult
 import de.nova.player.update.UpdateDecision
@@ -65,6 +72,8 @@ class NovaApp : Application() {
         private set
 
     private lateinit var metadataService: MetadataService
+    lateinit var skipRepository: SkipRepository
+        private set
     @Volatile
     private var metadataCorrections = MetadataCorrections()
 
@@ -204,6 +213,29 @@ class NovaApp : Application() {
                     }
                 )
             }
+        )
+        val skipFile = File(filesDir, "skip.json")
+        val skipStore = SkipStore(
+            read = {
+                runCatching {
+                    if (skipFile.exists()) skipFile.readText() else null
+                }.getOrNull()
+            },
+            write = { text ->
+                cacheWriter.execute {
+                    runCatching { skipFile.writeText(text) }
+                }
+            }
+        )
+        skipRepository = SkipRepository(
+            providers = listOf(
+                AniSkipProvider(),
+                TheIntroDbProvider(),
+                IntroDbProvider(),
+                AnimeSkipProvider { settings.flow.first().animeSkipClientId }
+            ),
+            store = skipStore,
+            onError = { Diagnose.record("Skip", it) }
         )
         scope.launch { libraryFor(LibraryStore.DEFAULT_PROFILE).load() }
         // Update APKs from an earlier run are not needed anymore.
@@ -427,6 +459,22 @@ class NovaApp : Application() {
     /** Starts metadata lookup in the background when playback really begins. */
     fun ensureMetadata(kind: Kind, pageUrl: String, title: String) {
         metadataService.ensure(kind, pageUrl, title)
+    }
+
+    suspend fun resolveMetadata(kind: Kind, pageUrl: String, title: String): TitleMetadata? =
+        metadataService.resolve(kind, Sources.of(kind).titleUrl(pageUrl), title)
+
+    /** Absolute episode number across earlier seasons when cached episode lists exist. */
+    fun absoluteEpisode(kind: Kind, pageUrl: String, season: Int, number: Int): Int {
+        if (kind == Kind.MOVIE) return number
+        val titleUrl = runCatching { Sources.of(kind).titleUrl(pageUrl) }.getOrNull() ?: return number
+        val details = cache.savedDetails(titleUrl) ?: return number
+        var before = 0
+        for (s in details.seasons) {
+            val n = s.number ?: continue
+            if (n < season) before += cache.episodes(s.url)?.size ?: 0
+        }
+        return before + number
     }
 
     /** One store per profile. Each profile has its own watchlist and progress. */

@@ -98,11 +98,21 @@ import de.nova.player.player.DynamicRangeCompressor
 import de.nova.player.player.PlaybackChoice
 import de.nova.player.player.PlaybackStartGate
 import de.nova.player.player.PlayerResize
+import de.nova.player.player.SkipAction
+import de.nova.player.player.SkipController
+import de.nova.player.player.SkipSeek
+import de.nova.player.player.SkipSettings
+import de.nova.player.player.SkipUiState
+import de.nova.player.skip.SkipQuery
+import de.nova.player.skip.SkipStamp
+import de.nova.player.skip.SkipType
 import de.nova.player.source.ContentSource
 import de.nova.player.source.Sources
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The episode that plays now. Autoplay changes it without a new screen. */
 private data class NowPlaying(
@@ -153,6 +163,31 @@ fun PlayerScreen(
     var nextUp by remember { mutableStateOf<NowPlaying?>(null) }
     var remaining by remember { mutableStateOf(0) }
     var playerFocusRequest by remember { mutableStateOf(0) }
+    var playbackStarted by remember(now.url) { mutableStateOf(false) }
+    var skipStamps by remember(now.url) { mutableStateOf<List<SkipStamp>?>(null) }
+    var durationMs by remember(now.url) { mutableStateOf(0L) }
+    var skipSeek by remember(now.url) { mutableStateOf<SkipSeek?>(null) }
+    var seekId by remember { mutableStateOf(0) }
+    var hasNextEpisode by remember(now.url) { mutableStateOf(false) }
+    var skipUi by remember(now.url) {
+        mutableStateOf(SkipUiState(false, null, "", null, false, false))
+    }
+    var wasSkipVisible by remember(now.url) { mutableStateOf(false) }
+    val skipFocus = remember { FocusRequester() }
+    val skipSettings = remember(
+        prefs.skipAutoEnabled,
+        prefs.skipAutoCountdownSeconds,
+        prefs.skipAutoTypes
+    ) {
+        SkipSettings(
+            autoEnabled = prefs.skipAutoEnabled,
+            countdownSeconds = prefs.skipAutoCountdownSeconds,
+            autoTypes = prefs.skipAutoTypes.mapNotNull { name ->
+                SkipType.entries.firstOrNull { it.name == name }
+            }.toSet()
+        )
+    }
+    val skipController = remember(now.url, skipSettings) { SkipController(skipSettings) }
     // If the user agreed to play another option after the selected track was
     // missing, keep that choice for this playback only. A new episode starts
     // with the selected track again.
@@ -270,6 +305,101 @@ fun PlayerScreen(
         ProgressSink.save(library, entry, force)
     }
 
+    fun performSkip(action: SkipAction) {
+        when (action) {
+            SkipAction.None -> Unit
+            is SkipAction.SeekTo -> {
+                seekId += 1
+                skipSeek = SkipSeek(seekId, action.positionMs)
+            }
+            SkipAction.NextEpisode -> {
+                if (!advancing) {
+                    advancing = true
+                    scope.launch {
+                        try {
+                            val current = now
+                            val next = nextEpisode(Sources.of(kind), current.url, current.number)
+                            if (next != null) {
+                                now = NowPlaying(next.url, next.title, next.season, next.number)
+                                nextUp = null
+                                remaining = 0
+                                chrome = true
+                            }
+                        } catch (c: CancellationException) {
+                            throw c
+                        } catch (t: Throwable) {
+                            Diagnose.record("Skip", t)
+                        } finally {
+                            advancing = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(skipController, skipStamps) {
+        skipStamps?.let { skipController.setStamps(it, fallback = it.isEmpty()) }
+    }
+
+    LaunchedEffect(now.url, playbackStarted, durationMs > 0) {
+        if (!playbackStarted || durationMs <= 0L) return@LaunchedEffect
+        val meta = try {
+            withTimeoutOrNull(5_000) { app.resolveMetadata(kind, now.url, showTitle) }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            Diagnose.record("Metadaten", t)
+            null
+        }
+        val query = SkipQuery(
+            titleKey = Sources.of(kind).titleUrl(now.url),
+            title = meta?.title ?: showTitle,
+            year = meta?.year,
+            kind = kind,
+            season = if (kind == Kind.MOVIE) null else now.season,
+            episode = now.number,
+            absoluteEpisode = app.absoluteEpisode(kind, now.url, now.season, now.number),
+            durationMs = durationMs,
+            imdbId = meta?.ids?.imdb,
+            tmdbId = meta?.ids?.tmdb,
+            malId = meta?.ids?.mal
+        )
+        skipStamps = try {
+            app.skipRepository.load(query).stamps
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            Diagnose.record("Skip", t)
+            emptyList()
+        }
+    }
+
+    LaunchedEffect(now.url, playbackStarted, prefs.autoplayNextSeason) {
+        if (!playbackStarted) return@LaunchedEffect
+        hasNextEpisode = try {
+            val source = Sources.of(kind)
+            nextEpisode(source, now.url, now.number) != null ||
+                (prefs.autoplayNextSeason && nextSeasonEpisode(source, now.url, now.season) != null)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            false
+        }
+    }
+
+    val overlayOpen = trackMissing != null || nextUp != null
+    LaunchedEffect(now.url, isTv, skipUi.visible, overlayOpen) {
+        if (isTv && skipUi.visible && !overlayOpen) {
+            withFrameNanos { }
+            runCatching { skipFocus.requestFocus() }
+        }
+        if (isTv && wasSkipVisible && !skipUi.visible) {
+            playerFocusRequest += 1
+        }
+        wasSkipVisible = skipUi.visible
+    }
+
     // The next episode starts by itself after the countdown. A cancel clears
     // nextUp, and the key change stops this effect.
     LaunchedEffect(nextUp?.url) {
@@ -312,11 +442,27 @@ fun PlayerScreen(
                     VideoSurface(
                         stream = current.stream,
                         startMs = resumeMs,
-                        onPlayingChanged = { isPlaying -> paused = !isPlaying },
-                        onPlaybackStarted = { app.ensureMetadata(kind, active.url, showTitle) },
+                        onPlayingChanged = { isPlaying ->
+                            paused = !isPlaying
+                            if (!isPlaying) skipController.onPause()
+                        },
+                        onPlaybackStarted = {
+                            app.ensureMetadata(kind, active.url, showTitle)
+                            playbackStarted = true
+                        },
                         // The player view owns the keys of the remote, so it reports
                         // every key press, seek and shown controller to Compose.
-                        onUserInteraction = { chrome = true },
+                        onUserInteraction = {
+                            chrome = true
+                            skipController.onUserInteraction()
+                        },
+                        onPosition = { position, duration ->
+                            durationMs = duration
+                            skipUi = skipController.onPosition(position, duration, hasNextEpisode)
+                            skipController.consumeAutoAction()?.let { performSkip(it) }
+                        },
+                        onSeek = { position -> skipController.onSeek(position) },
+                        skipSeek = skipSeek,
                         subtitleSizeSp = SubtitleOptions.sizeSp(prefs.subtitleSize),
                         subtitleBackground = prefs.subtitleBackground,
                         subtitleOutline = prefs.subtitleOutline,
@@ -401,6 +547,24 @@ fun PlayerScreen(
                     // Ready, but the stored settings are still on their way.
                     else -> PlayerLoading("Wird vorbereitet …")
                 }
+            }
+        }
+
+        if (skipUi.visible) {
+            FilledTonalButton(
+                onClick = { performSkip(skipController.onSkipPressed()) },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(16.dp)
+                    .focusRequester(skipFocus)
+                    .focusRing(RoundedCornerShape(24.dp))
+            ) {
+                Text(
+                    text = skipUi.label +
+                        (skipUi.countdownSeconds?.let { " ($it)" } ?: ""),
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
 
@@ -713,6 +877,9 @@ private fun VideoSurface(
     onProgress: (Long, Long) -> Unit,
     /** Last report before the player closes. Not throttled. */
     onProgressFinal: (Long, Long) -> Unit = onProgress,
+    onPosition: (Long, Long) -> Unit = { _, _ -> },
+    onSeek: (Long) -> Unit = {},
+    skipSeek: SkipSeek? = null,
     onPlayingChanged: (Boolean) -> Unit = {},
     onPlaybackStarted: () -> Unit = {},
     onUserInteraction: () -> Unit = {},
@@ -803,11 +970,25 @@ private fun VideoSurface(
     }
 
     LaunchedEffect(player) {
+        var ticks = 0
         while (true) {
-            delay(5000)
-            val duration = player.duration
-            if (duration > 0) onProgress(player.currentPosition, duration)
+            delay(500)
+            val duration = player.duration.coerceAtLeast(0)
+            onPosition(player.currentPosition, duration)
+            ticks++
+            if (ticks >= 10 && duration > 0) {
+                ticks = 0
+                onProgress(player.currentPosition, duration)
+            }
         }
+    }
+
+    LaunchedEffect(player, skipSeek) {
+        val seek = skipSeek ?: return@LaunchedEffect
+        val duration = player.duration.coerceAtLeast(0)
+        val target = if (duration > 0) minOf(seek.positionMs, duration) else seek.positionMs
+        player.seekTo(target)
+        onSeek(target)
     }
 
     LaunchedEffect(focusRequest) {

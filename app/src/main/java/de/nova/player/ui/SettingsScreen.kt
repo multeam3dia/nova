@@ -12,11 +12,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Divider
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +51,7 @@ import de.nova.player.data.StorageInfo
 import de.nova.player.data.SubtitleOptions
 import de.nova.player.metadata.MdbListOAuth
 import de.nova.player.metadata.MetadataStore
+import de.nova.player.skip.SkipType
 import de.nova.player.update.Updater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -382,7 +386,164 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
 
     SettingsDivider()
 
+    SkipSettingsSection(store, settings)
+
+    SettingsDivider()
+
     MetadataSettings(store, settings)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SkipSettingsSection(store: SettingsStore, settings: Settings) {
+    val scope = rememberCoroutineScope()
+    val skipTypes = listOf(
+        SkipType.INTRO to "Intro",
+        SkipType.RECAP to "Rückblick",
+        SkipType.OPENING to "Opening",
+        SkipType.ENDING to "Abspann",
+        SkipType.CREDITS to "Credits",
+        SkipType.PREVIEW to "Vorschau",
+        SkipType.MIXED_OPENING to "Mixed Opening",
+        SkipType.MIXED_ENDING to "Mixed Ending"
+    )
+
+    SectionTitle("Skip")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Automatisch überspringen",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = settings.skipAutoEnabled,
+            onCheckedChange = { scope.launch { store.setSkipAutoEnabled(it) } },
+            modifier = Modifier.focusRing(CircleShape)
+        )
+    }
+    Text(
+        text = "Countdown in Sekunden (0–10)",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    var countdownText by remember(settings.skipAutoCountdownSeconds) {
+        mutableStateOf(settings.skipAutoCountdownSeconds.toString())
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TvTextField(
+            value = countdownText,
+            onValueChange = { text -> countdownText = text.filter { it.isDigit() }.take(2) },
+            label = "Countdown (Sekunden)",
+            modifier = Modifier.weight(1f)
+        )
+        FilledTonalButton(
+            onClick = {
+                scope.launch {
+                    store.setSkipAutoCountdownSeconds(countdownText.toIntOrNull() ?: 5)
+                }
+            },
+            modifier = Modifier
+                .padding(start = 10.dp)
+                .focusRing(RoundedCornerShape(24.dp))
+        ) {
+            Text("Speichern", maxLines = 1, softWrap = false)
+        }
+    }
+    Text(
+        text = "Typen, die automatisch übersprungen werden dürfen",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        for ((type, label) in skipTypes) {
+            val chosen = type.name in settings.skipAutoTypes
+            FilterChip(
+                selected = chosen,
+                onClick = {
+                    val next = if (chosen) settings.skipAutoTypes - type.name
+                    else settings.skipAutoTypes + type.name
+                    scope.launch { store.setSkipAutoTypes(next) }
+                },
+                label = { Text(label) },
+                modifier = Modifier.focusRing(CircleShape)
+            )
+        }
+    }
+    Text(
+        text = "Ohne Auswahl wird nichts automatisch übersprungen. " +
+            "Der generische Knopf überspringt nie automatisch.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+
+    SettingsDivider()
+
+    Text(
+        text = "Optional. Ohne Client-ID ist AnimeSkip aus. Client-ID unter " +
+            "anime-skip.com/account/api-clients erstellen. Bleibt auf diesem Gerät und " +
+            "nicht in der Sicherung.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    var clientText by remember(settings.animeSkipClientId) {
+        mutableStateOf(settings.animeSkipClientId)
+    }
+    var clientNote by remember { mutableStateOf<String?>(null) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TvTextField(
+            value = clientText,
+            onValueChange = { clientText = it },
+            label = "AnimeSkip Client-ID (optional)",
+            secret = true,
+            modifier = Modifier.weight(1f)
+        )
+        FilledTonalButton(
+            onClick = {
+                scope.launch {
+                    store.setAnimeSkipClientId(clientText)
+                    clientNote = if (clientText.isBlank()) "AnimeSkip aus." else "Gespeichert."
+                }
+            },
+            modifier = Modifier
+                .padding(start = 10.dp)
+                .focusRing(RoundedCornerShape(24.dp))
+        ) {
+            Text("Speichern", maxLines = 1, softWrap = false)
+        }
+    }
+    clientNote?.let { note ->
+        Text(
+            text = note,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+    }
 }
 
 @Composable
