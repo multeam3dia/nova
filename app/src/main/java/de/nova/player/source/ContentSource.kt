@@ -13,6 +13,16 @@ import de.nova.player.core.Stream
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
+/** One anime title with its link and search aliases. */
+internal data class AnimeCatalogEntry(
+    val url: String,
+    val title: String,
+    val aliases: List<String>
+)
+
+/** Raw titles and search aliases of an anime catalog. */
+internal data class AnimeCatalogTitles(val entries: List<AnimeCatalogEntry>)
+
 /**
  * One catalog. The app shows three catalogs (movies, series, anime) and never
  * names the site behind them.
@@ -238,6 +248,26 @@ internal object Cards {
         if (page <= 1) return url
         val join = if (url.contains("?")) "&" else "?"
         return "$url${join}page=$page"
+    }
+
+    /**
+     * Reads the search aliases from a site's `data-search` text. The first
+     * part often holds the title and its main alias without a comma, so the
+     * title is stripped to keep that alias.
+     */
+    fun searchAliases(raw: String, title: String): List<String> {
+        if (raw.isBlank()) return emptyList()
+        val out = ArrayList<String>()
+        for (part in raw.split(',', '|')) {
+            val clean = part.trim()
+            if (clean.isNotEmpty()) out.add(clean)
+        }
+        val first = raw.substringBefore(',').substringBefore('|').trim()
+        if (title.isNotEmpty() && first.startsWith(title, ignoreCase = true)) {
+            val rest = first.substring(title.length).trim()
+            if (rest.isNotEmpty() && !rest.equals(title, ignoreCase = true)) out.add(rest)
+        }
+        return out.distinct()
     }
 
     fun genres(doc: Document, base: String, pattern: String): List<Genre> {        val seen = LinkedHashMap<String, Genre>()

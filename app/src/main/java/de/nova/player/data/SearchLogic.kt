@@ -2,6 +2,7 @@ package de.nova.player.data
 
 import de.nova.player.core.Card
 import de.nova.player.core.Kind
+import de.nova.player.source.SeriesAnimeFilter
 import de.nova.player.source.Sources
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -25,15 +26,35 @@ object SearchLogic {
         if (done.all { it.isFailure }) {
             throw done.first().exceptionOrNull() ?: IllegalStateException("Suche fehlgeschlagen")
         }
-        merge(done.mapNotNull { it.getOrNull() })
+        val lists = done.mapIndexedNotNull { index, result ->
+            val kind = Kind.entries[index]
+            if (kind == Kind.ANIME) {
+                mergeAnime(query, result.getOrNull().orEmpty())
+            } else {
+                result.getOrNull()
+            }
+        }
+        merge(lists)
     }
 
     /** Searches one catalog with every spelling variant and joins the hits. */
     suspend fun one(kind: Kind, query: String): List<Card> {
         val variants = queries(query)
         if (variants.isEmpty()) return emptyList()
-        return searchKind(kind, variants).getOrThrow()
+        val found = searchKind(kind, variants).getOrThrow()
+        if (kind != Kind.ANIME) return found
+        return merge(listOf(mergeAnime(query, found)))
     }
+
+    /** Adds SerienStream anime titles to the AniWorld hits, without duplicates. */
+    private suspend fun mergeAnime(query: String, aniworld: List<Card>): List<Card> =
+        try {
+            SeriesAnimeFilter.mergeAnimeSearch(query, aniworld)
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            aniworld
+        }
 
     private suspend fun searchKind(kind: Kind, variants: List<String>): Result<List<Card>> =
         coroutineScope {
@@ -130,13 +151,19 @@ object SearchLogic {
         if (needle.isEmpty()) return cards
         val wanted = TitleText.words(query)
         fun rank(card: Card): Int {
-            val key = titleKey(card.title)
+            val keys = ArrayList<String>()
+            val main = titleKey(card.title)
+            if (main.isNotEmpty()) keys.add(main)
+            for (alias in card.aliases) {
+                val key = titleKey(alias)
+                if (key.isNotEmpty()) keys.add(key)
+            }
             val titleWords = TitleText.words(card.title)
             return when {
-                key == needle -> 0
-                key.startsWith(needle) -> 1
+                keys.any { it == needle } -> 0
+                keys.any { it.startsWith(needle) } -> 1
                 titleWords.any { it == needle } -> 2
-                key.contains(needle) -> 3
+                keys.any { it.contains(needle) } -> 3
                 inOrder(titleWords, wanted) -> 4
                 else -> 5
             }

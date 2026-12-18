@@ -3,14 +3,13 @@ package de.nova.player.source
 import de.nova.player.core.Card
 import de.nova.player.core.Details
 import de.nova.player.core.Kind
+import de.nova.player.core.SourceId
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.TitleText
+import de.nova.player.metadata.ExternalIds
 import de.nova.player.metadata.MetadataMatcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -18,12 +17,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Hides series from SerienStream when the same work exists on AniWorld.
- *
- * Titles and search aliases are matched offline. When a match is ambiguous
- * (a removed year suffix, an alias or a different main title), the IMDb IDs
- * of both detail pages are compared: the same ID hides the series, a
- * different ID keeps it. Already cached IDs avoid extra requests.
+ * Keeps titles that SerienStream tags with the "Anime" genre out of the series
+ * results. In the anime search, those titles are searched too and compared
+ * with the AniWorld results, so AniWorld wins on duplicates.
  */
 internal object SeriesAnimeFilter {
     private const val TTL_MS = 30 * 60 * 1000L
@@ -31,116 +27,293 @@ internal object SeriesAnimeFilter {
     private const val IMDB_TTL_MS = 30 * 60 * 1000L
     private const val IMDB_MISS_TTL_MS = 60 * 1000L
     private const val MIN_ALIAS_KEY_LENGTH = 6
-    private const val MAX_VERIFY_PARALLEL = 4
-    private const val MAX_VERIFY_DEFAULT = 8
+    private const val MAX_ST_ANIME_RESULTS = 40
+    private const val MAX_IMDB_FETCH = 8
+    private const val MAX_RESOLVER_CALLS = 4
 
-    private data class AnimeIndex(
-        val urlsByKey: Map<String, List<String>>,
-        val mainKeyByUrl: Map<String, String>
+    private data class CatalogEntry(
+        val url: String,
+        val title: String,
+        val aliases: List<String>,
+        val keys: Set<String>
     )
 
-    private data class CachedImdb(val imdb: String?, val at: Long)
+    private data class CatalogIndex(
+        val keysByUrl: Map<String, Set<String>>,
+        val aliasesByUrl: Map<String, List<String>>,
+        val entries: List<CatalogEntry>
+    ) {
+        val urls: Set<String> get() = keysByUrl.keys
+    }
 
-    private val mutex = Mutex()
-    @Volatile private var index: AnimeIndex? = null
-    @Volatile private var loadedAt = 0L
-    @Volatile private var failedAt = 0L
+    private data class CachedImdb(val imdb: String?, val at: Long)
+    private data class CachedIds(val ids: ExternalIds?, val at: Long)
+
+    private val stMutex = Mutex()
+    private val awMutex = Mutex()
+    @Volatile private var stCatalog: CatalogIndex? = null
+    @Volatile private var stLoadedAt = 0L
+    @Volatile private var stFailedAt = 0L
+    @Volatile private var awCatalog: CatalogIndex? = null
+    @Volatile private var awLoadedAt = 0L
+    @Volatile private var awFailedAt = 0L
     private val imdbCache = ConcurrentHashMap<String, CachedImdb>()
+    private val resolvedCache = ConcurrentHashMap<String, CachedIds>()
+
+    /** Cached IMDb ID by URL from the local cache or metadata store; no request. */
+    @Volatile var cachedImdb: ((String) -> String?)? = null
+    @Volatile var saveDetails: ((Details) -> Unit)? = null
 
     /**
-     * Optional app lookups for already cached details. They never make a
-     * request and help with titles whose names differ completely.
+     * Full metadata resolver lookup, the same one the skip feature uses.
+     * It receives the kind, the source, the page URL and the title.
      */
-    @Volatile var cachedImdb: ((Kind, String) -> String?)? = null
-    @Volatile var knownAnimeImdb: (() -> Set<String>)? = null
-    @Volatile var saveDetails: ((Details) -> Unit)? = null
+    @Volatile var resolveIds: (suspend (Kind, SourceId, String, String) -> ExternalIds?)? = null
 
     fun titleKey(title: String): String =
         TitleText.key(TitleText.cleanTitle(title))
 
-    /** Loads the anime index; call parallel to the series page. */
+    /** Loads the SerienStream anime genre list; call parallel to the series page. */
     suspend fun prepare() {
-        animeIndex()
+        stIndex()
     }
 
-    private suspend fun animeIndex(): AnimeIndex {
+    /** All SerienStream title URLs with the site's "Anime" genre. */
+    suspend fun animeUrls(): Set<String> = stIndex().urls
+
+    private suspend fun stIndex(): CatalogIndex {
         val now = System.currentTimeMillis()
-        index?.let { current ->
-            if (now - loadedAt <= TTL_MS) return current
-            if (now - failedAt <= FAIL_TTL_MS) return current
+        stCatalog?.let { current ->
+            if (now - stLoadedAt <= TTL_MS) return current
+            if (now - stFailedAt <= FAIL_TTL_MS) return current
         }
-        if (index == null && now - failedAt <= FAIL_TTL_MS) {
-            return AnimeIndex(emptyMap(), emptyMap())
-        }
-        return mutex.withLock {
+        if (stCatalog == null && now - stFailedAt <= FAIL_TTL_MS) return emptyIndex()
+        return stMutex.withLock {
             val time = System.currentTimeMillis()
-            val current = index
+            val current = stCatalog
             if (current != null) {
-                if (time - loadedAt <= TTL_MS) return@withLock current
-                if (time - failedAt <= FAIL_TTL_MS) return@withLock current
-            } else if (time - failedAt <= FAIL_TTL_MS) {
-                return@withLock AnimeIndex(emptyMap(), emptyMap())
+                if (time - stLoadedAt <= TTL_MS) return@withLock current
+                if (time - stFailedAt <= FAIL_TTL_MS) return@withLock current
+            } else if (time - stFailedAt <= FAIL_TTL_MS) {
+                return@withLock emptyIndex()
             }
             try {
-                val catalog = AniworldSource().catalogTitles()
+                val catalog = SerienstreamSource().animeCatalogTitles()
                 val built = withContext(Dispatchers.Default) { buildIndex(catalog) }
-                if (built.urlsByKey.isEmpty()) {
-                    failedAt = time
-                    current ?: AnimeIndex(emptyMap(), emptyMap())
+                if (built.urls.isEmpty()) {
+                    stFailedAt = time
+                    current ?: emptyIndex()
                 } else {
-                    index = built
-                    loadedAt = time
-                    failedAt = 0L
+                    stCatalog = built
+                    stLoadedAt = time
+                    stFailedAt = 0L
                     built
                 }
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
-                failedAt = time
-                current ?: AnimeIndex(emptyMap(), emptyMap())
+                stFailedAt = time
+                current ?: emptyIndex()
             }
         }
     }
 
-    private fun buildIndex(catalog: AnimeCatalogTitles): AnimeIndex {
-        val urlsByKey = HashMap<String, MutableList<String>>()
-        val mainKeyByUrl = HashMap<String, String>()
-        for (entry in catalog.entries) {
-            val mainKey = titleKey(entry.title)
-            if (mainKey.isNotEmpty()) {
-                mainKeyByUrl[entry.url] = mainKey
-                val list = urlsByKey.getOrPut(mainKey) { ArrayList() }
-                if (entry.url !in list) list.add(entry.url)
+    private suspend fun awIndex(): CatalogIndex {
+        val now = System.currentTimeMillis()
+        awCatalog?.let { current ->
+            if (now - awLoadedAt <= TTL_MS) return current
+            if (now - awFailedAt <= FAIL_TTL_MS) return current
+        }
+        if (awCatalog == null && now - awFailedAt <= FAIL_TTL_MS) return emptyIndex()
+        return awMutex.withLock {
+            val time = System.currentTimeMillis()
+            val current = awCatalog
+            if (current != null) {
+                if (time - awLoadedAt <= TTL_MS) return@withLock current
+                if (time - awFailedAt <= FAIL_TTL_MS) return@withLock current
+            } else if (time - awFailedAt <= FAIL_TTL_MS) {
+                return@withLock emptyIndex()
             }
+            try {
+                val catalog = AniworldSource().catalogTitles()
+                val built = withContext(Dispatchers.Default) { buildIndex(catalog) }
+                if (built.urls.isEmpty()) {
+                    awFailedAt = time
+                    current ?: emptyIndex()
+                } else {
+                    awCatalog = built
+                    awLoadedAt = time
+                    awFailedAt = 0L
+                    built
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                awFailedAt = time
+                current ?: emptyIndex()
+            }
+        }
+    }
+
+    private fun emptyIndex(): CatalogIndex =
+        CatalogIndex(emptyMap(), emptyMap(), emptyList())
+
+    private fun buildIndex(catalog: AnimeCatalogTitles): CatalogIndex {
+        val keysByUrl = HashMap<String, Set<String>>()
+        val aliasesByUrl = HashMap<String, List<String>>()
+        val entries = ArrayList<CatalogEntry>()
+        for (entry in catalog.entries) {
+            val keys = LinkedHashSet<String>()
+            val mainKey = titleKey(entry.title)
+            if (mainKey.isNotEmpty()) keys.add(mainKey)
             for (alias in entry.aliases) {
                 val aliasKey = titleKey(alias)
-                if (aliasKey.length >= MIN_ALIAS_KEY_LENGTH) {
-                    val list = urlsByKey.getOrPut(aliasKey) { ArrayList() }
-                    if (entry.url !in list) list.add(entry.url)
-                }
+                if (aliasKey.length >= MIN_ALIAS_KEY_LENGTH) keys.add(aliasKey)
+            }
+            keysByUrl[entry.url] = keys
+            aliasesByUrl[entry.url] = entry.aliases
+            entries.add(CatalogEntry(entry.url, entry.title, entry.aliases, keys))
+        }
+        return CatalogIndex(keysByUrl, aliasesByUrl, entries)
+    }
+
+    /** Removes every SerienStream title that the site tags as anime. */
+    suspend fun filterCards(cards: List<Card>): List<Card> {
+        if (cards.isEmpty()) return cards
+        val urls = stIndex().urls
+        if (urls.isEmpty()) return cards
+        return cards.filterNot { it.url in urls }
+    }
+
+    /** Same filter for the Continue row. */
+    suspend fun filterProgress(entries: List<ProgressEntry>): List<ProgressEntry> {
+        if (entries.isEmpty()) return entries
+        val urls = stIndex().urls
+        if (urls.isEmpty()) return entries
+        return entries.filterNot { progressTitleUrl(it.url) in urls }
+    }
+
+    /** Progress URLs point to an episode; the title page URL identifies the title. */
+    private fun progressTitleUrl(url: String): String =
+        if (url.contains("/serie/")) Sources.byId(SourceId.SERIENSTREAM).titleUrl(url) else url
+
+    /**
+     * Adds matching SerienStream anime titles to the AniWorld results. A
+     * SerienStream title is dropped when it is the same work as an AniWorld
+     * result: same name or alias, same IMDb ID, or (in doubt) the same
+     * identity from the full metadata resolver.
+     */
+    suspend fun mergeAnimeSearch(query: String, aniworld: List<Card>): List<Card> {
+        val st = stIndex()
+        val aw = if (aniworld.isEmpty()) null else awIndex()
+        val annotated = if (aw == null) aniworld else withContext(Dispatchers.Default) {
+            aniworld.map { card ->
+                val aliases = aw.aliasesByUrl[card.url].orEmpty()
+                if (aliases.isEmpty()) card else card.copy(aliases = aliases)
             }
         }
-        return AnimeIndex(urlsByKey, mainKeyByUrl)
+        val needle = titleKey(query)
+        if (needle.isEmpty() || st.entries.isEmpty()) return annotated
+        val stMatches = withContext(Dispatchers.Default) {
+            st.entries
+                .filter { entry -> entry.keys.any { it.contains(needle) } }
+                .sortedWith(compareBy({ searchRank(it.keys, needle) }, { it.title.lowercase() }))
+                .take(MAX_ST_ANIME_RESULTS)
+        }
+        if (stMatches.isEmpty()) return annotated
+        val imdbBudget = AtomicInteger(MAX_IMDB_FETCH)
+        val resolverBudget = AtomicInteger(MAX_RESOLVER_CALLS)
+        val out = ArrayList<Card>(annotated)
+        for (entry in stMatches) {
+            val duplicate = aniworld.isNotEmpty() &&
+                isDuplicate(entry, aniworld, imdbBudget, resolverBudget)
+            if (!duplicate) {
+                out.add(
+                    Card(
+                        title = entry.title,
+                        url = entry.url,
+                        source = SourceId.SERIENSTREAM,
+                        kind = Kind.ANIME,
+                        aliases = entry.aliases
+                    )
+                )
+            }
+        }
+        return out
     }
 
-    private fun cachedImdbId(kind: Kind, url: String): String? {
-        val id = cachedImdb?.invoke(kind, url) ?: return null
-        return id.takeIf { MetadataMatcher.isValidImdb(it) }
+    private fun searchRank(keys: Set<String>, needle: String): Int = when {
+        keys.any { it == needle } -> 0
+        keys.any { it.startsWith(needle) } -> 1
+        else -> 2
     }
 
-    private suspend fun imdbFor(kind: Kind, url: String): String? {
-        val key = kind.name + "|" + url
+    private suspend fun isDuplicate(
+        stEntry: CatalogEntry,
+        aniworld: List<Card>,
+        imdbBudget: AtomicInteger,
+        resolverBudget: AtomicInteger
+    ): Boolean {
+        for (card in aniworld) {
+            val awTitleKey = titleKey(card.title)
+            if (awTitleKey.isNotEmpty() && awTitleKey in stEntry.keys) return true
+            if (card.aliases.any { titleKey(it) in stEntry.keys }) return true
+        }
+        val stImdb = imdbFor(SourceId.SERIENSTREAM, stEntry.url, imdbBudget)
+        if (stImdb != null) {
+            var allCompared = true
+            for (card in aniworld) {
+                val awImdb = imdbFor(SourceId.ANIWORLD, card.url, imdbBudget)
+                if (awImdb == null) {
+                    allCompared = false
+                    continue
+                }
+                if (awImdb == stImdb) return true
+            }
+            if (allCompared) return false
+        }
+        // Names and IMDb did not decide: ask the full metadata resolver.
+        val stIds = resolveFor(SourceId.SERIENSTREAM, stEntry.url, stEntry.title, resolverBudget)
+        if (stIds != null) {
+            var allCompared = true
+            for (card in aniworld) {
+                val awIds = resolveFor(SourceId.ANIWORLD, card.url, card.title, resolverBudget)
+                if (awIds == null) {
+                    allCompared = false
+                    continue
+                }
+                if (sameIdentity(stIds, awIds)) return true
+            }
+            if (allCompared) return false
+        }
+        return false
+    }
+
+    private fun hasIdentity(ids: ExternalIds?): Boolean =
+        ids != null && (ids.imdb != null || ids.tmdb != null || ids.mal != null || ids.tvdb != null)
+
+    private fun sameIdentity(a: ExternalIds, b: ExternalIds): Boolean {
+        if (a.imdb != null && b.imdb != null) return a.imdb == b.imdb
+        if (a.tmdb != null && b.tmdb != null) return a.tmdb == b.tmdb
+        if (a.mal != null && b.mal != null) return a.mal == b.mal
+        if (a.tvdb != null && b.tvdb != null) return a.tvdb == b.tvdb
+        return false
+    }
+
+    private suspend fun imdbFor(source: SourceId, url: String, budget: AtomicInteger): String? {
+        val key = source.name + "|" + url
         val now = System.currentTimeMillis()
         imdbCache[key]?.let { cached ->
             val ttl = if (cached.imdb == null) IMDB_MISS_TTL_MS else IMDB_TTL_MS
             if (now - cached.at <= ttl) return cached.imdb
         }
-        cachedImdbId(kind, url)?.let { id ->
+        cachedImdb?.invoke(url)?.takeIf { MetadataMatcher.isValidImdb(it) }?.let { id ->
             imdbCache[key] = CachedImdb(id, now)
             return id
         }
+        if (budget.decrementAndGet() < 0) return null
         return try {
-            val details = Sources.of(kind).details(url)
+            val details = Sources.byId(source).details(url)
             saveDetails?.invoke(details)
             val id = details.imdbId?.takeIf { MetadataMatcher.isValidImdb(it) }
             imdbCache[key] = CachedImdb(id, System.currentTimeMillis())
@@ -148,151 +321,46 @@ internal object SeriesAnimeFilter {
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
-            // A short miss cache avoids hammering a failing page on every view.
             imdbCache[key] = CachedImdb(null, System.currentTimeMillis())
             null
         }
     }
 
-    private suspend fun shouldHide(
-        title: String,
+    private suspend fun resolveFor(
+        source: SourceId,
         url: String,
-        urls: List<String>,
-        index: AnimeIndex,
-        knownAnime: Set<String>,
-        verifyImdb: Boolean,
+        title: String,
         budget: AtomicInteger
-    ): Boolean {
-        val rawKey = TitleText.key(title)
-        val cleanKey = titleKey(title)
-        val exact = rawKey == cleanKey && urls.any { index.mainKeyByUrl[it] == cleanKey }
-        val seriesKnown = cachedImdbId(Kind.SERIES, url)
-        if (seriesKnown != null) {
-            if (seriesKnown in knownAnime) return true
-            val animeKnown = urls.mapNotNull { cachedImdbId(Kind.ANIME, it) }
-            if (animeKnown.any { it == seriesKnown }) return true
-            if (animeKnown.isNotEmpty() && animeKnown.none { it == seriesKnown }) return false
-            if (exact) return true
+    ): ExternalIds? {
+        val key = source.name + "|" + url
+        val now = System.currentTimeMillis()
+        resolvedCache[key]?.let { cached ->
+            val ttl = if (hasIdentity(cached.ids)) IMDB_TTL_MS else IMDB_MISS_TTL_MS
+            if (now - cached.at <= ttl) return cached.ids
         }
-        if (exact || !verifyImdb) return true
-        if (budget.decrementAndGet() < 0) return true
-        val seriesImdb = imdbFor(Kind.SERIES, url) ?: return true
-        val animeImdb = urls.map { imdbFor(Kind.ANIME, it) }.filterNotNull()
-        if (animeImdb.isEmpty()) return true
-        return animeImdb.any { it == seriesImdb }
+        val resolver = resolveIds ?: return null
+        if (budget.decrementAndGet() < 0) return null
+        return try {
+            val ids = resolver(Kind.ANIME, source, url, title)
+            resolvedCache[key] = CachedIds(ids, System.currentTimeMillis())
+            ids
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            resolvedCache[key] = CachedIds(null, System.currentTimeMillis())
+            null
+        }
     }
 
-    /**
-     * Keeps series cards that have no matching anime work. Exact title
-     * matches hide without a request; ambiguous matches compare IMDb IDs.
-     * [maxVerify] limits detail requests per list.
-     */
-    suspend fun filterCards(
-        cards: List<Card>,
-        verifyImdb: Boolean = true,
-        maxVerify: Int = MAX_VERIFY_DEFAULT
-    ): List<Card> {
-        if (cards.isEmpty()) return cards
-        val index = animeIndex()
-        if (index.urlsByKey.isEmpty()) return cards
-        val knownAnime = withContext(Dispatchers.Default) {
-            knownAnimeImdb?.invoke().orEmpty()
-        }
-        val hidden = BooleanArray(cards.size)
-        val matches = ArrayList<Pair<Int, List<String>>>()
-        for (i in cards.indices) {
-            val card = cards[i]
-            val key = titleKey(card.title)
-            val urls = if (key.isNotEmpty()) index.urlsByKey[key].orEmpty() else emptyList()
-            if (urls.isNotEmpty()) {
-                matches.add(i to urls)
-            } else if (knownAnime.isNotEmpty()) {
-                val seriesImdb = cachedImdbId(Kind.SERIES, card.url)
-                if (seriesImdb != null && seriesImdb in knownAnime) hidden[i] = true
-            }
-        }
-        val budget = AtomicInteger(maxVerify)
-        for (chunk in matches.chunked(MAX_VERIFY_PARALLEL)) {
-            coroutineScope {
-                chunk.map { (i, urls) ->
-                    async {
-                        hidden[i] = withContext(Dispatchers.IO) {
-                            shouldHide(
-                                title = cards[i].title,
-                                url = cards[i].url,
-                                urls = urls,
-                                index = index,
-                                knownAnime = knownAnime,
-                                verifyImdb = verifyImdb,
-                                budget = budget
-                            )
-                        }
-                    }
-                }.awaitAll()
-            }
-        }
-        return cards.filterIndexed { i, _ -> !hidden[i] }
-    }
-
-    /** Same filter for the Continue row. */
-    suspend fun filterProgress(
-        entries: List<ProgressEntry>,
-        verifyImdb: Boolean = true,
-        maxVerify: Int = MAX_VERIFY_DEFAULT
-    ): List<ProgressEntry> {
-        if (entries.isEmpty()) return entries
-        val index = animeIndex()
-        if (index.urlsByKey.isEmpty()) return entries
-        val knownAnime = withContext(Dispatchers.Default) {
-            knownAnimeImdb?.invoke().orEmpty()
-        }
-        val hidden = BooleanArray(entries.size)
-        val matches = ArrayList<Pair<Int, List<String>>>()
-        for (i in entries.indices) {
-            val entry = entries[i]
-            val title = entry.showTitle.ifBlank { entry.title }
-            val key = titleKey(title)
-            val urls = if (key.isNotEmpty()) index.urlsByKey[key].orEmpty() else emptyList()
-            if (urls.isNotEmpty()) {
-                matches.add(i to urls)
-            } else if (knownAnime.isNotEmpty()) {
-                val seriesImdb = cachedImdbId(Kind.SERIES, progressTitleUrl(entry.url))
-                if (seriesImdb != null && seriesImdb in knownAnime) hidden[i] = true
-            }
-        }
-        val budget = AtomicInteger(maxVerify)
-        for (chunk in matches.chunked(MAX_VERIFY_PARALLEL)) {
-            coroutineScope {
-                chunk.map { (i, urls) ->
-                    async {
-                        val entry = entries[i]
-                        hidden[i] = withContext(Dispatchers.IO) {
-                            shouldHide(
-                                title = entry.showTitle.ifBlank { entry.title },
-                                url = progressTitleUrl(entry.url),
-                                urls = urls,
-                                index = index,
-                                knownAnime = knownAnime,
-                                verifyImdb = verifyImdb,
-                                budget = budget
-                            )
-                        }
-                    }
-                }.awaitAll()
-            }
-        }
-        return entries.filterIndexed { i, _ -> !hidden[i] }
-    }
-
-    /** Progress URLs point to an episode; the IMDb ID lives on the series page. */
-    private fun progressTitleUrl(url: String): String =
-        if (url.contains("/serie/")) Sources.of(Kind.SERIES).titleUrl(url) else url
-
-    /** Test seam: drops the cached title set and IMDb results. */
+    /** Test seam: drops the loaded catalogs and cached lookup results. */
     fun clear() {
-        index = null
-        loadedAt = 0L
-        failedAt = 0L
+        stCatalog = null
+        stLoadedAt = 0L
+        stFailedAt = 0L
+        awCatalog = null
+        awLoadedAt = 0L
+        awFailedAt = 0L
         imdbCache.clear()
+        resolvedCache.clear()
     }
 }

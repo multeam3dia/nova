@@ -57,7 +57,7 @@ class MetadataServiceTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val store = MetadataStore({ null }, {})
         val service = MetadataService(scope, store, { MetadataCorrections() },
-            { _, _ -> loads++; gate.await(); null }, { "" }, { null }, { _, _, _ -> error("nicht erreicht") })
+            { _, _, _ -> loads++; gate.await(); null }, { "" }, { null }, { _, _, _ -> error("nicht erreicht") })
         service.ensure(Kind.ANIME, "https://aniworld.to/anime/x/staffel-1/episode-1", "X")
         service.ensure(Kind.ANIME, "https://aniworld.to/anime/x/staffel-1/episode-2", "X")
         assertEquals(1, loads)
@@ -74,7 +74,7 @@ class MetadataServiceTest {
         store.put(rec)
         var called = 0
         val service = MetadataService(CoroutineScope(SupervisorJob()), store, { MetadataCorrections() },
-            { _, _ -> error("Details darf nicht laden") }, { "" }, { MdbListAuth.ApiKey("key") },
+            { _, _, _ -> error("Details darf nicht laden") }, { "" }, { MdbListAuth.ApiKey("key") },
             { _, _, _ -> called++; error("nicht erreicht") }, now = { 2000L })
         assertEquals(rec, service.resolve(Kind.ANIME, rec.key, "X"))
         assertEquals(0, called)
@@ -123,7 +123,7 @@ class MetadataServiceTest {
             extra = "174 Min."
         )
         val service = MetadataService(CoroutineScope(SupervisorJob()), store, { MetadataCorrections() },
-            { _, _ -> details }, { "" }, { null },
+            { _, _, _ -> details }, { "" }, { null },
             { _, _, corrections -> MetadataResolver(provider, null, corrections, store) },
             now = { 1000L })
         val rec = service.resolve(Kind.MOVIE, details.url, details.title)
@@ -157,7 +157,7 @@ class MetadataServiceTest {
             countries = listOf("Japan")
         )
         val service = MetadataService(CoroutineScope(SupervisorJob()), store, { MetadataCorrections() },
-            { _, _ -> details }, { "" }, { null },
+            { _, _, _ -> details }, { "" }, { null },
             { _, _, corrections -> MetadataResolver(provider, null, corrections, store) },
             now = { 1000L })
         val rec = service.resolve(Kind.MOVIE, details.url, details.title)
@@ -175,7 +175,7 @@ class MetadataServiceTest {
         var gotTmdb: MetadataProvider? = null
         var gotMdb: MetadataProvider? = null
         val service = MetadataService(CoroutineScope(SupervisorJob()), store, { MetadataCorrections() },
-            { _, _ -> null }, { "tmdb-token" }, { null },
+            { _, _, _ -> null }, { "tmdb-token" }, { null },
             { tmdb, mdb, corrections ->
                 gotTmdb = tmdb; gotMdb = mdb
                 MetadataResolver(ImdbSuggestionClient(), mdb, corrections, store, tmdb = tmdb)

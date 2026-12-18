@@ -934,6 +934,13 @@ Umschalten des Layouts an.
 - Serien: Bei Titel- oder Alias-Treffern vergleicht der Anime-Filter zusätzlich die IMDb-IDs von Serien- und Anime-Seite. Gleiche ID blendet weiter aus, unterschiedliche ID lässt das Werk stehen (z. B. „One Piece (2023)“). Exakte Titeltreffer blenden ohne Zusatzabfrage aus; gespeicherte IMDb-IDs aus Cache und Metadaten vermeiden weitere Abfragen.
 - Serien: AniWorld-Aliase aus dem ersten Suchfeld (Titel und Alias ohne Komma, z. B. „Kimetsu no Yaiba“) werden jetzt korrekt gelesen. Namen, die weder Titel noch Alias treffen, erkennt der Filter nur über bereits gespeicherte IMDb-IDs.
 
+## Stand 0.9.33 (18.12.2026)
+
+- Serien: Serienstream-Titel mit dem Genre „Anime“ werden immer aus den Serien-Ergebnissen entfernt (Suche, Beliebt, A–Z, Genre, Katalog und Weiterschauen). Die alte AniWorld-Vergleichslogik für Serien ist entfernt; die Genre-Liste von Serienstream wird einmal geladen und 30 Minuten im Speicher gehalten.
+- Anime-Suche: Die Suche (auch bei ausgewähltem Anime ohne „Alle Kategorien“) sucht zusätzlich Serienstream-Anime. Dubletten zu AniWorld werden über Name/Alias und vorhandene IMDb-IDs erkannt; bei Zweifeln entscheidet die Metadaten-Auflösung wie beim Skip-Feature. AniWorld steht bei Dubletten vorn.
+- Anime aus Serienstream: Titel, die nur Serienstream hat, erscheinen als Anime und werden in Detail, Player, Favoriten, Weiterschauen, Neue Folgen und Metadaten wie Anime behandelt. Alte Serien-Favoriten und -Fortschritte solcher Titel werden automatisch zu Anime verschoben.
+- Aufgeräumt: Alte Filterfelder und Helfer entfernt, Alias-Lesen vereinheitlicht und Quelle getrennt von der Kategorie geführt.
+
 ## Weitere eigene Ideen (17.12.2026)
 
 72. **Update im Hintergrund vorladen**

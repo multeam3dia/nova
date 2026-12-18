@@ -65,8 +65,13 @@ private val destinations = listOf(
     Destination(SETTINGS, "Einstellungen", Icons.Default.Settings)
 )
 
-private fun detailRoute(url: String, kind: String, poster: String? = null) =
-    "detail?url=${Uri.encode(url)}&kind=$kind&poster=${Uri.encode(poster.orEmpty())}"
+private fun detailRoute(
+    url: String,
+    kind: String,
+    poster: String? = null,
+    source: String = ""
+) = "detail?url=${Uri.encode(url)}&kind=$kind&poster=${Uri.encode(poster.orEmpty())}" +
+    "&source=${Uri.encode(source)}"
 
 private fun playerRoute(
     url: String,
@@ -75,10 +80,11 @@ private fun playerRoute(
     show: String,
     poster: String?,
     season: Int,
-    number: Int
+    number: Int,
+    source: String = ""
 ) = "player?url=${Uri.encode(url)}&kind=$kind&title=${Uri.encode(title)}" +
     "&show=${Uri.encode(show)}&poster=${Uri.encode(poster.orEmpty())}" +
-    "&season=$season&number=$number"
+    "&season=$season&number=$number&source=${Uri.encode(source)}"
 
 @Composable
 fun NovaRoot() {
@@ -235,7 +241,7 @@ private fun AppNavHost(
                 settings = app.settings,
                 library = library,
                 onOpen = { card ->
-                    nav.navigate(detailRoute(card.url, card.kind.name, card.poster))
+                    nav.navigate(detailRoute(card.url, card.kind.name, card.poster, card.source.name))
                 },
                 onPlayEpisode = { entry -> nav.navigate(playerRouteFrom(entry)) }
             )
@@ -244,7 +250,9 @@ private fun AppNavHost(
             LibraryScreen(
                 library = library,
                 newEntries = newEntries,
-                onOpenTitle = { url, kind -> nav.navigate(detailRoute(url, kind.name)) },
+                onOpenTitle = { url, kind, source ->
+                    nav.navigate(detailRoute(url, kind.name, source = source.name))
+                },
                 onPlayEpisode = { entry -> nav.navigate(playerRouteFrom(entry)) }
             )
         }
@@ -255,10 +263,11 @@ private fun AppNavHost(
                 metadata = app.metadata
             )
         }
-        composable("detail?url={url}&kind={kind}&poster={poster}") { entry ->
+        composable("detail?url={url}&kind={kind}&poster={poster}&source={source}") { entry ->
             DetailScreen(
                 url = entry.arguments?.getString("url").orEmpty(),
                 kindName = entry.arguments?.getString("kind").orEmpty(),
+                sourceName = entry.arguments?.getString("source").orEmpty(),
                 library = library,
                 settingsStore = app.settings,
                 cache = app.cache,
@@ -270,12 +279,13 @@ private fun AppNavHost(
         }
         composable(
             "player?url={url}&kind={kind}&title={title}&show={show}" +
-                "&poster={poster}&season={season}&number={number}"
+                "&poster={poster}&season={season}&number={number}&source={source}"
         ) { entry ->
             val args = entry.arguments
             PlayerScreen(
                 pageUrl = args?.getString("url").orEmpty(),
                 kindName = args?.getString("kind").orEmpty(),
+                sourceName = args?.getString("source").orEmpty(),
                 title = args?.getString("title").orEmpty(),
                 showTitle = args?.getString("show").orEmpty(),
                 poster = args?.getString("poster"),
@@ -313,7 +323,8 @@ private fun playerRoute(details: Details, episode: Episode): String = playerRout
     show = details.title,
     poster = details.poster,
     season = episode.season,
-    number = episode.number
+    number = episode.number,
+    source = details.source.name
 )
 
 /** Runs the new-episode check and logs an error, but never swallows cancellation. */
@@ -333,5 +344,6 @@ private fun playerRouteFrom(entry: ProgressEntry): String = playerRoute(
     show = entry.showTitle,
     poster = entry.poster,
     season = entry.season,
-    number = entry.number
+    number = entry.number,
+    source = entry.source
 )

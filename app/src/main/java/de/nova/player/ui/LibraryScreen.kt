@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import de.nova.player.core.Kind
+import de.nova.player.core.SourceId
 import de.nova.player.data.LibraryLogic
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.NewEpisodeInfo
@@ -55,7 +56,7 @@ import de.nova.player.source.Letters
 fun LibraryScreen(
     library: LibraryStore,
     newEntries: Map<String, NewEpisodeInfo> = emptyMap(),
-    onOpenTitle: (String, Kind) -> Unit,
+    onOpenTitle: (String, Kind, SourceId) -> Unit,
     onPlayEpisode: (ProgressEntry) -> Unit
 ) {
     val progress by library.progress.collectAsState()
@@ -124,7 +125,11 @@ fun LibraryScreen(
                             entry = entry,
                             info = newEntries[entry.url],
                             onClick = {
-                                onOpenTitle(entry.url, LibraryStore.kindOf(entry.kind))
+                                onOpenTitle(
+                                    entry.url,
+                                    LibraryStore.kindOf(entry.kind),
+                                    LibraryStore.sourceOf(entry.source)
+                                )
                             }
                         )
                     }
@@ -175,7 +180,11 @@ fun LibraryScreen(
                             onRestored = { restoreKey = null },
                             onClick = {
                                 val entryKind = LibraryStore.kindOf(entry.kind)
-                                onOpenTitle(entry.url, entryKind)
+                                onOpenTitle(
+                                    entry.url,
+                                    entryKind,
+                                    LibraryStore.sourceOf(entry.source)
+                                )
                             },
                             onRemove = {
                                 restoreKey = list.getOrNull(index + 1)?.url

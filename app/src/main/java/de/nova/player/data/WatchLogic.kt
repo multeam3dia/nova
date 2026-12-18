@@ -55,7 +55,7 @@ object WatchLogic {
     fun entriesFor(details: Details, progress: Map<String, ProgressEntry>): List<ProgressEntry> {
         val prefix = details.url.trimEnd('/') + "/"
         return progress.values
-            .filter { it.kind == details.kind.name }
+            .filter { it.kind == details.kind.name && it.source == details.source.name }
             .filter {
                 it.showTitle == details.title || it.url == details.url ||
                     it.url.startsWith(prefix)

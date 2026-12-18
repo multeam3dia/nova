@@ -20,16 +20,6 @@ import java.util.Locale
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
-/** One anime title with its link and search aliases. */
-internal data class AnimeCatalogEntry(
-    val url: String,
-    val title: String,
-    val aliases: List<String>
-)
-
-/** Raw titles and search aliases of the anime catalog. */
-internal data class AnimeCatalogTitles(val entries: List<AnimeCatalogEntry>)
-
 /** Anime and anime movies. */
 class AniworldSource : ContentSource {
     override val id = SourceId.ANIWORLD
@@ -84,8 +74,9 @@ class AniworldSource : ContentSource {
     }
 
     /**
-     * Raw titles and search aliases of all anime. The series filter normalizes
-     * them, so this source does not depend on search or metadata code.
+     * Raw titles and search aliases of all anime. The anime search uses them
+     * for the duplicate check and the relevance, so this source does not
+     * depend on search or metadata code.
      */
     internal suspend fun catalogTitles(): AnimeCatalogTitles = withContext(Dispatchers.Default) {
         val doc = Net.doc("$base/animes")
@@ -94,24 +85,7 @@ class AniworldSource : ContentSource {
             val link = item.selectFirst("a[href*=/anime/]") ?: continue
             val url = Net.absolute(base, link.attr("href"))?.let(::trim) ?: continue
             val title = link.text().trim()
-            val aliases = ArrayList<String>()
-            val raw = item.attr("data-search")
-            if (raw.isNotBlank()) {
-                for (alias in raw.split(',')) {
-                    val clean = alias.trim()
-                    if (clean.isNotEmpty()) aliases.add(clean)
-                }
-                // The first comma segment often holds "main title + primary
-                // alias" without a comma, e.g. "demon slayer: kimetsu no
-                // yaiba kimetsu no yaiba". Strip the title to keep the alias.
-                val first = raw.substringBefore(',').trim()
-                if (title.isNotEmpty() && first.startsWith(title, ignoreCase = true)) {
-                    val rest = first.substring(title.length).trim()
-                    if (rest.isNotEmpty() && !rest.equals(title, ignoreCase = true)) {
-                        aliases.add(rest)
-                    }
-                }
-            }
+            val aliases = Cards.searchAliases(item.attr("data-search"), title)
             entries.add(AnimeCatalogEntry(url, title, aliases))
         }
         if (entries.isEmpty()) {

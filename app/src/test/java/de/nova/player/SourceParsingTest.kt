@@ -48,6 +48,7 @@ class SourceParsingTest {
 
             url.contains("serienstream.to/suche") -> "st_search.html"
             url.contains("serienstream.to/beliebte-serien") -> "st_popular.html"
+            url.contains("serienstream.to/serien?by=genre") -> "st_genre_anime.html"
             url.contains("serienstream.to/serien") -> "st_catalog.html"
             url.contains("/episode-") -> "st_episode.html"
             url.contains("/staffel-") -> "st_season.html"

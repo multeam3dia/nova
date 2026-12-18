@@ -67,19 +67,6 @@ class ContentCache(
     @Synchronized
     fun savedDetailsAt(url: String): Long? = load().details[url]?.savedAt
 
-    /** IMDb IDs of all saved details of one catalog. */
-    @Synchronized
-    fun savedImdbIds(kind: Kind): Set<String> {
-        val out = HashSet<String>()
-        for (entry in load().details.values) {
-            val details = entry.details
-            if (details.kind != kind) continue
-            val imdb = details.imdbId
-            if (!imdb.isNullOrBlank()) out.add(imdb)
-        }
-        return out
-    }
-
     /** Episode list from the cache, or null when it is missing or too old. */
     @Synchronized
     fun episodes(seasonUrl: String, maxAgeMs: Long = TTL_MS): List<Episode>? {

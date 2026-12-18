@@ -35,7 +35,7 @@ class SerienstreamSource : ContentSource {
 
     private fun cards(doc: Element) = Cards.parse(doc, base, "/serie/", id, kind, ::trim)
 
-    // The anime index loads in parallel with the series page, so the first
+    // The anime genre list loads in parallel with the series page, so the first
     // series view waits for the slower of the two requests, not for both.
     private suspend fun filteredCards(url: String): List<Card> = coroutineScope {
         val doc = async { Net.doc(url) }
@@ -87,10 +87,44 @@ class SerienstreamSource : ContentSource {
                 if (withPoster.isNotEmpty()) withPoster
                 else Cards.textList(d, base, "/serie/", "li.series-item", id, kind)
             }
-            // The full list is not a screen; a detail request per title would
-            // be too many. Title matches hide, cached IMDb IDs can still keep.
-            SeriesAnimeFilter.filterCards(list, verifyImdb = false)
+            SeriesAnimeFilter.filterCards(list)
         }
+    }
+
+    /**
+     * Titles of the site's "Anime" genre. The full list is one page, grouped
+     * by genre, so one request returns all names and search aliases.
+     */
+    internal suspend fun animeCatalogTitles(): AnimeCatalogTitles = withContext(Dispatchers.Default) {
+        val doc = Net.doc("$base/serien?by=genre")
+        val entries = ArrayList<AnimeCatalogEntry>()
+        val heading = doc.select("h3").firstOrNull {
+            it.text().trim().equals("Anime", ignoreCase = true)
+        }
+        if (heading != null) {
+            var block = heading.parent()?.nextElementSibling()
+            if (block == null || block.select("li.series-item").isEmpty()) {
+                block = heading.nextElementSibling()
+            }
+            while (block != null && block.select("li.series-item").isEmpty()) {
+                block = block.nextElementSibling()
+            }
+            val items = block?.select("li.series-item") ?: emptyList()
+            for (item in items) {
+                val link = item.selectFirst("a[href*=/serie/]") ?: continue
+                val url = Net.absolute(base, link.attr("href"))?.let(::trim) ?: continue
+                val title = link.text().trim()
+                if (title.isEmpty()) continue
+                entries.add(
+                    AnimeCatalogEntry(
+                        url = url,
+                        title = title,
+                        aliases = Cards.searchAliases(item.attr("data-search"), title)
+                    )
+                )
+            }
+        }
+        AnimeCatalogTitles(entries)
     }
 
     override suspend fun byLetter(letter: String, page: Int): List<Card> {

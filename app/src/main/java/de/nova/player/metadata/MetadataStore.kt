@@ -51,20 +51,6 @@ class MetadataStore(
             ?: record.sourceImdb?.takeIf { MetadataMatcher.isValidImdb(it) }
     }
 
-    /** All valid IMDb IDs of saved titles of one catalog. */
-    @Synchronized
-    fun imdbIds(kind: Kind): Set<String> {
-        load()
-        val out = HashSet<String>()
-        for (record in records.values) {
-            if (record.kind != kind) continue
-            val imdb = record.ids.imdb?.takeIf { MetadataMatcher.isValidImdb(it) }
-                ?: record.sourceImdb?.takeIf { MetadataMatcher.isValidImdb(it) }
-            if (imdb != null) out.add(imdb)
-        }
-        return out
-    }
-
     /** Finds other entries of the same source with the same target IMDb/TMDB ID. */
     @Synchronized
     fun findCollisions(record: TitleMetadata): List<TitleMetadata> {

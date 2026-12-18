@@ -90,6 +90,7 @@ import de.nova.player.core.Episode
 import de.nova.player.core.Errors
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
+import de.nova.player.core.SourceId
 import de.nova.player.core.Stream
 import de.nova.player.data.Diagnose
 import de.nova.player.data.LibraryLogic
@@ -138,6 +139,7 @@ private sealed interface PlayState {
 fun PlayerScreen(
     pageUrl: String,
     kindName: String,
+    sourceName: String,
     title: String,
     showTitle: String,
     poster: String?,
@@ -153,6 +155,8 @@ fun PlayerScreen(
     val prefsState by app.settings.flow.collectAsState(initial = null)
     val prefs = prefsState ?: Settings()
     val kind = runCatching { Kind.valueOf(kindName) }.getOrDefault(Kind.ANIME)
+    val source = runCatching { SourceId.valueOf(sourceName) }.getOrNull()
+        ?.let { Sources.byId(it) } ?: Sources.of(kind)
     val scope = rememberCoroutineScope()
     var now by remember(pageUrl) { mutableStateOf(NowPlaying(pageUrl, title, season, number)) }
     var advancing by remember { mutableStateOf(false) }
@@ -227,7 +231,6 @@ fun PlayerScreen(
 
     LaunchedEffect(now.url, attempt) {
         state = PlayState.Loading
-        val source = Sources.of(kind)
         val settings = app.settings.flow.first()
         state = try {
             val hosters = source.hosters(now.url)
@@ -295,7 +298,7 @@ fun PlayerScreen(
             title = play.title,
             showTitle = showTitle,
             url = play.url,
-            source = Sources.of(kind).id.name,
+            source = source.id.name,
             kind = kind.name,
             poster = poster,
             season = play.season,
@@ -314,7 +317,7 @@ fun PlayerScreen(
             try {
                 val current = now
                 val next = followingEpisode(
-                    Sources.of(kind), current.url, current.season, current.number
+                    source, current.url, current.season, current.number
                 )
                 if (next != null) {
                     now = NowPlaying(next.url, next.title, next.season, next.number)
@@ -352,15 +355,15 @@ fun PlayerScreen(
         val knownDuration = durationMs
         skipStamps = try {
             withTimeoutOrNull(5_000) {
-                val meta = app.resolveMetadata(kind, now.url, showTitle)
+                val meta = app.resolveMetadata(kind, now.url, showTitle, source.id)
                 val query = SkipQuery(
-                    titleKey = Sources.of(kind).titleUrl(now.url),
+                    titleKey = source.titleUrl(now.url),
                     title = meta?.title ?: showTitle,
                     year = meta?.year,
                     kind = kind,
                     season = if (kind == Kind.MOVIE) null else now.season,
                     episode = now.number,
-                    absoluteEpisode = app.absoluteEpisode(kind, now.url, now.season, now.number),
+                    absoluteEpisode = app.absoluteEpisode(kind, now.url, now.season, now.number, source.id),
                     durationMs = knownDuration,
                     imdbId = meta?.ids?.imdb,
                     tmdbId = meta?.ids?.tmdb,
@@ -379,7 +382,6 @@ fun PlayerScreen(
     LaunchedEffect(now.url, playbackStarted, prefs.autoplayNextSeason) {
         if (!playbackStarted) return@LaunchedEffect
         try {
-            val source = Sources.of(kind)
             val next = nextEpisode(source, now.url, now.number)
             val nextSeason = if (next == null) nextSeasonEpisode(source, now.url, now.season) else null
             hasNextButtonEpisode = next != null || nextSeason != null
@@ -442,7 +444,7 @@ fun PlayerScreen(
                             if (!isPlaying) skipController.onPause()
                         },
                         onPlaybackStarted = {
-                            app.ensureMetadata(kind, active.url, showTitle)
+                            app.ensureMetadata(kind, active.url, showTitle, source.id)
                             playbackStarted = true
                         },
                         // The player view owns the keys of the remote, so it reports
@@ -491,7 +493,6 @@ fun PlayerScreen(
                                     val next = try {
                                         val settings = app.settings.flow.first()
                                         if (settings.autoplayNext) {
-                                            val source = Sources.of(kind)
                                             nextEpisode(source, active.url, active.number)
                                                 ?: if (settings.autoplayNextSeason) {
                                                     nextSeasonEpisode(source, active.url, active.season)

@@ -200,11 +200,11 @@ class NewEpisodesTest {
             watchlist = watchlist,
             cache = cache,
             store = store,
-            fetchDetails = { _, _ ->
+            fetchDetails = { _, _, _ ->
                 if (fail) error("Netz weg")
                 details(seasons, single)
             },
-            fetchEpisodes = { _, url ->
+            fetchEpisodes = { _, _, url ->
                 fetched += url
                 if (fail) error("Netz weg")
                 episodes[url].orEmpty()
@@ -307,8 +307,8 @@ class NewEpisodesTest {
             watchlist = emptyList(),
             cache = withSeries.cache,
             store = withSeries.store,
-            fetchDetails = { _, _ -> error("nicht nötig") },
-            fetchEpisodes = { _, _ -> error("nicht nötig") }
+            fetchDetails = { _, _, _ -> error("nicht nötig") },
+            fetchEpisodes = { _, _, _ -> error("nicht nötig") }
         )
         assertEquals(0, next)
         assertTrue(withSeries.store.forProfile("p").isEmpty())

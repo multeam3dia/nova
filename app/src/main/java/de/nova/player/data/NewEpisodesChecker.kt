@@ -4,6 +4,7 @@ import de.nova.player.core.Details
 import de.nova.player.core.Episode
 import de.nova.player.core.Kind
 import de.nova.player.core.Season
+import de.nova.player.core.SourceId
 
 /**
  * Compares the fresh details and episode lists of every watchlist title with
@@ -24,8 +25,8 @@ object NewEpisodesChecker {
         watchlist: Collection<WatchEntry>,
         cache: ContentCache,
         store: NewEpisodesStore,
-        fetchDetails: suspend (Kind, String) -> Details,
-        fetchEpisodes: suspend (Kind, String) -> List<Episode>
+        fetchDetails: suspend (Kind, SourceId, String) -> Details,
+        fetchEpisodes: suspend (Kind, SourceId, String) -> List<Episode>
     ): Int {
         store.prune(profile, watchlist.mapTo(HashSet()) { it.url })
         var changed = 0
@@ -33,9 +34,12 @@ object NewEpisodesChecker {
             val kind = LibraryStore.kindOf(entry.kind)
             // Films have no episodes, so there is nothing to check.
             if (kind == Kind.MOVIE) continue
+            val source = LibraryStore.sourceOf(entry.source)
             val savedDetails = cache.savedDetails(entry.url)
             val freshDetails = try {
-                fetchDetails(kind, entry.url)
+                fetchDetails(kind, source, entry.url).let { fetched ->
+                    if (fetched.kind == kind) fetched else fetched.copy(kind = kind)
+                }
             } catch (c: kotlinx.coroutines.CancellationException) {
                 throw c
             } catch (t: Throwable) {
@@ -51,7 +55,7 @@ object NewEpisodesChecker {
                 // First sight of this title: only save the lists as a base.
                 for (season in seasons) {
                     val episodes = try {
-                        fetchEpisodes(kind, season.url)
+                        fetchEpisodes(kind, source, season.url)
                     } catch (c: kotlinx.coroutines.CancellationException) {
                         throw c
                     } catch (t: Throwable) {
@@ -73,7 +77,7 @@ object NewEpisodesChecker {
                     season.url !in knownSeasons ||
                     cache.savedEpisodesOlderThan(season.url, OLD_SEASON_RECHECK_MS)
             }
-            val fetched = fetchAll(kind, toFetch, fetchEpisodes) ?: continue
+            val fetched = fetchAll(kind, source, toFetch, fetchEpisodes) ?: continue
             var newCount = 0
             var newSeasonNo: Int? = null
             val updates = ArrayList<Pair<Season, List<Episode>>>()
@@ -109,13 +113,14 @@ object NewEpisodesChecker {
     /** Reads every season, or null when one of them fails. */
     private suspend fun fetchAll(
         kind: Kind,
+        source: SourceId,
         seasons: List<Season>,
-        fetchEpisodes: suspend (Kind, String) -> List<Episode>
+        fetchEpisodes: suspend (Kind, SourceId, String) -> List<Episode>
     ): List<Pair<Season, List<Episode>>>? {
         val out = ArrayList<Pair<Season, List<Episode>>>()
         for (season in seasons) {
             val episodes = try {
-                fetchEpisodes(kind, season.url)
+                fetchEpisodes(kind, source, season.url)
             } catch (c: kotlinx.coroutines.CancellationException) {
                 throw c
             } catch (t: Throwable) {

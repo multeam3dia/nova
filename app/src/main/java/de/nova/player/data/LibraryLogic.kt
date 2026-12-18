@@ -2,6 +2,8 @@ package de.nova.player.data
 
 import de.nova.player.core.Episode
 import de.nova.player.core.Kind
+import de.nova.player.core.SourceId
+import de.nova.player.source.Sources
 import java.text.Collator
 import java.text.Normalizer
 import java.util.Locale
@@ -127,6 +129,39 @@ object LibraryLogic {
         list.values
             .groupingBy { LibraryStore.kindOf(it.kind) }
             .eachCount()
+
+    /** True when [url] belongs to a SerienStream title with the anime genre. */
+    fun isSerienstreamAnime(url: String, animeUrls: Set<String>): Boolean {
+        if (animeUrls.isEmpty()) return false
+        val titleUrl = if (url.contains("/serie/")) {
+            runCatching { Sources.byId(SourceId.SERIENSTREAM).titleUrl(url) }.getOrNull() ?: url
+        } else url
+        return titleUrl in animeUrls
+    }
+
+    /** Old SerienStream anime favorites that were stored as series move to anime. */
+    fun migrateWatchlistAnime(
+        entries: Collection<WatchEntry>,
+        animeUrls: Set<String>
+    ): List<WatchEntry> = entries
+        .filter {
+            it.source == SourceId.SERIENSTREAM.name &&
+                LibraryStore.kindOf(it.kind) == Kind.SERIES &&
+                isSerienstreamAnime(it.url, animeUrls)
+        }
+        .map { it.copy(kind = Kind.ANIME.name) }
+
+    /** Old SerienStream anime progress that was stored as series moves to anime. */
+    fun migrateProgressAnime(
+        entries: Collection<ProgressEntry>,
+        animeUrls: Set<String>
+    ): List<ProgressEntry> = entries
+        .filter {
+            it.source == SourceId.SERIENSTREAM.name &&
+                LibraryStore.kindOf(it.kind) == Kind.SERIES &&
+                isSerienstreamAnime(it.url, animeUrls)
+        }
+        .map { it.copy(kind = Kind.ANIME.name) }
 
     /** Episodes of a season that are not finished, in the order of the source. */
     fun unwatched(episodes: List<Episode>, progress: Map<String, ProgressEntry>): List<Episode> =

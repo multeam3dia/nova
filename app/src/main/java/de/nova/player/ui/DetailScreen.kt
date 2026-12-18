@@ -58,6 +58,7 @@ import de.nova.player.core.Details
 import de.nova.player.core.Episode
 import de.nova.player.core.Errors
 import de.nova.player.core.Kind
+import de.nova.player.core.SourceId
 import de.nova.player.data.ContentCache
 import de.nova.player.data.Diagnose
 import de.nova.player.data.LibraryLogic
@@ -76,6 +77,7 @@ import kotlinx.coroutines.launch
 fun DetailScreen(
     url: String,
     kindName: String,
+    sourceName: String,
     library: LibraryStore,
     settingsStore: SettingsStore,
     cache: ContentCache,
@@ -85,7 +87,9 @@ fun DetailScreen(
     onPlay: (Details, Episode) -> Unit
 ) {
     val kind = runCatching { Kind.valueOf(kindName) }.getOrDefault(Kind.ANIME)
-    val source = Sources.of(kind)
+    val source = runCatching { SourceId.valueOf(sourceName) }.getOrNull()
+        ?.let { Sources.byId(it) } ?: Sources.of(kind)
+    fun normalize(d: Details): Details = if (d.kind == kind) d else d.copy(kind = kind)
     var details by remember(url) { mutableStateOf<Load<Details>>(Load.Loading) }
     var episodes by remember(url) { mutableStateOf<Load<List<Episode>>>(Load.Idle) }
     // Null until the details are there, so the app never starts on "Filme".
@@ -115,12 +119,14 @@ fun DetailScreen(
     LaunchedEffect(url, attempt) {
         val cached = cache.details(url)
         if (cached != null) {
-            details = Load.Ok(cached)
+            val normalized = normalize(cached)
+            if (normalized != cached) cache.putDetails(url, normalized)
+            details = Load.Ok(normalized)
             return@LaunchedEffect
         }
         details = Load.Loading
         details = try {
-            val fetched = source.details(url)
+            val fetched = normalize(source.details(url))
             cache.putDetails(url, fetched)
             Load.Ok(fetched)
         } catch (c: kotlinx.coroutines.CancellationException) {

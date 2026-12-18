@@ -3,6 +3,7 @@ package de.nova.player.metadata
 import de.nova.player.core.Details
 import de.nova.player.core.Episode
 import de.nova.player.core.Kind
+import de.nova.player.core.SourceId
 import de.nova.player.source.Sources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -29,7 +30,7 @@ class MetadataService(
     private val scope: CoroutineScope,
     private val store: MetadataStore,
     private val corrections: () -> MetadataCorrections,
-    private val loadDetails: suspend (Kind, String) -> Details?,
+    private val loadDetails: suspend (Kind, SourceId, String) -> Details?,
     private val tmdbToken: suspend () -> String,
     private val mdbAuth: suspend () -> MdbListAuth?,
     private val newResolver: (MetadataProvider?, MetadataProvider?, MetadataCorrections) -> MetadataResolver,
@@ -38,9 +39,14 @@ class MetadataService(
 ) {
     private val running = HashSet<String>()
 
-    fun ensure(kind: Kind, pageUrl: String, title: String) {
+    fun ensure(
+        kind: Kind,
+        pageUrl: String,
+        title: String,
+        source: SourceId = Sources.of(kind).id
+    ) {
         val titleUrl = try {
-            Sources.of(kind).titleUrl(pageUrl)
+            Sources.byId(source).titleUrl(pageUrl)
         } catch (t: Throwable) {
             return
         }
@@ -49,7 +55,7 @@ class MetadataService(
         }
         scope.launch {
             try {
-                resolve(kind, titleUrl, title)
+                resolve(kind, titleUrl, title, source)
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
@@ -60,7 +66,17 @@ class MetadataService(
         }
     }
 
-    suspend fun resolve(kind: Kind, titleUrl: String, title: String): TitleMetadata? {
+    suspend fun resolve(
+        kind: Kind,
+        pageUrl: String,
+        title: String,
+        source: SourceId = Sources.of(kind).id
+    ): TitleMetadata? {
+        val titleUrl = try {
+            Sources.byId(source).titleUrl(pageUrl)
+        } catch (t: Throwable) {
+            pageUrl
+        }
         val token = try {
             tmdbToken()
         } catch (c: CancellationException) {
@@ -85,7 +101,7 @@ class MetadataService(
             return old
         }
         val details = try {
-            loadDetails(kind, titleUrl)
+            loadDetails(kind, source, titleUrl)
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
@@ -97,7 +113,7 @@ class MetadataService(
             title = details?.title?.takeIf { it.isNotBlank() } ?: title,
             year = MetadataMatcher.parseYear(details?.year),
             kind = kind,
-            source = Sources.of(kind).id,
+            source = source,
             sourceImdb = details?.imdbId,
             genres = details?.genres.orEmpty(),
             runtimeMinutes = parseRuntimeMinutes(details?.extra),

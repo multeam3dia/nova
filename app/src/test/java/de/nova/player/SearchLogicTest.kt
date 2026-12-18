@@ -5,13 +5,26 @@ import de.nova.player.core.Kind
 import de.nova.player.core.Net
 import de.nova.player.core.SourceId
 import de.nova.player.data.SearchLogic
+import de.nova.player.source.SeriesAnimeFilter
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 class SearchLogicTest {
+
+    @Before
+    fun setUp() {
+        SeriesAnimeFilter.clear()
+    }
+
+    @After
+    fun tearDown() {
+        SeriesAnimeFilter.clear()
+    }
 
     private fun card(title: String, url: String, kind: Kind) = Card(
         title = title,
@@ -191,6 +204,25 @@ class SearchLogicTest {
         assertTrue(SearchLogic.matches("Pokémon", "pokemon"))
         assertFalse(SearchLogic.matches("Dick & Doof", "Naruto"))
         assertTrue(SearchLogic.matches("Dick & Doof", " & "))
+    }
+
+    @Test
+    fun relevanceKeepsAniWorldCardMatchedByAlias() {
+        val aw = Card(
+            title = "A 30 Old's Health and Physical Education",
+            url = "https://aniworld.to/anime/a-30-olds-health-and-physical-education",
+            source = SourceId.ANIWORLD,
+            kind = Kind.ANIME,
+            aliases = listOf("30-sai no hoken taiiku")
+        )
+        val st = Card(
+            title = "30-sai made Doutei",
+            url = "https://serienstream.to/serie/30-sai-made-doutei",
+            source = SourceId.SERIENSTREAM,
+            kind = Kind.ANIME
+        )
+        val sorted = SearchLogic.relevance(listOf(aw, st), "30-sai")
+        assertEquals(setOf(aw.url, st.url), sorted.map { it.url }.toSet())
     }
 
     @Test

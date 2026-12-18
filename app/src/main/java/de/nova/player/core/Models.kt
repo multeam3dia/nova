@@ -21,7 +21,8 @@ data class Card(
     val poster: String? = null,
     val source: SourceId,
     val kind: Kind,
-    val note: String? = null
+    val note: String? = null,
+    val aliases: List<String> = emptyList()
 )
 
 @Serializable

@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.SystemClock
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
+import de.nova.player.core.SourceId
 import de.nova.player.data.ContentCache
 import de.nova.player.data.Diagnose
 import de.nova.player.data.LayoutMode
@@ -157,13 +158,10 @@ class NovaApp : Application() {
                 }
             }
         )
-        // Saved IMDb IDs help the series filter without extra requests.
-        SeriesAnimeFilter.cachedImdb = { _, url ->
+        // Saved IMDb IDs help the anime comparison without extra requests.
+        SeriesAnimeFilter.cachedImdb = { url ->
             cache.savedDetails(url)?.imdbId?.takeIf { MetadataMatcher.isValidImdb(it) }
-                ?: metadata.imdbId(url)
-        }
-        SeriesAnimeFilter.knownAnimeImdb = {
-            cache.savedImdbIds(Kind.ANIME) + metadata.imdbIds(Kind.ANIME)
+                ?: metadata.imdbId(url)?.takeIf { MetadataMatcher.isValidImdb(it) }
         }
         SeriesAnimeFilter.saveDetails = { details -> cache.putDetails(details.url, details) }
         val assetText = runCatching {
@@ -194,11 +192,12 @@ class NovaApp : Application() {
             scope = scope,
             store = metadata,
             corrections = { metadataCorrections },
-            loadDetails = { kind, titleUrl ->
+            loadDetails = { kind, source, titleUrl ->
                 val cached = cache.savedDetails(titleUrl)
                 if (cached == null || (kind != Kind.MOVIE && cached.imdbId == null)) {
                     try {
-                        val fresh = Sources.of(kind).details(titleUrl)
+                        val fetched = Sources.byId(source).details(titleUrl)
+                        val fresh = if (fetched.kind == kind) fetched else fetched.copy(kind = kind)
                         cache.putDetails(titleUrl, fresh)
                         fresh
                     } catch (c: CancellationException) {
@@ -227,6 +226,9 @@ class NovaApp : Application() {
                 )
             }
         )
+        SeriesAnimeFilter.resolveIds = { kind, source, url, title ->
+            quietly { metadataService.resolve(kind, url, title, source) }?.ids
+        }
         val skipFile = File(filesDir, "skip.json")
         val skipStore = SkipStore(
             read = {
@@ -470,17 +472,33 @@ class NovaApp : Application() {
     }
 
     /** Starts metadata lookup in the background when playback really begins. */
-    fun ensureMetadata(kind: Kind, pageUrl: String, title: String) {
-        metadataService.ensure(kind, pageUrl, title)
+    fun ensureMetadata(
+        kind: Kind,
+        pageUrl: String,
+        title: String,
+        source: SourceId = Sources.of(kind).id
+    ) {
+        metadataService.ensure(kind, pageUrl, title, source)
     }
 
-    suspend fun resolveMetadata(kind: Kind, pageUrl: String, title: String): TitleMetadata? =
-        metadataService.resolve(kind, Sources.of(kind).titleUrl(pageUrl), title)
+    suspend fun resolveMetadata(
+        kind: Kind,
+        pageUrl: String,
+        title: String,
+        source: SourceId = Sources.of(kind).id
+    ): TitleMetadata? = metadataService.resolve(kind, pageUrl, title, source)
 
     /** Absolute episode number across earlier seasons when cached episode lists exist. */
-    fun absoluteEpisode(kind: Kind, pageUrl: String, season: Int, number: Int): Int {
+    fun absoluteEpisode(
+        kind: Kind,
+        pageUrl: String,
+        season: Int,
+        number: Int,
+        source: SourceId = Sources.of(kind).id
+    ): Int {
         if (kind == Kind.MOVIE) return number
-        val titleUrl = runCatching { Sources.of(kind).titleUrl(pageUrl) }.getOrNull() ?: return number
+        val titleUrl = runCatching { Sources.byId(source).titleUrl(pageUrl) }.getOrNull()
+            ?: return number
         val details = cache.savedDetails(titleUrl) ?: return number
         var before = 0
         for (s in details.seasons) {
@@ -515,8 +533,12 @@ class NovaApp : Application() {
             watchlist = watchlist,
             cache = cache,
             store = newEpisodes,
-            fetchDetails = { kind: Kind, url: String -> Sources.of(kind).details(url) },
-            fetchEpisodes = { kind: Kind, url: String -> Sources.of(kind).episodes(url) }
+            fetchDetails = { _: Kind, source: SourceId, url: String ->
+                Sources.byId(source).details(url)
+            },
+            fetchEpisodes = { _: Kind, source: SourceId, url: String ->
+                Sources.byId(source).episodes(url)
+            }
         )
         newEpisodes.setLastCheckAt(profile, System.currentTimeMillis())
         changed

@@ -1,8 +1,12 @@
 package de.nova.player
 
+import de.nova.player.core.Card
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
+import de.nova.player.core.SourceId
 import de.nova.player.data.ProgressEntry
+import de.nova.player.data.SearchLogic
+import de.nova.player.metadata.ExternalIds
 import de.nova.player.source.SerienstreamSource
 import de.nova.player.source.SeriesAnimeFilter
 import kotlinx.coroutines.runBlocking
@@ -14,19 +18,15 @@ import org.junit.Before
 import org.junit.Test
 
 class SeriesAnimeFilterTest {
-    private var animeRequests = 0
-    private var detailRequests = 0
-    private var liveActionImdb: String? = "tt11737520"
+    private var stGenreRequests = 0
 
     @Before
     fun setUp() {
         SeriesAnimeFilter.clear()
         SeriesAnimeFilter.cachedImdb = null
-        SeriesAnimeFilter.knownAnimeImdb = null
         SeriesAnimeFilter.saveDetails = null
-        animeRequests = 0
-        detailRequests = 0
-        liveActionImdb = "tt11737520"
+        SeriesAnimeFilter.resolveIds = null
+        stGenreRequests = 0
         Net.transport = { url -> page(url) }
     }
 
@@ -34,8 +34,8 @@ class SeriesAnimeFilterTest {
     fun tearDown() {
         Net.transport = null
         SeriesAnimeFilter.cachedImdb = null
-        SeriesAnimeFilter.knownAnimeImdb = null
         SeriesAnimeFilter.saveDetails = null
+        SeriesAnimeFilter.resolveIds = null
         SeriesAnimeFilter.clear()
     }
 
@@ -47,46 +47,51 @@ class SeriesAnimeFilterTest {
         append("</body></html>")
     }
 
-    private fun page(url: String): String = when {
-        url.contains("aniworld.to/animes") -> {
-            animeRequests += 1
-            """
+    private fun stGenrePage(): String {
+        stGenreRequests += 1
+        return """
+            <div class="background-1"><h3>Action</h3></div>
             <ul class="series-list">
-              <li class="series-item" data-search="attack on titan, shingeki no kyojin">
-                <a href="/anime/attack-on-titan">Attack on Titan</a>
-              </li>
-              <li class="series-item" data-search="one piece">
-                <a href="/anime/one-piece">One Piece</a>
-              </li>
-              <li class="series-item" data-search="demon slayer: kimetsu no yaiba kimetsu no yaiba, 귀멸의칼날">
-                <a href="/anime/demon-slayer">Demon Slayer: Kimetsu no Yaiba</a>
-              </li>
-              <li class="series-item" data-search="ayaka">
-                <a href="/anime/ayaka">AYAKA (2023)</a>
-              </li>
+              <li class="series-item" data-search="dark dark"><a href="/serie/dark">Dark</a></li>
             </ul>
-            """.trimIndent()
-        }
-        url.contains("aniworld.to/anime/one-piece") -> {
-            detailRequests += 1
-            detail("tt0388629")
-        }
-        url.contains("aniworld.to/anime/demon-slayer") -> {
-            detailRequests += 1
-            detail("tt9335498")
-        }
-        url.contains("aniworld.to/anime/attack-on-titan") -> {
-            detailRequests += 1
-            detail("tt2560140")
-        }
-        url.contains("serienstream.to/serie/one-piece-2023") -> {
-            detailRequests += 1
-            detail(liveActionImdb)
-        }
-        url.contains("serienstream.to/serie/kimetsu-no-yaiba") -> {
-            detailRequests += 1
-            detail("tt9335498")
-        }
+            <div class="background-1"><h3>Anime</h3></div>
+            <ul class="series-list">
+              <li class="series-item" data-search="attack on titan attack on titan"><a href="/serie/attack-on-titan">Attack on Titan</a></li>
+              <li class="series-item" data-search="kimetsu no yaiba kimetsu no yaiba"><a href="/serie/kimetsu-no-yaiba">Kimetsu no Yaiba</a></li>
+              <li class="series-item" data-search="one-piece! one piece"><a href="/serie/one-piece">One-Piece!</a></li>
+              <li class="series-item" data-search="ayaka ayaka"><a href="/serie/ayaka">AYAKA</a></li>
+              <li class="series-item" data-search="30-sai no hoken taiiku 30 sai no hoken taiiku"><a href="/serie/30-sai-no-hoken-taiiku">30-sai no Hoken Taiiku</a></li>
+              <li class="series-item" data-search="30-sai made doutei dato mahoutsukai ni nareru rashii cherry magic"><a href="/serie/30-sai-made-doutei">30-sai made Doutei dato Mahoutsukai ni Nareru Rashii</a></li>
+              <li class="series-item" data-search="sorcery fight sorcery fight"><a href="/serie/sorcery-fight">Sorcery Fight</a></li>
+              <li class="series-item" data-search="some title some title"><a href="/serie/some-title">Some Title</a></li>
+              <li class="series-item" data-search="some other some other"><a href="/serie/some-other">Some Other</a></li>
+            </ul>
+            <div class="background-1"><h3>Drama</h3></div>
+            <ul class="series-list">
+              <li class="series-item" data-search="one piece (2023) one piece 2023"><a href="/serie/one-piece-2023">One Piece (2023)</a></li>
+            </ul>
+        """.trimIndent()
+    }
+
+    private fun awCatalog(): String = """
+        <ul class="series-list">
+          <li class="series-item" data-search="a 30 old's health and physical education 30-sai no hoken taiiku, a 30 old s health and physical education">
+            <a href="/anime/a-30-olds-health-and-physical-education">A 30 Old's Health and Physical Education</a>
+          </li>
+          <li class="series-item" data-search="jujutsu kaisen jujutsu kaisen">
+            <a href="/anime/jujutsu-kaisen">Jujutsu Kaisen</a>
+          </li>
+          <li class="series-item" data-search="different name different name">
+            <a href="/anime/different-name">Different Name</a>
+          </li>
+          <li class="series-item" data-search="attack on titan shingeki no kyojin">
+            <a href="/anime/attack-on-titan">Attack on Titan</a>
+          </li>
+        </ul>
+    """.trimIndent()
+
+    private fun page(url: String): String = when {
+        url.contains("serienstream.to/serien?by=genre") -> stGenrePage()
         url.contains("serienstream.to/suche") -> """
             <a href="/serie/attack-on-titan"><img alt="Attack on Titan" src="https://x/a.jpg"></a>
             <a href="/serie/dark"><img alt="Dark" src="https://x/d.jpg"></a>
@@ -94,10 +99,12 @@ class SeriesAnimeFilterTest {
             <a href="/serie/one-piece-2023"><img alt="One Piece (2023)" src="https://x/o2.jpg"></a>
             <a href="/serie/kimetsu-no-yaiba"><img alt="Kimetsu no Yaiba" src="https://x/k.jpg"></a>
             <a href="/serie/ayaka"><img alt="AYAKA" src="https://x/y.jpg"></a>
+            <a href="/serie/30-sai-no-hoken-taiiku"><img alt="30-sai no Hoken Taiiku" src="https://x/30.jpg"></a>
         """.trimIndent()
         url.contains("serienstream.to/genre/action") -> """
             <a href="/serie/attack-on-titan"><img alt="Attack on Titan" src="https://x/a.jpg"></a>
             <a href="/serie/dark"><img alt="Dark" src="https://x/d.jpg"></a>
+            <a href="/serie/30-sai-no-hoken-taiiku"><img alt="30-sai no Hoken Taiiku" src="https://x/30.jpg"></a>
         """.trimIndent()
         url.contains("serienstream.to/katalog/A") -> """
             <a href="/serie/attack-on-titan"><img alt="Attack on Titan" src="https://x/a.jpg"></a>
@@ -118,132 +125,67 @@ class SeriesAnimeFilterTest {
               <li class="series-item"><a href="/serie/one-piece-2023">One Piece (2023)</a></li>
             </ul>
         """.trimIndent()
+        url.contains("aniworld.to/animes") -> awCatalog()
+        url.contains("aniworld.to/suche") -> """
+            <a href="/anime/a-30-olds-health-and-physical-education">
+              <img alt="A 30 Old's Health and Physical Education" src="https://x/30aw.jpg">
+            </a>
+        """.trimIndent()
+        url.contains("aniworld.to/anime/a-30-olds-health-and-physical-education") ->
+            detail("tt3692292")
+        url.contains("aniworld.to/anime/different-name") -> detail("tt7777777")
+        url.contains("aniworld.to/anime/jujutsu-kaisen") -> detail(null)
+        url.contains("serienstream.to/serie/30-sai-no-hoken-taiiku") -> detail("tt3692292")
+        url.contains("serienstream.to/serie/some-title") -> detail("tt7777777")
+        url.contains("serienstream.to/serie/some-other") -> detail("tt8888888")
+        url.contains("serienstream.to/serie/sorcery-fight") -> detail(null)
         else -> ""
     }
 
     @Test
-    fun searchHidesAnimeTitlesButKeepsLiveActionRemake() = runBlocking {
-        val titles = SerienstreamSource().search("x").map { it.title }
-        assertTrue(titles.contains("Dark"))
-        assertTrue(titles.contains("One Piece (2023)"))
-        assertFalse(titles.contains("Attack on Titan"))
-        assertFalse(titles.contains("One-Piece!"))
-        assertFalse(titles.contains("Kimetsu no Yaiba"))
-        assertFalse(titles.contains("AYAKA"))
-    }
-
-    @Test
-    fun genreLetterCatalogAndPopularHideAnimeTitles() = runBlocking {
+    fun seriesViewsHideAllSerienstreamAnimeTitles() = runBlocking {
         val source = SerienstreamSource()
+        val search = source.search("x").map { it.title }
+        assertEquals(listOf("Dark", "One Piece (2023)"), search)
         assertEquals(listOf("Dark"), source.byGenre("action", 1).map { it.title })
         assertEquals(listOf("Dark"), source.byLetter("A", 1).map { it.title })
-        assertEquals(listOf("Dark"), source.catalog(1).map { it.title })
+        assertEquals(listOf("Dark", "One Piece (2023)"), source.catalog(1).map { it.title })
         val rows = source.popularRows()
         assertEquals(listOf("Dark"), rows.single().cards.map { it.title })
-        val page = source.popularPage(rows.single(), 2)
-        assertEquals(listOf("Dark"), page.map { it.title })
+        assertEquals(listOf("Dark"), source.popularPage(rows.single(), 2).map { it.title })
     }
 
     @Test
-    fun aliasesAndYearSuffixMatch() = runBlocking {
-        val hits = SerienstreamSource().search("x")
-        assertTrue(hits.none { it.title.contains("Kimetsu", ignoreCase = true) })
-        assertTrue(hits.none { it.title.contains("One", ignoreCase = true) && it.title != "One Piece (2023)" })
-        assertTrue(hits.none { it.title == "AYAKA" })
+    fun seriesSearchHidesAnimeButKeepsOtherResults() = runBlocking {
+        val titles = SerienstreamSource().search("30-sai").map { it.title }
+        assertFalse(titles.contains("30-sai no Hoken Taiiku"))
     }
 
     @Test
-    fun liveActionRemakeStaysWhenImdbDiffers() = runBlocking {
-        val source = SerienstreamSource()
-        val kept = source.search("x").map { it.title }
-        assertTrue(kept.contains("One Piece (2023)"))
-        assertTrue(detailRequests >= 2)
-        // A second view uses the IMDb cache and makes no new requests.
-        val before = detailRequests
-        source.search("x")
-        assertEquals(before, detailRequests)
-    }
-
-    @Test
-    fun missingImdbFallsBackToTitleMatch() = runBlocking {
-        liveActionImdb = null
-        val source = SerienstreamSource()
-        assertFalse(source.search("x").any { it.title == "One Piece (2023)" })
-    }
-
-    @Test
-    fun cachedImdbIdsAvoidDetailRequests() = runBlocking {
-        SeriesAnimeFilter.cachedImdb = { kind, url ->
-            when {
-                kind == Kind.SERIES && url.contains("/serie/one-piece-2023") -> "tt11737520"
-                kind == Kind.ANIME && url.contains("/anime/one-piece") -> "tt0388629"
-                kind == Kind.SERIES && url.contains("/serie/kimetsu-no-yaiba") -> "tt9335498"
-                kind == Kind.ANIME && url.contains("/anime/demon-slayer") -> "tt9335498"
-                else -> null
-            }
-        }
-        val source = SerienstreamSource()
-        val kept = source.search("x").map { it.title }
-        assertTrue(kept.contains("One Piece (2023)"))
-        assertEquals(0, detailRequests)
-    }
-
-    @Test
-    fun knownAnimeImdbHidesDifferentName() = runBlocking {
-        SeriesAnimeFilter.knownAnimeImdb = { setOf("tt9999999") }
-        SeriesAnimeFilter.cachedImdb = { kind, url ->
-            if (kind == Kind.SERIES && url.endsWith("/serie/dark")) "tt9999999" else null
-        }
-        val kept = SerienstreamSource().search("x").map { it.title }
-        assertFalse(kept.contains("Dark"))
-    }
-
-    @Test
-    fun realAnimeCatalogFindsDifferentNameByAlias() = runBlocking {
-        // Real catalog markup: the primary alias shares the first comma segment
-        // with the title ("... kimetsu no yaiba kimetsu no yaiba").
-        Net.transport = { url ->
-            when {
-                url.contains("aniworld.to/animes") ->
-                    javaClass.classLoader!!.getResource("fixtures/aniworld_catalog.html")!!.readText()
-                url.contains("serienstream.to/suche") ->
-                    """<a href="/serie/kimetsu-no-yaiba"><img alt="Kimetsu no Yaiba" src="https://x/k.jpg"></a>"""
-                url.contains("serienstream.to/serie/kimetsu-no-yaiba") -> detail("tt9335498")
-                url.contains("aniworld.to/anime/demon-slayer-kimetsu-no-yaiba") -> detail("tt9335498")
-                else -> page(url)
-            }
-        }
-        SeriesAnimeFilter.clear()
-        val hits = SerienstreamSource().search("x")
-        assertTrue(hits.isEmpty())
-    }
-
-    @Test
-    fun animeCatalogLoadsOnceForManyViews() = runBlocking {
+    fun genreListLoadsOnceForManyViews() = runBlocking {
         val source = SerienstreamSource()
         source.search("x")
         source.byGenre("action", 1)
         source.byLetter("A", 1)
-        assertEquals(1, animeRequests)
+        assertEquals(1, stGenreRequests)
     }
 
     @Test
-    fun failedAnimeCatalogLeavesSeriesVisibleAndIsNotRetriedAtOnce() = runBlocking {
-        SeriesAnimeFilter.clear()
+    fun failedGenreListLeavesSeriesVisibleAndIsNotRetriedAtOnce() = runBlocking {
         Net.transport = { url ->
-            if (url.contains("aniworld.to/animes")) {
-                animeRequests += 1
+            if (url.contains("serienstream.to/serien?by=genre")) {
+                stGenreRequests += 1
                 throw RuntimeException("offline")
             }
             page(url)
         }
         val source = SerienstreamSource()
-        val first = source.search("x")
-        val second = source.search("x")
-        assertTrue(first.any { it.title == "Attack on Titan" })
-        assertTrue(first.any { it.title == "Dark" })
-        assertTrue(second.any { it.title == "Attack on Titan" })
-        assertEquals(1, animeRequests)
+        val first = source.search("x").map { it.title }
+        val second = source.search("x").map { it.title }
+        assertTrue(first.contains("Attack on Titan"))
+        assertTrue(first.contains("Dark"))
+        assertTrue(second.contains("Attack on Titan"))
+        assertEquals(1, stGenreRequests)
     }
 
     @Test
@@ -251,7 +193,7 @@ class SeriesAnimeFilterTest {
         val entries = listOf(
             ProgressEntry(
                 "k1", "Folge 1", "Attack on Titan",
-                "https://serienstream.to/serie/attack-on-titan", "SERIENSTREAM", "SERIES"
+                "https://serienstream.to/serie/attack-on-titan/staffel-1/episode-1", "SERIENSTREAM", "SERIES"
             ),
             ProgressEntry(
                 "k2", "Folge 1", "One Piece (2023)",
@@ -266,5 +208,81 @@ class SeriesAnimeFilterTest {
             listOf("One Piece (2023)", "Dark"),
             SeriesAnimeFilter.filterProgress(entries).map { it.showTitle }
         )
+    }
+
+    @Test
+    fun animeSearchAddsSerienstreamOnlyAnime() = runBlocking {
+        val hits = SearchLogic.one(Kind.ANIME, "30-sai")
+        assertEquals(
+            listOf(
+                "A 30 Old's Health and Physical Education",
+                "30-sai made Doutei dato Mahoutsukai ni Nareru Rashii"
+            ),
+            hits.map { it.title }
+        )
+        val first = hits[0]
+        assertEquals(SourceId.ANIWORLD, first.source)
+        assertTrue(first.aliases.any { it.contains("30-sai", ignoreCase = true) })
+        val second = hits[1]
+        assertEquals(SourceId.SERIENSTREAM, second.source)
+        assertEquals(Kind.ANIME, second.kind)
+        assertEquals("https://serienstream.to/serie/30-sai-made-doutei", second.url)
+    }
+
+    @Test
+    fun imdbIdMatchHidesSerienstreamAnimeAndDifferentIdStays() = runBlocking {
+        val aw = listOf(
+            Card(
+                title = "Different Name",
+                url = "https://aniworld.to/anime/different-name",
+                source = SourceId.ANIWORLD,
+                kind = Kind.ANIME
+            )
+        )
+        val hits = SeriesAnimeFilter.mergeAnimeSearch("some", aw)
+        assertEquals(2, hits.size)
+        val st = hits.single { it.source == SourceId.SERIENSTREAM }
+        assertEquals("Some Other", st.title)
+        assertEquals(Kind.ANIME, st.kind)
+    }
+
+    @Test
+    fun resolverDecidesWhenNameAndImdbDoNotMatch() = runBlocking {
+        val aw = listOf(
+            Card(
+                title = "Jujutsu Kaisen",
+                url = "https://aniworld.to/anime/jujutsu-kaisen",
+                source = SourceId.ANIWORLD,
+                kind = Kind.ANIME
+            )
+        )
+        var resolverCalls = 0
+        SeriesAnimeFilter.resolveIds = { _, _, url, _ ->
+            resolverCalls += 1
+            when {
+                url.contains("/serie/sorcery-fight") || url.contains("/anime/jujutsu-kaisen") ->
+                    ExternalIds(tvdb = 12345)
+                else -> null
+            }
+        }
+        val same = SeriesAnimeFilter.mergeAnimeSearch("sorcery", aw)
+        assertEquals(listOf("Jujutsu Kaisen"), same.map { it.title })
+        assertTrue(resolverCalls >= 2)
+
+        SeriesAnimeFilter.clear()
+        SeriesAnimeFilter.resolveIds = { _, _, url, _ ->
+            when {
+                url.contains("/serie/sorcery-fight") -> ExternalIds(tvdb = 12345)
+                url.contains("/anime/jujutsu-kaisen") -> ExternalIds(tvdb = 99999)
+                else -> null
+            }
+        }
+        val different = SeriesAnimeFilter.mergeAnimeSearch("sorcery", aw)
+        assertEquals(
+            listOf("Jujutsu Kaisen", "Sorcery Fight"),
+            different.map { it.title }
+        )
+        assertEquals(SourceId.SERIENSTREAM, different[1].source)
+        assertEquals(Kind.ANIME, different[1].kind)
     }
 }
