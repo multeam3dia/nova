@@ -929,6 +929,11 @@ Umschalten des Layouts an.
 - Anime: Neues Genre „Deutscher Ton“ für Titel mit deutschem Ton. Es nutzt die „Ger“-Liste des Anime-Katalogs und lädt wie jedes andere Genre. Eine Prüfung jeder einzelnen Tonspur wäre zu langsam.
 - Serien: Titel, die es auch bei Anime gibt, werden in Beliebt, A–Z, Genre, Suche und Weiterschauen ausgeblendet. Die Anime-Titelliste wird beim ersten Öffnen einmal geladen und 30 Minuten im Speicher gehalten.
 
+## Stand 0.9.32 (18.12.2026)
+
+- Serien: Bei Titel- oder Alias-Treffern vergleicht der Anime-Filter zusätzlich die IMDb-IDs von Serien- und Anime-Seite. Gleiche ID blendet weiter aus, unterschiedliche ID lässt das Werk stehen (z. B. „One Piece (2023)“). Exakte Titeltreffer blenden ohne Zusatzabfrage aus; gespeicherte IMDb-IDs aus Cache und Metadaten vermeiden weitere Abfragen.
+- Serien: AniWorld-Aliase aus dem ersten Suchfeld (Titel und Alias ohne Komma, z. B. „Kimetsu no Yaiba“) werden jetzt korrekt gelesen. Namen, die weder Titel noch Alias treffen, erkennt der Filter nur über bereits gespeicherte IMDb-IDs.
+
 ## Weitere eigene Ideen (17.12.2026)
 
 72. **Update im Hintergrund vorladen**

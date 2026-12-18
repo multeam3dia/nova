@@ -20,8 +20,15 @@ import java.util.Locale
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
+/** One anime title with its link and search aliases. */
+internal data class AnimeCatalogEntry(
+    val url: String,
+    val title: String,
+    val aliases: List<String>
+)
+
 /** Raw titles and search aliases of the anime catalog. */
-internal data class AnimeCatalogTitles(val titles: List<String>, val aliases: List<String>)
+internal data class AnimeCatalogTitles(val entries: List<AnimeCatalogEntry>)
 
 /** Anime and anime movies. */
 class AniworldSource : ContentSource {
@@ -82,25 +89,37 @@ class AniworldSource : ContentSource {
      */
     internal suspend fun catalogTitles(): AnimeCatalogTitles = withContext(Dispatchers.Default) {
         val doc = Net.doc("$base/animes")
-        val titles = ArrayList<String>()
-        val aliases = ArrayList<String>()
+        val entries = ArrayList<AnimeCatalogEntry>()
         for (item in doc.select("li.series-item")) {
-            item.selectFirst("a[href*=/anime/]")?.text()?.trim()
-                ?.takeIf { it.isNotEmpty() }?.let { titles.add(it) }
+            val link = item.selectFirst("a[href*=/anime/]") ?: continue
+            val url = Net.absolute(base, link.attr("href"))?.let(::trim) ?: continue
+            val title = link.text().trim()
+            val aliases = ArrayList<String>()
             val raw = item.attr("data-search")
             if (raw.isNotBlank()) {
                 for (alias in raw.split(',')) {
                     val clean = alias.trim()
                     if (clean.isNotEmpty()) aliases.add(clean)
                 }
+                // The first comma segment often holds "main title + primary
+                // alias" without a comma, e.g. "demon slayer: kimetsu no
+                // yaiba kimetsu no yaiba". Strip the title to keep the alias.
+                val first = raw.substringBefore(',').trim()
+                if (title.isNotEmpty() && first.startsWith(title, ignoreCase = true)) {
+                    val rest = first.substring(title.length).trim()
+                    if (rest.isNotEmpty() && !rest.equals(title, ignoreCase = true)) {
+                        aliases.add(rest)
+                    }
+                }
             }
+            entries.add(AnimeCatalogEntry(url, title, aliases))
         }
-        if (titles.isEmpty()) {
+        if (entries.isEmpty()) {
             for (card in Cards.textList(doc, base, "/anime/", "li.series-item", id, kind)) {
-                titles.add(card.title)
+                entries.add(AnimeCatalogEntry(card.url, card.title, emptyList()))
             }
         }
-        AnimeCatalogTitles(titles, aliases)
+        AnimeCatalogTitles(entries)
     }
 
     override suspend fun genres(): List<Genre> {

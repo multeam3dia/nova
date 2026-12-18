@@ -35,16 +35,15 @@ class SerienstreamSource : ContentSource {
 
     private fun cards(doc: Element) = Cards.parse(doc, base, "/serie/", id, kind, ::trim)
 
-    // The anime title set loads in parallel with the series page, so the first
+    // The anime index loads in parallel with the series page, so the first
     // series view waits for the slower of the two requests, not for both.
     private suspend fun filteredCards(url: String): List<Card> = coroutineScope {
         val doc = async { Net.doc(url) }
-        val anime = async { SeriesAnimeFilter.animeTitleKeys() }
+        val ready = async { SeriesAnimeFilter.prepare() }
         val d = doc.await()
-        val keys = anime.await()
-        withContext(Dispatchers.Default) {
-            SeriesAnimeFilter.filter(cards(d), keys)
-        }
+        ready.await()
+        val list = withContext(Dispatchers.Default) { cards(d) }
+        SeriesAnimeFilter.filterCards(list)
     }
 
     override suspend fun popular(): List<Card> = filteredCards("$base/beliebte-serien")
@@ -63,12 +62,12 @@ class SerienstreamSource : ContentSource {
                 }
             }
         }
-        val anime = async { SeriesAnimeFilter.animeTitleKeys() }
-        val keys = anime.await()
+        val ready = async { SeriesAnimeFilter.prepare() }
         val loaded = rows.await()
-        withContext(Dispatchers.Default) {
-            loaded.map { row -> row.copy(cards = SeriesAnimeFilter.filter(row.cards, keys)) }
-        }
+        ready.await()
+        val all = loaded.flatMap { it.cards }
+        val kept = SeriesAnimeFilter.filterCards(all).mapTo(HashSet()) { it.url }
+        loaded.map { row -> row.copy(cards = row.cards.filter { it.url in kept }) }
     }
 
     override suspend fun popularPage(row: PopularRow, page: Int): List<Card> {
@@ -80,15 +79,17 @@ class SerienstreamSource : ContentSource {
         if (page > 1) return emptyList()
         return coroutineScope {
             val doc = async { Net.doc("$base/serien") }
-            val anime = async { SeriesAnimeFilter.animeTitleKeys() }
+            val ready = async { SeriesAnimeFilter.prepare() }
             val d = doc.await()
-            val keys = anime.await()
-            withContext(Dispatchers.Default) {
+            ready.await()
+            val list = withContext(Dispatchers.Default) {
                 val withPoster = cards(d)
-                val list = if (withPoster.isNotEmpty()) withPoster
+                if (withPoster.isNotEmpty()) withPoster
                 else Cards.textList(d, base, "/serie/", "li.series-item", id, kind)
-                SeriesAnimeFilter.filter(list, keys)
             }
+            // The full list is not a screen; a detail request per title would
+            // be too many. Title matches hide, cached IMDb IDs can still keep.
+            SeriesAnimeFilter.filterCards(list, verifyImdb = false)
         }
     }
 

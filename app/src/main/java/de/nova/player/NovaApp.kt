@@ -18,6 +18,7 @@ import de.nova.player.metadata.ImdbSuggestionClient
 import de.nova.player.metadata.MdbListAuth
 import de.nova.player.metadata.MdbListOAuth
 import de.nova.player.metadata.MetadataCorrections
+import de.nova.player.metadata.MetadataMatcher
 import de.nova.player.metadata.MetadataResolver
 import de.nova.player.metadata.MetadataService
 import de.nova.player.metadata.MetadataStore
@@ -29,6 +30,7 @@ import de.nova.player.skip.IntroDbProvider
 import de.nova.player.skip.SkipRepository
 import de.nova.player.skip.SkipStore
 import de.nova.player.skip.TheIntroDbProvider
+import de.nova.player.source.SeriesAnimeFilter
 import de.nova.player.source.Sources
 import de.nova.player.update.UpdateCheckResult
 import de.nova.player.update.UpdateDecision
@@ -155,6 +157,15 @@ class NovaApp : Application() {
                 }
             }
         )
+        // Saved IMDb IDs help the series filter without extra requests.
+        SeriesAnimeFilter.cachedImdb = { _, url ->
+            cache.savedDetails(url)?.imdbId?.takeIf { MetadataMatcher.isValidImdb(it) }
+                ?: metadata.imdbId(url)
+        }
+        SeriesAnimeFilter.knownAnimeImdb = {
+            cache.savedImdbIds(Kind.ANIME) + metadata.imdbIds(Kind.ANIME)
+        }
+        SeriesAnimeFilter.saveDetails = { details -> cache.putDetails(details.url, details) }
         val assetText = runCatching {
             assets.open("metadata/corrections.json").bufferedReader().use { it.readText() }
         }.getOrNull()

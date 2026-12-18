@@ -243,29 +243,26 @@ private fun ContinueSection(
     onPlay: (ProgressEntry) -> Unit
 ) {
     // Series hide anime titles everywhere, also in the local continue row.
-    // The row waits for the title set, so no anime entry flashes up first.
-    var animeKeys by remember(kind) {
-        mutableStateOf<Set<String>?>(if (kind == Kind.SERIES) null else emptySet())
+    // The row waits for the filter, so no anime entry flashes up first.
+    var entries by remember(kind) {
+        mutableStateOf<List<ProgressEntry>?>(
+            if (kind == Kind.SERIES) null else LibraryLogic.homeRow(progress, kind)
+        )
     }
-    LaunchedEffect(kind) {
-        if (kind == Kind.SERIES) {
-            animeKeys = try {
-                SeriesAnimeFilter.animeTitleKeys()
+    LaunchedEffect(kind, progress) {
+        val all = LibraryLogic.homeRow(progress, kind)
+        entries = if (kind == Kind.SERIES) {
+            try {
+                SeriesAnimeFilter.filterProgress(all)
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
-                emptySet()
+                all
             }
-        }
-    }
-    val entries = remember(progress, kind, animeKeys) {
-        val all = LibraryLogic.homeRow(progress, kind)
-        val keys = animeKeys
-        if (kind == Kind.SERIES) {
-            if (keys == null) emptyList() else SeriesAnimeFilter.filterProgress(all, keys)
         } else all
     }
-    if (entries.isEmpty()) return
+    val shown = entries ?: return
+    if (shown.isEmpty()) return
     Column(Modifier.fillMaxWidth()) {
         // A flat header and compact cards keep the row short. The poster grid
         // below needs the room, so the titles under the covers stay complete.
@@ -283,7 +280,7 @@ private fun ContinueSection(
         ) {
             // A key keeps a card in place when a new entry comes on top, so
             // the remote does not lose the focus on it.
-            items(entries, key = { it.key }) { entry ->
+            items(shown, key = { it.key }) { entry ->
                 ContinueCard(entry = entry, onClick = { onPlay(entry) })
             }
         }

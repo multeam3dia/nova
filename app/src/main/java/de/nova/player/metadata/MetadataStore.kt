@@ -1,5 +1,6 @@
 package de.nova.player.metadata
 
+import de.nova.player.core.Kind
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.encodeToString
@@ -35,12 +36,37 @@ class MetadataStore(
         write(json.encodeToString(StoreFile(records.values.toList(), reportMap.values.toList())))
     }
 
+    @Synchronized
     fun get(key: String): TitleMetadata? {
         load()
         return records[key]
     }
 
+    /** IMDb ID of a saved title, or null when it is missing. */
+    @Synchronized
+    fun imdbId(key: String): String? {
+        load()
+        val record = records[key] ?: return null
+        return record.ids.imdb?.takeIf { MetadataMatcher.isValidImdb(it) }
+            ?: record.sourceImdb?.takeIf { MetadataMatcher.isValidImdb(it) }
+    }
+
+    /** All valid IMDb IDs of saved titles of one catalog. */
+    @Synchronized
+    fun imdbIds(kind: Kind): Set<String> {
+        load()
+        val out = HashSet<String>()
+        for (record in records.values) {
+            if (record.kind != kind) continue
+            val imdb = record.ids.imdb?.takeIf { MetadataMatcher.isValidImdb(it) }
+                ?: record.sourceImdb?.takeIf { MetadataMatcher.isValidImdb(it) }
+            if (imdb != null) out.add(imdb)
+        }
+        return out
+    }
+
     /** Finds other entries of the same source with the same target IMDb/TMDB ID. */
+    @Synchronized
     fun findCollisions(record: TitleMetadata): List<TitleMetadata> {
         load()
         val target = record.collisionIds ?: record.ids
@@ -59,6 +85,7 @@ class MetadataStore(
         return a.tmdb != null && b.tmdb != null && a.tmdb == b.tmdb
     }
 
+    @Synchronized
     fun put(record: TitleMetadata) {
         load()
         records[record.key] = record
@@ -69,16 +96,19 @@ class MetadataStore(
         save()
     }
 
+    @Synchronized
     fun reports(): List<MetadataReport> {
         load()
         return reportMap.values.sortedByDescending { it.record.checkedAt }
     }
 
+    @Synchronized
     fun report(key: String): MetadataReport? {
         load()
         return reportMap[key]
     }
 
+    @Synchronized
     fun putReport(report: MetadataReport) {
         load()
         reportMap[report.record.key] = report
@@ -89,6 +119,7 @@ class MetadataStore(
         save()
     }
 
+    @Synchronized
     fun reportText(): String {
         load()
         return pretty.encodeToString(ListSerializer(MetadataReport.serializer()), reports())
