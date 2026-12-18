@@ -53,6 +53,47 @@ object Net {
     /** Test seam: a reader can answer server calls from saved pages. */
     var transport: (suspend (String) -> String)? = null
 
+    /** Test seam for API calls with headers and an optional form body. */
+    var apiTransport: (suspend (url: String, headers: Map<String, String>, form: Map<String, String>?) -> String)? = null
+
+    suspend fun apiText(url: String, headers: Map<String, String> = emptyMap()): String {
+        apiTransport?.let { return it(url, headers, null) }
+        return withContext(Dispatchers.IO) {
+            val b = Request.Builder()
+                .url(url)
+                .header("User-Agent", UA)
+                .header("Accept", "application/json")
+                .apply { headers.forEach { (k, v) -> header(k, v) } }
+                .build()
+            client.newCall(b).execute().use { resp ->
+                if (!resp.isSuccessful) throw HttpError(resp.code, url)
+                resp.body?.string().orEmpty()
+            }
+        }
+    }
+
+    suspend fun apiPostForm(
+        url: String,
+        fields: Map<String, String>,
+        headers: Map<String, String> = emptyMap()
+    ): String {
+        apiTransport?.let { return it(url, headers, fields) }
+        return withContext(Dispatchers.IO) {
+            val form = FormBody.Builder().apply { fields.forEach { (k, v) -> add(k, v) } }.build()
+            val b = Request.Builder()
+                .url(url)
+                .post(form)
+                .header("User-Agent", UA)
+                .header("Accept", "application/json")
+                .apply { headers.forEach { (k, v) -> header(k, v) } }
+                .build()
+            client.newCall(b).execute().use { resp ->
+                if (!resp.isSuccessful) throw HttpError(resp.code, url)
+                resp.body?.string().orEmpty()
+            }
+        }
+    }
+
     suspend fun text(url: String, referer: String? = null): String {
         transport?.let { return it(url) }
         return withContext(Dispatchers.IO) {

@@ -1,0 +1,38 @@
+package de.nova.player.metadata
+
+import de.nova.player.core.Kind
+import de.nova.player.core.Net
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.util.Locale
+
+class ImdbSuggestionClient : MetadataProvider {
+    override val origin = MetadataOrigin.IMDB
+
+    override suspend fun search(title: String, year: Int?, kind: Kind?): List<MetadataCandidate> {
+        val slug = title.trim().lowercase(Locale.ROOT).replace(Regex("""\s+"""), "_")
+        val url = "https://v3.sg.media-imdb.com/suggestion/titles/x/${enc(slug)}.json?includeVideos=0"
+        val root = runCatching { Net.json.parseToJsonElement(Net.text(url)).jsonObject }.getOrNull() ?: return emptyList()
+        val list = root["d"] as? JsonArray ?: return emptyList()
+        val out = ArrayList<MetadataCandidate>()
+        for (el in list) {
+            val obj = el as? JsonObject ?: continue
+            val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: continue
+            if (!MetadataMatcher.isValidImdb(id)) continue
+            val name = obj["l"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (name.isBlank()) continue
+            val type = when (obj["qid"]?.jsonPrimitive?.contentOrNull) {
+                "movie", "tvMovie", "short", "tvShort", "video" -> MediaType.MOVIE
+                "tvSeries", "tvMiniSeries" -> MediaType.SHOW
+                else -> continue
+            }
+            val y = obj["y"]?.jsonPrimitive?.intOrNull
+            out.add(MetadataCandidate(name, y, type, ExternalIds(imdb = id)))
+        }
+        return out
+    }
+}
