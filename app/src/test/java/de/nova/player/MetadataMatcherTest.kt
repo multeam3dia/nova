@@ -77,6 +77,17 @@ class MetadataMatcherTest {
     }
 
     @Test
+    fun structureMismatchSubtractsAfterCappingBaseScore() {
+        val r = MetadataMatcher.decide(
+            q(title = "Solo Leveling", year = 2024, kind = Kind.ANIME, imdb = null),
+            listOf(c(title = "Solo Levelng", year = 2024, type = MediaType.SHOW, imdb = "tt21209876", episodeCount = 6)),
+            episodeCount = 24
+        )
+        assertEquals(ConfidenceBand.MEDIUM, r.band)
+        assertTrue(r.evidence.contains("structure_mismatch"))
+    }
+
+    @Test
     fun strongStructureMismatchIsRecordedAsEvidence() {
         val r = MetadataMatcher.decide(
             q(title = "Dune", year = 2021, kind = Kind.ANIME, imdb = null),

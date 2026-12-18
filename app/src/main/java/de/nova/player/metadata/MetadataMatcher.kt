@@ -92,7 +92,13 @@ object MetadataMatcher {
                 }
             }
             val raw = titleScore + yearBonus + structureBonus
-            Scored(candidate, titleScore, yearBonus, nearYear, structureMatch, structureMismatch, raw, min(1.0, raw))
+            val base = min(1.0, titleScore + yearBonus)
+            val score = when {
+                structureMatch -> min(1.0, titleScore + yearBonus + structureBonus)
+                structureMismatch -> base + structureBonus
+                else -> base
+            }
+            Scored(candidate, titleScore, yearBonus, nearYear, structureMatch, structureMismatch, raw, score)
         }.sortedByDescending { it.raw }
 
         val best = scored.first()

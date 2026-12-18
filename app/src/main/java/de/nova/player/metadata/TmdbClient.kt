@@ -42,7 +42,7 @@ class TmdbClient(private val token: String) : MetadataProvider {
             }
         }
         val out = ArrayList<MetadataCandidate>()
-        for (c in found.values.take(10)) {
+        for (c in found.values.take(5)) {
             enrich(c)?.let { out.add(it) }
         }
         return out

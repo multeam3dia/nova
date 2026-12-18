@@ -344,29 +344,25 @@ fun PlayerScreen(
 
     LaunchedEffect(now.url, playbackStarted, durationMs > 0) {
         if (!playbackStarted || durationMs <= 0L) return@LaunchedEffect
-        val meta = try {
-            withTimeoutOrNull(5_000) { app.resolveMetadata(kind, now.url, showTitle) }
-        } catch (c: CancellationException) {
-            throw c
-        } catch (t: Throwable) {
-            Diagnose.record("Metadaten", t)
-            null
-        }
-        val query = SkipQuery(
-            titleKey = Sources.of(kind).titleUrl(now.url),
-            title = meta?.title ?: showTitle,
-            year = meta?.year,
-            kind = kind,
-            season = if (kind == Kind.MOVIE) null else now.season,
-            episode = now.number,
-            absoluteEpisode = app.absoluteEpisode(kind, now.url, now.season, now.number),
-            durationMs = durationMs,
-            imdbId = meta?.ids?.imdb,
-            tmdbId = meta?.ids?.tmdb,
-            malId = meta?.ids?.mal
-        )
+        val knownDuration = durationMs
         skipStamps = try {
-            app.skipRepository.load(query).stamps
+            withTimeoutOrNull(5_000) {
+                val meta = app.resolveMetadata(kind, now.url, showTitle)
+                val query = SkipQuery(
+                    titleKey = Sources.of(kind).titleUrl(now.url),
+                    title = meta?.title ?: showTitle,
+                    year = meta?.year,
+                    kind = kind,
+                    season = if (kind == Kind.MOVIE) null else now.season,
+                    episode = now.number,
+                    absoluteEpisode = app.absoluteEpisode(kind, now.url, now.season, now.number),
+                    durationMs = knownDuration,
+                    imdbId = meta?.ids?.imdb,
+                    tmdbId = meta?.ids?.tmdb,
+                    malId = meta?.ids?.mal
+                )
+                app.skipRepository.load(query).stamps
+            } ?: emptyList()
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {

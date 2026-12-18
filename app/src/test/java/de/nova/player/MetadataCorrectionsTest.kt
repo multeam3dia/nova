@@ -25,6 +25,7 @@ class MetadataCorrectionsTest {
     fun correctionsParseRejectsBrokenData() {
         assertNull(MetadataCorrections.parse("{ kaputt"))
         assertNull(MetadataCorrections.parse("""{"format":2,"titles":[]}"""))
+        assertNull(MetadataCorrections.parse("""{"format":1,"titles":{}}"""))
         assertTrue(MetadataCorrections.load("kein json", null).get("a") == null)
     }
 }

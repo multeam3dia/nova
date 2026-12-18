@@ -22,7 +22,9 @@ class MetadataCorrections(
             val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return null
             val format = root["format"]?.jsonPrimitive?.intOrNull ?: return null
             if (format != FORMAT) return null
-            val titles = root["titles"] as? JsonArray ?: return MetadataCorrections()
+            val titlesEl = root["titles"]
+            if (titlesEl == null) return MetadataCorrections()
+            val titles = titlesEl as? JsonArray ?: return null
             val map = LinkedHashMap<String, MetadataCorrection>()
             for (el in titles) {
                 val obj = el as? JsonObject ?: continue

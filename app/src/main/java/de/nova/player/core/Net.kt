@@ -1,8 +1,11 @@
 package de.nova.player.core
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -10,11 +13,15 @@ import okhttp3.JavaNetCookieJar
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import java.io.IOException
 import java.net.CookieManager
 import java.net.CookiePolicy
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * All network access goes through here. The sites answer plain HTTP requests, so
@@ -50,6 +57,34 @@ object Net {
             .apply { if (referer != null) header("Referer", referer) }
             .build()
 
+    private data class HttpResult(val url: String, val body: String)
+
+    /** Runs one OkHttp call and cancels it when the coroutine is cancelled. */
+    private suspend fun execute(request: Request): HttpResult = suspendCancellableCoroutine { cont ->
+        val call = client.newCall(request)
+        cont.invokeOnCancellation { runCatching { call.cancel() } }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    response.use { resp ->
+                        if (!resp.isSuccessful) {
+                            if (cont.isActive) cont.resumeWithException(HttpError(resp.code, request.url.toString()))
+                            return
+                        }
+                        val body = resp.body?.string().orEmpty()
+                        if (cont.isActive) cont.resume(HttpResult(resp.request.url.toString(), body))
+                    }
+                } catch (t: Throwable) {
+                    if (cont.isActive) cont.resumeWithException(t)
+                }
+            }
+        })
+    }
+
     /** Test seam: a reader can answer server calls from saved pages. */
     var transport: (suspend (String) -> String)? = null
 
@@ -61,18 +96,13 @@ object Net {
 
     suspend fun apiText(url: String, headers: Map<String, String> = emptyMap()): String {
         apiTransport?.let { return it(url, headers, null) }
-        return withContext(Dispatchers.IO) {
-            val b = Request.Builder()
-                .url(url)
-                .header("User-Agent", UA)
-                .header("Accept", "application/json")
-                .apply { headers.forEach { (k, v) -> header(k, v) } }
-                .build()
-            client.newCall(b).execute().use { resp ->
-                if (!resp.isSuccessful) throw HttpError(resp.code, url)
-                resp.body?.string().orEmpty()
-            }
-        }
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", UA)
+            .header("Accept", "application/json")
+            .apply { headers.forEach { (k, v) -> header(k, v) } }
+            .build()
+        return execute(request).body
     }
 
     suspend fun apiPostJson(
@@ -81,20 +111,15 @@ object Net {
         headers: Map<String, String> = emptyMap()
     ): String {
         jsonTransport?.let { return it(url, headers, json) }
-        return withContext(Dispatchers.IO) {
-            val b = Request.Builder()
-                .url(url)
-                .post(json.toRequestBody("application/json".toMediaType()))
-                .header("User-Agent", UA)
-                .header("Accept", "application/json")
-                .header("Content-Type", "application/json")
-                .apply { headers.forEach { (k, v) -> header(k, v) } }
-                .build()
-            client.newCall(b).execute().use { resp ->
-                if (!resp.isSuccessful) throw HttpError(resp.code, url)
-                resp.body?.string().orEmpty()
-            }
-        }
+        val request = Request.Builder()
+            .url(url)
+            .post(json.toRequestBody("application/json".toMediaType()))
+            .header("User-Agent", UA)
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/json")
+            .apply { headers.forEach { (k, v) -> header(k, v) } }
+            .build()
+        return execute(request).body
     }
 
     suspend fun apiPostForm(
@@ -103,30 +128,20 @@ object Net {
         headers: Map<String, String> = emptyMap()
     ): String {
         apiTransport?.let { return it(url, headers, fields) }
-        return withContext(Dispatchers.IO) {
-            val form = FormBody.Builder().apply { fields.forEach { (k, v) -> add(k, v) } }.build()
-            val b = Request.Builder()
-                .url(url)
-                .post(form)
-                .header("User-Agent", UA)
-                .header("Accept", "application/json")
-                .apply { headers.forEach { (k, v) -> header(k, v) } }
-                .build()
-            client.newCall(b).execute().use { resp ->
-                if (!resp.isSuccessful) throw HttpError(resp.code, url)
-                resp.body?.string().orEmpty()
-            }
-        }
+        val form = FormBody.Builder().apply { fields.forEach { (k, v) -> add(k, v) } }.build()
+        val request = Request.Builder()
+            .url(url)
+            .post(form)
+            .header("User-Agent", UA)
+            .header("Accept", "application/json")
+            .apply { headers.forEach { (k, v) -> header(k, v) } }
+            .build()
+        return execute(request).body
     }
 
     suspend fun text(url: String, referer: String? = null): String {
         transport?.let { return it(url) }
-        return withContext(Dispatchers.IO) {
-            client.newCall(request(url, referer)).execute().use { resp ->
-                if (!resp.isSuccessful) throw HttpError(resp.code, url)
-                resp.body?.string().orEmpty()
-            }
-        }
+        return execute(request(url, referer)).body
     }
 
     suspend fun doc(url: String, referer: String? = null): Document =
@@ -135,12 +150,8 @@ object Net {
     /** Follows the response chain and reports the final URL, which hosters rely on. */
     suspend fun follow(url: String, referer: String? = null): Pair<String, String> {
         transport?.let { return url to it(url) }
-        return withContext(Dispatchers.IO) {
-            client.newCall(request(url, referer)).execute().use { resp ->
-                if (!resp.isSuccessful) throw HttpError(resp.code, url)
-                resp.request.url.toString() to resp.body?.string().orEmpty()
-            }
-        }
+        val result = execute(request(url, referer))
+        return result.url to result.body
     }
 
     suspend fun postJson(
@@ -151,41 +162,32 @@ object Net {
         xhr: Boolean = true
     ): String {
         transport?.let { return it(url) }
-        return withContext(Dispatchers.IO) {
-            val b = Request.Builder()
-                .url(url)
-                .post(body.toRequestBody("application/json".toMediaType()))
-                .header("User-Agent", UA)
-                .header("Accept", "application/json, text/plain, */*")
-                .header("Content-Type", "application/json")
-                .header("Accept-Language", "de-DE,de;q=0.9")
-                .apply {
-                    if (referer != null) header("Referer", referer)
-                    if (csrf != null) header("X-CSRF-TOKEN", csrf)
-                    if (xhr) header("X-Requested-With", "XMLHttpRequest")
-                }
-                .build()
-            client.newCall(b).execute().use { resp ->
-                if (!resp.isSuccessful) throw HttpError(resp.code, url)
-                resp.body?.string().orEmpty()
+        val request = Request.Builder()
+            .url(url)
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .header("User-Agent", UA)
+            .header("Accept", "application/json, text/plain, */*")
+            .header("Content-Type", "application/json")
+            .header("Accept-Language", "de-DE,de;q=0.9")
+            .apply {
+                if (referer != null) header("Referer", referer)
+                if (csrf != null) header("X-CSRF-TOKEN", csrf)
+                if (xhr) header("X-Requested-With", "XMLHttpRequest")
             }
-        }
+            .build()
+        return execute(request).body
     }
 
-    suspend fun postForm(url: String, fields: Map<String, String>, referer: String?): String =
-        withContext(Dispatchers.IO) {
-            val form = FormBody.Builder().apply { fields.forEach { (k, v) -> add(k, v) } }.build()
-            val b = Request.Builder()
-                .url(url)
-                .post(form)
-                .header("User-Agent", UA)
-                .header("Referer", referer ?: url)
-                .build()
-            client.newCall(b).execute().use { resp ->
-                if (!resp.isSuccessful) throw HttpError(resp.code, url)
-                resp.body?.string().orEmpty()
-            }
-        }
+    suspend fun postForm(url: String, fields: Map<String, String>, referer: String?): String {
+        val form = FormBody.Builder().apply { fields.forEach { (k, v) -> add(k, v) } }.build()
+        val request = Request.Builder()
+            .url(url)
+            .post(form)
+            .header("User-Agent", UA)
+            .header("Referer", referer ?: url)
+            .build()
+        return execute(request).body
+    }
 
     fun absolute(base: String, href: String?): String? {
         if (href.isNullOrBlank()) return null

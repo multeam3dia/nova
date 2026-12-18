@@ -472,7 +472,9 @@ class NovaApp : Application() {
         var before = 0
         for (s in details.seasons) {
             val n = s.number ?: continue
-            if (n < season) before += cache.episodes(s.url)?.size ?: 0
+            if (n < season) {
+                before += cache.episodes(s.url)?.size ?: cache.savedEpisodes(s.url)?.size ?: 0
+            }
         }
         return before + number
     }

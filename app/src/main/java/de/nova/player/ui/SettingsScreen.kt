@@ -606,11 +606,13 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
         )
-    } else {
+    }
+    if (BuildConfig.MDBLIST_CLIENT_ID.isNotBlank() || settings.mdbListAccessToken.isNotBlank()) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (BuildConfig.MDBLIST_CLIENT_ID.isNotBlank()) {
             FilledTonalButton(
                 onClick = {
                     if (!oauthBusy) {
@@ -666,13 +668,14 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
             ) {
                 Text("Mit MDBList anmelden", maxLines = 1, softWrap = false)
             }
+            }
             if (settings.mdbListAccessToken.isNotBlank()) {
                 FilledTonalButton(
                     onClick = {
                         scope.launch {
                             val token = settings.mdbListAccessToken
                             store.clearMdbListTokens()
-                            if (token.isNotBlank()) {
+                            if (token.isNotBlank() && BuildConfig.MDBLIST_CLIENT_ID.isNotBlank()) {
                                 try {
                                     MdbListOAuth(BuildConfig.MDBLIST_CLIENT_ID).revoke(token)
                                 } catch (c: CancellationException) {

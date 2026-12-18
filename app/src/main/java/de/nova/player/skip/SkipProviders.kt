@@ -9,7 +9,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -137,10 +136,14 @@ class AnimeSkipProvider(
                 mapOf("X-Client-ID" to id, "Accept" to "*/*")
             )
             val root = Net.json.parseToJsonElement(raw).jsonObject
-            val shows = root["data"]?.jsonObject?.get("searchShows") as? JsonArray
+            val data = root["data"] as? JsonObject
+            val shows = data?.get("searchShows") as? JsonArray
+            if (data == null || shows == null || root["errors"] != null) {
+                error("AnimeSkip Antwort ungültig")
+            }
             val match = shows
-                ?.mapNotNull { it as? JsonObject }
-                ?.firstOrNull { show ->
+                .mapNotNull { it as? JsonObject }
+                .firstOrNull { show ->
                     asciiName(show.str("name").orEmpty()) == normalized ||
                         asciiName(show.str("originalName").orEmpty()) == normalized
                 }
@@ -153,7 +156,8 @@ class AnimeSkipProvider(
         val episode = show.episodes.firstOrNull {
             it.absoluteNumber?.toIntOrNull() == targetAbs
         } ?: show.episodes.firstOrNull {
-            it.number?.toIntOrNull() == query.episode
+            it.number?.toIntOrNull() == query.episode &&
+                (query.season == null || it.season == null || it.season.toIntOrNull() == query.season)
         } ?: return emptyList()
 
         val out = ArrayList<SkipStamp>()
@@ -169,13 +173,13 @@ class AnimeSkipProvider(
     }
 
     private fun parseShow(obj: JsonObject): Show {
-        val episodes = (obj["episodes"] as? JsonArray).orEmpty().mapNotNull { el ->
-            val ep = el as? JsonObject ?: return@mapNotNull null
-            val timestamps = (ep["timestamps"] as? JsonArray).orEmpty().mapNotNull { tsEl ->
-                val ts = tsEl as? JsonObject ?: return@mapNotNull null
-                val at = ts.double("at") ?: return@mapNotNull null
-                val typeName = (ts["type"] as? JsonObject)?.str("name") ?: return@mapNotNull null
-                val type = mapTimestampType(typeName) ?: return@mapNotNull null
+        val episodes = (obj["episodes"] as? JsonArray).orEmpty().mapNotNull ep@{ el ->
+            val ep = el as? JsonObject ?: return@ep null
+            val timestamps = (ep["timestamps"] as? JsonArray).orEmpty().mapNotNull ts@{ tsEl ->
+                val ts = tsEl as? JsonObject ?: return@ts null
+                val at = ts.double("at") ?: return@ts null
+                val typeName = (ts["type"] as? JsonObject)?.str("name") ?: return@ts null
+                val type = mapTimestampType(typeName) ?: return@ts null
                 Timestamp(at, type)
             }.sortedBy { it.at }
             ShowEpisode(
@@ -252,7 +256,3 @@ private fun JsonObject.long(key: String): Long? {
     return p.longOrNull ?: p.contentOrNull?.toLongOrNull()
 }
 
-private fun JsonObject.int(key: String): Int? {
-    val p = this[key]?.jsonPrimitive ?: return null
-    return p.intOrNull ?: p.contentOrNull?.toIntOrNull()
-}
