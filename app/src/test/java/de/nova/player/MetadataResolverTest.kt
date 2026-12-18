@@ -1,0 +1,206 @@
+package de.nova.player
+
+import de.nova.player.core.HttpError
+import de.nova.player.core.Kind
+import de.nova.player.core.SourceId
+import de.nova.player.metadata.ExternalIds
+import de.nova.player.metadata.MediaType
+import de.nova.player.metadata.MetadataCandidate
+import de.nova.player.metadata.MetadataCorrections
+import de.nova.player.metadata.MetadataOrigin
+import de.nova.player.metadata.MetadataPolicy
+import de.nova.player.metadata.MetadataProvider
+import de.nova.player.metadata.MetadataQuery
+import de.nova.player.metadata.MetadataResolver
+import de.nova.player.metadata.MetadataStatus
+import de.nova.player.metadata.MetadataStore
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+private class FakeProvider(
+    override val origin: MetadataOrigin,
+    var hits: List<MetadataCandidate> = emptyList(),
+    var byId: MetadataCandidate? = null,
+    var error: Throwable? = null
+) : MetadataProvider {
+    var searches = 0
+    var lookups = 0
+    override suspend fun search(title: String, year: Int?, kind: Kind?): List<MetadataCandidate> {
+        searches++; error?.let { throw it }; return hits
+    }
+    override suspend fun byImdb(imdbId: String, kind: Kind): MetadataCandidate? {
+        lookups++; error?.let { throw it }; return byId
+    }
+}
+
+private fun query(imdb: String? = "tt21209876", year: Int? = 2024) =
+    MetadataQuery("https://aniworld.to/anime/solo-leveling", "Solo Leveling", year, Kind.ANIME, SourceId.ANIWORLD, imdb)
+
+class MetadataResolverTest {
+
+    @Test
+    fun curatedCorrectionWinsWithoutNetwork() = runBlocking {
+        val imdb = FakeProvider(MetadataOrigin.IMDB)
+        val mdb = FakeProvider(MetadataOrigin.MDBLIST, error = IllegalStateException("darf nicht laufen"))
+        val tmdb = FakeProvider(MetadataOrigin.TMDB, error = IllegalStateException("darf nicht laufen"))
+        val corrections = MetadataCorrections.parse("""{"format":1,"titles":[{"key":"https://aniworld.to/anime/solo-leveling","ids":{"imdb":"tt21209876","mal":52299}}]}""")!!
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val result = MetadataResolver(imdb, mdb, corrections, store, tmdb = tmdb).resolve(query())
+        assertEquals(MetadataStatus.CURATED, result.status)
+        assertEquals(MetadataOrigin.CORRECTION, result.origin)
+        assertEquals(52299, result.ids.mal)
+        assertEquals(0, imdb.searches + mdb.searches + tmdb.searches)
+    }
+
+    @Test
+    fun sourceImdbIsConfirmedByMdbAndGetsMal() = runBlocking {
+        val imdb = FakeProvider(MetadataOrigin.IMDB, error = IllegalStateException("darf nicht laufen"))
+        val mdb = FakeProvider(MetadataOrigin.MDBLIST, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW, ExternalIds(imdb = "tt21209876", mal = 52299))))
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val result = MetadataResolver(imdb, mdb, MetadataCorrections(), store).resolve(query())
+        assertEquals(MetadataStatus.CONFIRMED, result.status)
+        assertEquals(52299, result.ids.mal)
+        assertEquals(MetadataOrigin.MDBLIST, result.origin)
+        assertTrue(store.reports().isEmpty())
+    }
+
+    @Test
+    fun wrongSourceIsCorrectedAndReported() = runBlocking {
+        val mdb = FakeProvider(MetadataOrigin.MDBLIST, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW, ExternalIds(imdb = "tt21209876", mal = 52299))))
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val result = MetadataResolver(FakeProvider(MetadataOrigin.IMDB), mdb, MetadataCorrections(), store).resolve(query(imdb = "tt0000001"))
+        assertEquals(MetadataStatus.CORRECTED, result.status)
+        assertEquals("tt21209876", result.ids.imdb)
+        assertEquals(MetadataStatus.CORRECTED, store.reports().single().record.status)
+    }
+
+    @Test
+    fun missingSourceUsesImdbWithoutKeyAndReportsFilled() = runBlocking {
+        val imdb = FakeProvider(MetadataOrigin.IMDB, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW, ExternalIds(imdb = "tt21209876"))))
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val result = MetadataResolver(imdb, null, MetadataCorrections(), store).resolve(query(imdb = null))
+        assertEquals(MetadataStatus.FILLED, result.status)
+        assertEquals(MetadataOrigin.IMDB, result.origin)
+        assertEquals(MetadataStatus.FILLED, store.reports().single().record.status)
+    }
+
+    @Test
+    fun tmdbOnlyFillsImdbAndTvdbWithoutMal() = runBlocking {
+        val tmdb = FakeProvider(MetadataOrigin.TMDB, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW,
+            ExternalIds(imdb = "tt21209876", tmdb = 127532, tvdb = 12345), episodeCount = 12)))
+        val imdb = FakeProvider(MetadataOrigin.IMDB, error = IllegalStateException("darf nicht laufen"))
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val result = MetadataResolver(imdb, null, MetadataCorrections(), store, tmdb = tmdb).resolve(query(imdb = null))
+        assertEquals(MetadataStatus.FILLED, result.status)
+        assertEquals(MetadataOrigin.TMDB, result.origin)
+        assertEquals("tt21209876", result.ids.imdb)
+        assertEquals(12345, result.ids.tvdb)
+        assertNull(result.ids.mal)
+    }
+
+    @Test
+    fun tmdbAndMdbMergeMalIntoBestCandidate() = runBlocking {
+        val tmdb = FakeProvider(MetadataOrigin.TMDB, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW,
+            ExternalIds(imdb = "tt21209876", tmdb = 127532, tvdb = 12345), episodeCount = 12)))
+        val mdb = FakeProvider(MetadataOrigin.MDBLIST, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW,
+            ExternalIds(imdb = "tt21209876", mal = 52299))))
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val result = MetadataResolver(FakeProvider(MetadataOrigin.IMDB, error = IllegalStateException("darf nicht laufen")), mdb,
+            MetadataCorrections(), store, tmdb = tmdb).resolve(query())
+        assertEquals(MetadataStatus.CONFIRMED, result.status)
+        assertEquals(MetadataOrigin.TMDB, result.origin)
+        assertEquals(52299, result.ids.mal)
+        assertEquals(12345, result.ids.tvdb)
+    }
+
+    @Test
+    fun tmdbFindVerifiesSourceImdb() = runBlocking {
+        val tmdb = FakeProvider(MetadataOrigin.TMDB, byId = MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW,
+            ExternalIds(imdb = "tt21209876", tmdb = 127532, tvdb = 12345), episodeCount = 12))
+        val imdb = FakeProvider(MetadataOrigin.IMDB, error = IllegalStateException("darf nicht laufen"))
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val result = MetadataResolver(imdb, null, MetadataCorrections(), store, tmdb = tmdb).resolve(query())
+        assertEquals(MetadataStatus.CONFIRMED, result.status)
+        assertEquals(MetadataOrigin.TMDB, result.origin)
+        assertEquals(1, tmdb.lookups)
+    }
+
+    @Test
+    fun tmdbFailureFallsBackToMdb() = runBlocking {
+        val tmdb = FakeProvider(MetadataOrigin.TMDB, error = HttpError(401, "https://api.themoviedb.org"))
+        val mdb = FakeProvider(MetadataOrigin.MDBLIST, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW,
+            ExternalIds(imdb = "tt21209876", mal = 52299))))
+        var file: String? = null
+        val errors = mutableListOf<Throwable>()
+        val result = MetadataResolver(FakeProvider(MetadataOrigin.IMDB, error = IllegalStateException("darf nicht laufen")), mdb,
+            MetadataCorrections(), MetadataStore({ file }, { file = it }), tmdb = tmdb, onError = { errors += it }).resolve(query())
+        assertEquals(MetadataStatus.CONFIRMED, result.status)
+        assertEquals(MetadataOrigin.MDBLIST, result.origin)
+        assertEquals(1, errors.size)
+    }
+
+    @Test
+    fun tmdbAndMdbFailureFallsBackToImdb() = runBlocking {
+        val tmdb = FakeProvider(MetadataOrigin.TMDB, error = HttpError(401, "https://api.themoviedb.org"))
+        val mdb = FakeProvider(MetadataOrigin.MDBLIST, error = HttpError(401, "https://api.mdblist.com"))
+        val imdb = FakeProvider(MetadataOrigin.IMDB, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW,
+            ExternalIds(imdb = "tt21209876"))))
+        var file: String? = null
+        val errors = mutableListOf<Throwable>()
+        val result = MetadataResolver(imdb, mdb, MetadataCorrections(), MetadataStore({ file }, { file = it }),
+            tmdb = tmdb, onError = { errors += it }).resolve(query())
+        assertEquals(MetadataStatus.CONFIRMED, result.status)
+        assertEquals(MetadataOrigin.IMDB, result.origin)
+        assertEquals(2, errors.size)
+    }
+
+    @Test
+    fun mdbFailureFallsBackToImdb() = runBlocking {
+        val imdb = FakeProvider(MetadataOrigin.IMDB, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW, ExternalIds(imdb = "tt21209876"))))
+        val mdb = FakeProvider(MetadataOrigin.MDBLIST, error = HttpError(401, "https://api.mdblist.com/x?apikey=geheim"))
+        var file: String? = null
+        val errors = mutableListOf<Throwable>()
+        val result = MetadataResolver(imdb, mdb, MetadataCorrections(), MetadataStore({ file }, { file = it }), onError = { errors += it }).resolve(query())
+        assertEquals(MetadataStatus.CONFIRMED, result.status)
+        assertEquals(MetadataOrigin.IMDB, result.origin)
+        assertEquals(1, errors.size)
+        assertFalse(errors.single().message.orEmpty().contains("geheim"))
+    }
+
+    @Test
+    fun bothProvidersFailKeepsSourceAndRetries() = runBlocking {
+        val imdb = FakeProvider(MetadataOrigin.IMDB, error = IllegalStateException("kein Netz"))
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val resolver = MetadataResolver(imdb, null, MetadataCorrections(), store, now = { 1000L })
+        val result = resolver.resolve(query())
+        assertEquals(MetadataStatus.FAILED, result.status)
+        assertEquals("tt21209876", result.ids.imdb)
+        assertTrue(store.reports().isEmpty())
+        assertTrue(MetadataPolicy.isDue(result, 1000 + MetadataPolicy.RETRY_FAILED_MS, false))
+    }
+
+    @Test
+    fun freshRecordSkipsNetworkAndForceRepeats() = runBlocking {
+        val mdb = FakeProvider(MetadataOrigin.MDBLIST, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW, ExternalIds(imdb = "tt21209876", mal = 52299))))
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val resolver = MetadataResolver(FakeProvider(MetadataOrigin.IMDB), mdb, MetadataCorrections(), store, now = { 1000L })
+        resolver.resolve(query())
+        resolver.resolve(query())
+        assertEquals(1, mdb.searches)
+        resolver.resolve(query(), force = true)
+        assertEquals(2, mdb.searches)
+    }
+}
