@@ -85,6 +85,35 @@ Hikari, Anikku, Animiru und stremio-core. Nach Wert sortiert.
     Knopf, automatisches Springen ist abschaltbar. Cloudstream (`SkipAPI.kt`,
     `AnimeSkip.kt`) kennt Intro, Rückblick, Outro und Vorschau.
 
+    **Ausbau nach Cloudstream (Notiz 18.12.2026):**
+    - Echte Segmente statt nur ein Knopf: Intro, Rückblick, Opening, Ending,
+      Credits, Vorschau, Mixed Opening/Ending. Mehrere Segmente pro Folge sind
+      möglich. Jedes Segment springt bis `endMs`, nicht pauschal 85 s.
+    - Auto-Skip mit Countdown: einstellbar, standardmäßig aus. Tippen, Taste oder
+      Pause bricht ab. Ein abgelehnter Zeitstempel wird nicht noch einmal
+      automatisch übersprungen.
+    - Nächste Folge am Ende: Wenn die Folge fast zu Ende ist und eine nächste
+      existiert, heißt der Knopf „Nächste Folge“. Passt zu Novas Autoplay.
+    - Provider-Kette mit Typfilter: AniSkip (MAL, Anime/OVA) → TheIntroDB
+      (TMDB/IMDb, auch Filme) → IntroDB (IMDb) → AnimeSkip (Konto, optional).
+      Nur passende Titeltypen fragen. Ein Fehler bei einem Provider stoppt die
+      anderen nicht.
+    - Cache pro Folge, auch für leere Ergebnisse mit kurzer Frist.
+    - TV-Bedienung: Knopf fokussierbar, verschwindet nach einigen Sekunden.
+      Auto-Fokus vorsichtig nutzen, damit die Fernbedienung nicht überraschend
+      den Fokus verliert.
+    - Episodenlänge an AniSkip übergeben; kurz hinter `endMs` springen, damit die
+      letzten Frames nicht sichtbar sind; `confidence` und `submission_count` von
+      IntroDB auswerten; Knopftext pro Typ („Intro überspringen“, „Abspann
+      überspringen“, „Nächste Folge“).
+    - Generischer Rückfall wie Streamflix Reborn: Wenn MAL/IMDb fehlen, keine
+      Schlüssel gesetzt sind oder kein Dienst Daten liefert, erscheint ein Knopf
+      „Überspringen“ von 3 s bis 120 s. Ein Druck springt 85 s nach vorn, pro Folge
+      nur einmal. Keine echte Intro-/Outro-Erkennung.
+    - Nicht blind übernehmen: Cloudstream nimmt den ersten Provider mit Treffern.
+      Besser sind Zusammenführen oder Auswahl nach Vertrauen. AnimeSkip braucht ein
+      Konto und soll kein Zwang sein.
+
 15. **Bessere Sicherung**
     Sozo (`backup_service.dart`) und Hikari (`BackupManager.kt`) sichern versioniert
     auch Einstellungen und führen beim Einlesen zusammen, statt zu überschreiben.
