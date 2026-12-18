@@ -82,6 +82,12 @@ class ContentCacheTest {
     }
 
     @Test
+    fun oldDetailsWithoutImdbStillLoad() {
+        file = """{"details":{"u":{"details":{"title":"T","url":"u","source":"ANIWORLD","kind":"ANIME"},"savedAt":1000}}}"""
+        assertNull(cache().savedDetails("u")?.imdbId)
+    }
+
+    @Test
     fun clearRemovesAllEntries() {
         val cache = cache()
         cache.putDetails("u", details("Titel"))

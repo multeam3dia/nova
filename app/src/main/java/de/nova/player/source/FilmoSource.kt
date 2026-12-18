@@ -26,6 +26,8 @@ class FilmoSource : ContentSource {
         return "$base/movies/$slug"
     }
 
+    override fun titleUrl(pageUrl: String): String = trim(pageUrl)
+
     private fun cards(doc: Element) = Cards.parse(doc, base, "/movies/", id, kind, ::trim)
 
     override suspend fun popular(): List<Card> = cards(Net.doc("$base/popular"))
@@ -150,6 +152,7 @@ class FilmoSource : ContentSource {
             year = year,
             genres = genres,
             extra = runtime,
+            imdbId = Cards.imdbId(doc),
             seasons = listOf(Season("Film", trim(url), 1)),
             single = true
         )

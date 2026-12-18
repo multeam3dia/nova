@@ -8,6 +8,7 @@ import de.nova.player.source.SerienstreamSource
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -60,6 +61,33 @@ class SourceParsingTest {
         return checkNotNull(javaClass.classLoader?.getResourceAsStream("fixtures/$name")) {
             "missing fixture $name"
         }.bufferedReader().use { it.readText() }
+    }
+
+    @Test
+    fun detailsCarrySourceImdbId() = runBlocking {
+        assertEquals("tt21209876", AniworldSource().details("https://aniworld.to/anime/solo-leveling").imdbId)
+        assertEquals("tt5753856", SerienstreamSource().details("https://serienstream.to/serie/dark").imdbId)
+        assertNull(FilmoSource().details("https://filmo.to/movies/bad-day").imdbId)
+    }
+
+    @Test
+    fun titleUrlStripsSeasonEpisodeAndFilmSuffix() {
+        assertEquals(
+            "https://aniworld.to/anime/solo-leveling",
+            AniworldSource().titleUrl("https://aniworld.to/anime/solo-leveling/staffel-1/episode-1")
+        )
+        assertEquals(
+            "https://aniworld.to/anime/solo-leveling",
+            AniworldSource().titleUrl("https://aniworld.to/anime/solo-leveling/filme/film-1")
+        )
+        assertEquals(
+            "https://serienstream.to/serie/dark",
+            SerienstreamSource().titleUrl("https://serienstream.to/serie/dark/staffel-1/episode-1")
+        )
+        assertEquals(
+            "https://filmo.to/movies/bad-day",
+            FilmoSource().titleUrl("https://filmo.to/movies/bad-day")
+        )
     }
 
     @Test

@@ -42,6 +42,9 @@ interface ContentSource {
     suspend fun details(url: String): Details
     suspend fun episodes(seasonUrl: String): List<Episode>
 
+    /** The title page URL without season, episode or film suffix. */
+    fun titleUrl(pageUrl: String): String
+
     /** Language tracks and hoster links of an episode or movie page. */
     suspend fun hosters(pageUrl: String): List<Hoster>
 
@@ -80,6 +83,11 @@ object Sources {
 
 /** Shared reading helpers. All three sites build their lists the same way. */
 internal object Cards {
+
+    fun imdbId(doc: Document): String? {
+        val href = doc.selectFirst("a[href*=imdb.com/title/tt]")?.attr("href") ?: return null
+        return Regex("""imdb\.com/title/(tt\d+)""").find(href)?.groupValues?.get(1)
+    }
 
     fun poster(img: Element): String? {
         val raw = sequenceOf("data-src", "data-original", "src")

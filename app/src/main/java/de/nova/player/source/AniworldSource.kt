@@ -28,6 +28,8 @@ class AniworldSource : ContentSource {
         return "$base/anime/$slug"
     }
 
+    override fun titleUrl(pageUrl: String): String = trim(pageUrl)
+
     private fun cards(doc: Element) =
         Cards.parse(doc, base, "/anime/", id, kind, ::trim)
 
@@ -127,6 +129,7 @@ class AniworldSource : ContentSource {
             year = year,
             genres = genres,
             rating = doc.selectFirst("meta[itemprop=ratingValue]")?.attr("content"),
+            imdbId = Cards.imdbId(doc),
             // Numbered seasons first, then named seasons, films last.
             seasons = SeasonOrder.sort(seasons.values)
         )

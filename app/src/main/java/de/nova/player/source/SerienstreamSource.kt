@@ -27,6 +27,8 @@ class SerienstreamSource : ContentSource {
         return "$base/serie/$slug"
     }
 
+    override fun titleUrl(pageUrl: String): String = trim(pageUrl)
+
     private fun cards(doc: Element) = Cards.parse(doc, base, "/serie/", id, kind, ::trim)
 
     override suspend fun popular(): List<Card> = cards(Net.doc("$base/beliebte-serien"))
@@ -113,6 +115,7 @@ class SerienstreamSource : ContentSource {
             year = year,
             genres = genres,
             rating = fsk?.let { if (it == "NA") null else "FSK $it" },
+            imdbId = Cards.imdbId(doc),
             seasons = SeasonOrder.sort(seasons.values)
         )
     }

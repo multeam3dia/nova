@@ -58,6 +58,7 @@ data class Details(
     val genres: List<String> = emptyList(),
     val rating: String? = null,
     val extra: String? = null,
+    val imdbId: String? = null,
     val seasons: List<Season> = emptyList(),
     val single: Boolean = false
 )
