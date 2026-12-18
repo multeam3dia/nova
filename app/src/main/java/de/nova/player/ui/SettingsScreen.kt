@@ -47,6 +47,7 @@ import de.nova.player.data.SettingsStore
 import de.nova.player.data.StorageInfo
 import de.nova.player.data.SubtitleOptions
 import de.nova.player.metadata.MdbListOAuth
+import de.nova.player.metadata.MetadataStore
 import de.nova.player.update.Updater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -65,7 +66,8 @@ private enum class SettingsCategory(val label: String) {
 @Composable
 fun SettingsScreen(
     store: SettingsStore,
-    library: LibraryStore
+    library: LibraryStore,
+    metadata: MetadataStore
 ) {
     val settings by store.flow.collectAsState(initial = Settings())
     val scroll = rememberScrollState()
@@ -93,7 +95,7 @@ fun SettingsScreen(
                 SettingsCategory.PLAYBACK -> PlaybackSettings(store, settings)
                 SettingsCategory.GENERAL -> GeneralSettings(store, settings)
                 SettingsCategory.DATA -> DataSettings(store, settings, library)
-                SettingsCategory.INFO -> InfoSettings()
+                SettingsCategory.INFO -> InfoSettings(metadata)
             }
         }
     }
@@ -702,12 +704,12 @@ private fun DataSettings(store: SettingsStore, settings: Settings, library: Libr
 }
 
 @Composable
-private fun InfoSettings() {
+private fun InfoSettings(metadata: MetadataStore) {
     StorageSection()
 
     SettingsDivider()
 
-    DiagnoseSection()
+    DiagnoseSection(metadata)
 
     SettingsDivider()
 
@@ -801,7 +803,7 @@ private fun StorageSection() {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DiagnoseSection() {
+private fun DiagnoseSection(metadata: MetadataStore) {
     val context = LocalContext.current
     var version by remember { mutableStateOf(0) }
     var note by remember { mutableStateOf<String?>(null) }
@@ -845,6 +847,24 @@ private fun DiagnoseSection() {
             },
             modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
         ) { Text("Protokoll leeren", maxLines = 1, softWrap = false) }
+        if (metadata.reports().isNotEmpty()) {
+            FilledTonalButton(
+                onClick = {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "Nova Metadaten-Bericht")
+                        putExtra(Intent.EXTRA_TEXT, metadata.reportText())
+                    }
+                    val pick = Intent.createChooser(send, "Metadaten-Bericht teilen")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    note = runCatching { context.startActivity(pick) }.fold(
+                        onSuccess = { "Metadaten-Bericht zum Teilen geöffnet." },
+                        onFailure = { "Teilen geht auf diesem Gerät nicht." }
+                    )
+                },
+                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+            ) { Text("Metadaten-Bericht teilen", maxLines = 1, softWrap = false) }
+        }
     }
     note?.let { text ->
         Text(
@@ -854,6 +874,14 @@ private fun DiagnoseSection() {
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
         )
     }
+    Text(
+        text = "Der Metadaten-Bericht enthält Titel, Jahre, Kennungen, Coverage-Stufe, " +
+            "Abstand, Belege und den Quell-Schlüssel, aber keine Tokens oder API-Schlüssel. " +
+            "Er wird nur geteilt, wenn du ihn sendest.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
     if (dump.isBlank()) {
         Text(
             text = "Kein Protokoll vorhanden.",

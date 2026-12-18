@@ -251,7 +251,8 @@ private fun AppNavHost(
         composable(SETTINGS) {
             SettingsScreen(
                 store = app.settings,
-                library = library
+                library = library,
+                metadata = app.metadata
             )
         }
         composable("detail?url={url}&kind={kind}&poster={poster}") { entry ->
