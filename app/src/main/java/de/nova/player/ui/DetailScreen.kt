@@ -123,6 +123,8 @@ fun DetailScreen(
             val fetched = source.details(url)
             cache.putDetails(url, fetched)
             Load.Ok(fetched)
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
         } catch (t: Throwable) {
             Diagnose.record("Details", t)
             Load.Fail(Errors.message(t))
@@ -168,6 +170,8 @@ fun DetailScreen(
             val fetched = source.episodes(season.url)
             cache.putEpisodes(season.url, fetched)
             Load.Ok(fetched)
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
         } catch (t: Throwable) {
             Diagnose.record("Folgen", t)
             Load.Fail(Errors.message(t))
@@ -508,6 +512,8 @@ private fun Header(
     var broken by remember(detailPoster) { mutableStateOf(false) }
     // A cover that does not load falls back to the picture from the search list.
     val poster = if (broken) fallback else detailPoster ?: fallback
+    // The favorite keeps the shown cover, including the fallback.
+    val savedPoster = poster
 
     Column(
         Modifier
@@ -603,7 +609,7 @@ private fun Header(
                                 WatchEntry(
                                     url = d.url,
                                     title = d.title,
-                                    poster = detailPoster,
+                                    poster = savedPoster,
                                     source = d.source.name,
                                     kind = d.kind.name,
                                     addedAt = System.currentTimeMillis()

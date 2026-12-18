@@ -43,6 +43,9 @@ object SeasonOrder {
         season.number?.takeIf { it > 0 }
             ?: numberLabel.find(season.label)?.groupValues?.get(1)?.toIntOrNull()
 
+    /** True for a numbered season of the series, not for specials, films or named lists. */
+    fun isNumbered(season: Season): Boolean = !isSpecial(season) && number(season) != null
+
     private fun isSpecial(season: Season): Boolean =
         season.number == 0 ||
             specialWord.containsMatchIn(season.label) ||

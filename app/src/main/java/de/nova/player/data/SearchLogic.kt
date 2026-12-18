@@ -41,7 +41,15 @@ object SearchLogic {
     private suspend fun searchKind(kind: Kind, variants: List<String>): Result<List<Card>> =
         coroutineScope {
             val jobs = variants.map { variant ->
-                async { runCatching { Sources.of(kind).search(variant) } }
+                async {
+                    try {
+                        Result.success(Sources.of(kind).search(variant))
+                    } catch (c: kotlinx.coroutines.CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        Result.failure(t)
+                    }
+                }
             }
             val done = jobs.awaitAll()
             if (done.all { it.isFailure }) {

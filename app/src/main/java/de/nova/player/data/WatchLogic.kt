@@ -125,6 +125,10 @@ object WatchLogic {
         cache: ContentCache,
         fetch: suspend (String) -> List<Episode>
     ): List<Episode>? {
+        // A film or a special list has no earlier seasons. "Bis hierher"
+        // on it marks only the episodes of that list, not the whole series.
+        val current = seasons.getOrNull(seasonIndex.coerceAtLeast(0))
+        if (current != null && !SeasonOrder.isNumbered(current)) return emptyList()
         val out = ArrayList<Episode>()
         for (season in seasons.take(seasonIndex.coerceAtLeast(0))) {
             val episodes = cache.episodes(season.url) ?: run {

@@ -179,12 +179,14 @@ class NewEpisodesTest {
     ) {
         var cacheFile: String? = null
         var storeFile: String? = null
-        val cache = ContentCache(read = { cacheFile }, write = { cacheFile = it }, now = { 0L })
+        var clock = 0L
+        val cache = ContentCache(read = { cacheFile }, write = { cacheFile = it }, now = { clock })
         val store = NewEpisodesStore(
             read = { storeFile },
             write = { storeFile = it },
-            now = { 0L }
+            now = { clock }
         )
+        val fetched = mutableListOf<String>()
         var seasons = listOf(season(1), season(2))
         val episodes = mutableMapOf(
             "https://example.test/s1" to listOf(episode(1), episode(2)),
@@ -203,6 +205,7 @@ class NewEpisodesTest {
                 details(seasons, single)
             },
             fetchEpisodes = { _, url ->
+                fetched += url
                 if (fail) error("Netz weg")
                 episodes[url].orEmpty()
             }
@@ -251,8 +254,8 @@ class NewEpisodesTest {
     fun networkErrorKeepsTheBaseAndTheEntries() = runBlocking {
         val fake = FakeCheck(listOf(watch()))
         fake.check()
-        fake.episodes["https://example.test/s1"] =
-            listOf(episode(1), episode(2), episode(3))
+        fake.episodes["https://example.test/s2"] =
+            listOf(episode(1, 2), episode(2, 2), episode(3, 2))
         fake.fail = true
         assertEquals(0, fake.check())
         assertTrue(fake.store.forProfile("p").isEmpty())
@@ -260,6 +263,28 @@ class NewEpisodesTest {
         // After the error the next check still finds the new episode.
         fake.fail = false
         assertEquals(1, fake.check())
+        assertEquals(2, fake.store.forProfile("p")["https://example.test/title"]?.count)
+    }
+
+    @Test
+    fun aCheckReadsOnlyTheNewestSeasonWhileOlderListsAreFresh() = runBlocking {
+        val fake = FakeCheck(listOf(watch()))
+        fake.check()
+        fake.fetched.clear()
+        fake.check()
+        assertEquals(listOf("https://example.test/s2"), fake.fetched)
+    }
+
+    @Test
+    fun anOlderSeasonIsReadAgainAfterADay() = runBlocking {
+        val fake = FakeCheck(listOf(watch()))
+        fake.check()
+        fake.fetched.clear()
+        fake.clock = NewEpisodesChecker.OLD_SEASON_RECHECK_MS
+        fake.episodes["https://example.test/s1"] =
+            listOf(episode(1), episode(2), episode(3))
+        assertEquals(1, fake.check())
+        assertTrue(fake.fetched.contains("https://example.test/s1"))
         assertEquals(1, fake.store.forProfile("p")["https://example.test/title"]?.count)
     }
 
@@ -271,8 +296,8 @@ class NewEpisodesTest {
 
         val withSeries = FakeCheck(listOf(watch()))
         withSeries.check()
-        withSeries.episodes["https://example.test/s1"] =
-            listOf(episode(1), episode(2), episode(3))
+        withSeries.episodes["https://example.test/s2"] =
+            listOf(episode(1, 2), episode(2, 2))
         assertEquals(1, withSeries.check())
         assertEquals(1, withSeries.store.forProfile("p").size)
 

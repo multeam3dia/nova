@@ -142,7 +142,24 @@ object LibraryLogic {
             .filter { progress[episodes[it].url] != null }
             .maxByOrNull { progress[episodes[it].url]?.updatedAt ?: 0L }
             ?: return 0
-        return newest / EPISODE_BLOCK_SIZE
+        // A short season is one block, so its start index is not the raw
+        // index divided by the block size.
+        val blocks = episodeBlocks(episodes)
+        val index = blocks.indexOfFirst { newest in it.start until it.end }
+        return index.coerceAtLeast(0)
+    }
+
+    /**
+     * Second line of a continue card. Episodes show "S1 · E2 · Titel",
+     * films and specials only their title.
+     */
+    fun episodeLine(entry: ProgressEntry): String {
+        if (LibraryStore.kindOf(entry.kind) == Kind.MOVIE ||
+            entry.season <= 0 || entry.number <= 0
+        ) {
+            return entry.title
+        }
+        return "S${entry.season} · E${entry.number} · ${entry.title}"
     }
 
     /** Every episode from the start of the list up to and including [target]. */

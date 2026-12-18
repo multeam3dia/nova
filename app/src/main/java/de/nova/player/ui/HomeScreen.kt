@@ -288,8 +288,7 @@ private fun ContinueCard(entry: ProgressEntry, onClick: () -> Unit) {
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = if (entry.number > 0) "S${entry.season} · E${entry.number} · ${entry.title}"
-                else entry.title,
+                text = LibraryLogic.episodeLine(entry),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

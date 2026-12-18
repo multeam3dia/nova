@@ -1,6 +1,5 @@
 package de.nova.player.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.Typography
@@ -28,9 +27,8 @@ private val NovaColors = darkColorScheme(
 @Composable
 fun NovaTheme(content: @Composable () -> Unit) {
     // The app is dark by design, like a cinema.
-    val dark = isSystemInDarkTheme() || true
     MaterialTheme(
-        colorScheme = if (dark) NovaColors else NovaColors,
+        colorScheme = NovaColors,
         typography = Typography(),
         content = content
     )

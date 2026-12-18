@@ -62,6 +62,8 @@ object Updater {
             }
         } catch (e: UpdateError) {
             throw e
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
         } catch (t: Throwable) {
             Diagnose.record("Update", t)
             throw UpdateError("Kein Netz oder GitHub nicht erreichbar.")
@@ -97,6 +99,22 @@ object Updater {
         )
     }
 
+    /** One APK per release tag, so two loads never delete each other's file. */
+    private fun apkFile(context: Context, release: UpdateRelease): File {
+        val safe = release.tag.replace(Regex("[^A-Za-z0-9._-]"), "_").take(40).ifBlank { "update" }
+        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        return File(dir, "nova-update-$safe.apk")
+    }
+
+    /**
+     * An already loaded APK for [release], e.g. from a finished download. A
+     * partial or broken file is not used, so a retry downloads again.
+     */
+    fun cachedApk(context: Context, release: UpdateRelease): File? =
+        apkFile(context, release).takeIf {
+            it.isFile && it.length() >= MIN_APK_BYTES && signaturesMatch(context, it)
+        }
+
     /** Loads the APK into the cache and reports the percent it has done. */
     suspend fun download(
         context: Context,
@@ -106,9 +124,10 @@ object Updater {
         if (!release.apkUrl.startsWith("https://", ignoreCase = true)) {
             throw UpdateError("Der Download-Link des Releases ist nicht sicher.")
         }
-        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val target = File(dir, "nova-update.apk")
+        val target = apkFile(context, release)
+        // Load into a temp file first. Only a complete file gets the final
+        // name, so a killed download never looks like a finished one.
+        val part = File(target.parentFile, target.name + ".part")
         val request = Request.Builder()
             .url(release.apkUrl)
             .header("User-Agent", Net.UA)
@@ -119,7 +138,7 @@ object Updater {
                 if (!resp.isSuccessful) throw UpdateError("Download fehlgeschlagen: HTTP ${resp.code}")
                 val total = resp.body?.contentLength()?.takeIf { it > 0 } ?: release.apkSize
                 resp.body?.byteStream()?.use { input ->
-                    target.outputStream().use { output ->
+                    part.outputStream().use { output ->
                         val buffer = ByteArray(64 * 1024)
                         var done = 0L
                         var last = -1
@@ -140,15 +159,32 @@ object Updater {
                 }
             }
         } catch (e: UpdateError) {
+            runCatching { part.delete() }
             throw e
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            runCatching { part.delete() }
+            throw c
         } catch (t: Throwable) {
             Diagnose.record("Update", t)
-            runCatching { target.delete() }
+            runCatching { part.delete() }
             throw UpdateError("Download abgebrochen.")
         }
-        if (target.length() < 1024 * 1024) throw UpdateError("Die geladene Datei ist zu klein.")
+        if (part.length() < MIN_APK_BYTES) {
+            runCatching { part.delete() }
+            throw UpdateError("Die geladene Datei ist zu klein.")
+        }
+        if (target.exists() && !target.delete()) {
+            runCatching { part.delete() }
+            throw UpdateError("Download abgebrochen.")
+        }
+        if (!part.renameTo(target)) {
+            runCatching { part.delete() }
+            throw UpdateError("Download abgebrochen.")
+        }
         target
     }
+
+    private const val MIN_APK_BYTES = 1024L * 1024L
 
     /**
      * Android only installs an update when the key is the same. This check gives a

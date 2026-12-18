@@ -852,6 +852,15 @@ Umschalten des Layouts an.
 - Einstellungen: Neuer Bereich „Speicher“ zeigt App-Daten, Cache und freien Platz. „Cache leeren“ entfernt Cover und alte Update-Dateien; Favoriten und Fortschritt bleiben.
 - Alte Update-Dateien über 24 Stunden werden beim App-Start entfernt.
 
+## Stand 0.9.25 (18.12.2026)
+
+- Player: Autoplay speichert den Fortschritt der alten Folge unter der richtigen Folge. Der letzte Stand geht beim Verlassen nicht mehr verloren.
+- Weiterschauen: Filme und Specials ohne „S0 · E1“. „Bis hierher“ auf Filmen und Specials markiert nur diese Liste.
+- Neue Folgen: Die Prüfung lädt nur die neueste und neue Staffeln, ältere erst nach einem Tag wieder.
+- Update: Eine Datei pro Version. Ein Download zählt erst nach der Prüfung als fertig, zwei Downloads stören sich nicht.
+- Fehler und Daten: Nur eigene deutsche Meldungen erscheinen; die App-Daten zeigen auch die Datenbank, Sicherungen dürfen höchstens 5 MB groß sein.
+- Fernbedienung: Ein langer Druck auf OK löst keinen Klick mehr aus und bleibt nicht hängen. Filme-A–Z merkt sich keine alten Seiten mehr.
+
 ## Weitere eigene Ideen (17.12.2026)
 
 72. **Update im Hintergrund vorladen**

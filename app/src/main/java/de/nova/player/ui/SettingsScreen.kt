@@ -414,14 +414,20 @@ private fun DataSettings(store: SettingsStore, settings: Settings, library: Libr
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val text = withContext(Dispatchers.IO) {
+                val read = withContext(Dispatchers.IO) {
                     runCatching {
-                        context.contentResolver.openInputStream(uri)
-                            ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            val text = BackupLogic.readLimited(input)
+                            text to (text == null)
+                        }
                     }.getOrNull()
                 }
+                val text = read?.first
+                val tooLarge = read?.second == true
                 val backup = text?.let { BackupLogic.parse(it) }
-                if (backup == null) {
+                if (tooLarge) {
+                    backupNote = "Die Datei ist zu groß für eine Sicherung."
+                } else if (backup == null) {
                     backupNote = "Die Datei ist keine gültige Sicherung."
                 } else {
                     val (progress, watchlist) = library.importBackup(backup)

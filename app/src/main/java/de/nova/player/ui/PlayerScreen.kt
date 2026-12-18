@@ -48,6 +48,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -201,6 +202,8 @@ fun PlayerScreen(
                         try {
                             val stream = source.resolve(hoster, now.url)
                             return PlayState.Ready(stream, hoster.name)
+                        } catch (c: kotlinx.coroutines.CancellationException) {
+                            throw c
                         } catch (t: Throwable) {
                             last = t
                         }
@@ -230,6 +233,8 @@ fun PlayerScreen(
                     PlayState.Fail(Errors.message(error))
                 } ?: PlayState.Fail("Kein Stream gefunden.")
             }
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
         } catch (t: Throwable) {
             Diagnose.record("Player", t)
             PlayState.Fail(Errors.message(t))
@@ -243,17 +248,20 @@ fun PlayerScreen(
             ?.positionMs ?: 0L
     }
 
-    val saveProgress = { position: Long, duration: Long, force: Boolean ->
+    fun saveProgress(play: NowPlaying, position: Long, duration: Long, force: Boolean) {
+        // A player that leaves before it starts must not overwrite a stored
+        // position or a "watched" marker with zero.
+        if (position <= 0L) return
         val entry = ProgressEntry(
-            key = now.url,
-            title = now.title,
+            key = play.url,
+            title = play.title,
             showTitle = showTitle,
-            url = now.url,
-            source = "",
+            url = play.url,
+            source = Sources.of(kind).id.name,
             kind = kind.name,
             poster = poster,
-            season = now.season,
-            number = now.number,
+            season = play.season,
+            number = play.number,
             positionMs = position,
             durationMs = duration,
             updatedAt = System.currentTimeMillis()
@@ -295,59 +303,71 @@ fun PlayerScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
-                VideoSurface(
-                    stream = current.stream,
-                    startMs = resumeMs,
-                    onPlayingChanged = { playing -> paused = !playing },
-                    // The player view owns the keys of the remote, so it reports
-                    // every key press, seek and shown controller to Compose.
-                    onUserInteraction = { chrome = true },
-                    subtitleSizeSp = SubtitleOptions.sizeSp(prefs.subtitleSize),
-                    subtitleBackground = prefs.subtitleBackground,
-                    subtitleOutline = prefs.subtitleOutline,
-                    subtitleBottomPadding = SubtitleOptions.bottomPadding(prefs.subtitlePosition),
-                    nightAudio = prefs.nightAudio,
-                    resize = aspect,
-                    onCycleResize = {
-                        val next = aspect.next(aspectModes)
-                        aspectName = next.name
-                        Toast.makeText(context, next.label, Toast.LENGTH_SHORT).show()
-                        scope.launch { app.settings.setPlayerResize(next.name) }
-                    },
-                    onProgress = { position, duration ->
-                        saveProgress(position, duration, false)
-                    },
-                    onEnded = { position, duration ->
-                        saveProgress(position, duration, true)
-                        // Autoplay offers the next episode of the same season.
-                        if (!advancing) {
-                            advancing = true
-                            scope.launch {
-                                val next = try {
-                                    val settings = app.settings.flow.first()
-                                    if (settings.autoplayNext) {
-                                        val source = Sources.of(kind)
-                                        nextEpisode(source, now.url, now.number)
-                                            ?: if (settings.autoplayNextSeason) {
-                                                nextSeasonEpisode(source, now.url, now.season)
-                                            } else null
-                                    } else null
-                                } catch (t: Throwable) {
-                                    Diagnose.record("Autoplay", t)
-                                    null
+                // Each episode gets its own player view and its own snapshot.
+                // A late callback then never saves an old position under the
+                // URL of the episode that already plays.
+                key(now.url) {
+                    val active = now
+                    VideoSurface(
+                        stream = current.stream,
+                        startMs = resumeMs,
+                        onPlayingChanged = { isPlaying -> paused = !isPlaying },
+                        // The player view owns the keys of the remote, so it reports
+                        // every key press, seek and shown controller to Compose.
+                        onUserInteraction = { chrome = true },
+                        subtitleSizeSp = SubtitleOptions.sizeSp(prefs.subtitleSize),
+                        subtitleBackground = prefs.subtitleBackground,
+                        subtitleOutline = prefs.subtitleOutline,
+                        subtitleBottomPadding = SubtitleOptions.bottomPadding(prefs.subtitlePosition),
+                        nightAudio = prefs.nightAudio,
+                        resize = aspect,
+                        onCycleResize = {
+                            val next = aspect.next(aspectModes)
+                            aspectName = next.name
+                            Toast.makeText(context, next.label, Toast.LENGTH_SHORT).show()
+                            scope.launch { app.settings.setPlayerResize(next.name) }
+                        },
+                        onProgress = { position, duration ->
+                            saveProgress(active, position, duration, false)
+                        },
+                        onProgressFinal = { position, duration ->
+                            saveProgress(active, position, duration, true)
+                        },
+                        onEnded = { position, duration ->
+                            saveProgress(active, position, duration, true)
+                            // Autoplay offers the next episode of the same season.
+                            if (!advancing) {
+                                advancing = true
+                                scope.launch {
+                                    val next = try {
+                                        val settings = app.settings.flow.first()
+                                        if (settings.autoplayNext) {
+                                            val source = Sources.of(kind)
+                                            nextEpisode(source, active.url, active.number)
+                                                ?: if (settings.autoplayNextSeason) {
+                                                    nextSeasonEpisode(source, active.url, active.season)
+                                                } else null
+                                        } else null
+                                    } catch (c: kotlinx.coroutines.CancellationException) {
+                                        advancing = false
+                                        throw c
+                                    } catch (t: Throwable) {
+                                        Diagnose.record("Autoplay", t)
+                                        null
+                                    }
+                                    if (next != null) {
+                                        nextUp = NowPlaying(
+                                            next.url, next.title, next.season, next.number
+                                        )
+                                        remaining = AUTOPLAY_COUNTDOWN_SECONDS
+                                    }
+                                    advancing = false
                                 }
-                                if (next != null) {
-                                    nextUp = NowPlaying(
-                                        next.url, next.title, next.season, next.number
-                                    )
-                                    remaining = AUTOPLAY_COUNTDOWN_SECONDS
-                                }
-                                advancing = false
                             }
-                        }
-                    },
-                    focusRequest = playerFocusRequest
-                )
+                        },
+                        focusRequest = playerFocusRequest
+                    )
+                }
             }
         } else {
             Box(
@@ -643,12 +663,16 @@ internal object ProgressSink {
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
     )
 
-    private var lastSave = 0L
+    private val lastSave = HashMap<String, Long>()
 
     fun save(library: LibraryStore, entry: ProgressEntry, force: Boolean = false) {
         val now = System.currentTimeMillis()
-        if (!force && now - lastSave < 4000L) return
-        lastSave = now
+        synchronized(lastSave) {
+            // The throttle counts per episode. Switching episodes keeps both
+            // the last position of the old one and the first of the new one.
+            if (!force && now - (lastSave[entry.key] ?: 0L) < 4000L) return
+            lastSave[entry.key] = now
+        }
         scope.launch { library.saveProgress(entry) }
     }
 }
@@ -685,6 +709,8 @@ private fun VideoSurface(
     stream: Stream,
     startMs: Long,
     onProgress: (Long, Long) -> Unit,
+    /** Last report before the player closes. Not throttled. */
+    onProgressFinal: (Long, Long) -> Unit = onProgress,
     onPlayingChanged: (Boolean) -> Unit = {},
     onUserInteraction: () -> Unit = {},
     onEnded: (Long, Long) -> Unit = { _, _ -> },
@@ -764,7 +790,7 @@ private fun VideoSurface(
         }
         player.addListener(listener)
         onDispose {
-            onProgress(player.currentPosition, player.duration.coerceAtLeast(0))
+            onProgressFinal(player.currentPosition, player.duration.coerceAtLeast(0))
             player.removeListener(listener)
             player.release()
         }

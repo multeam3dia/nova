@@ -133,6 +133,7 @@ class LibraryStore(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val importLock = Mutex()
     private val progressLock = Mutex()
+    private val watchLock = Mutex()
 
     @Volatile
     private var imported = false
@@ -219,24 +220,31 @@ class LibraryStore(
 
     suspend fun toggleWatch(url: String, make: () -> WatchEntry) = withContext(Dispatchers.IO) {
         // The map is updated at once, so the button shows the new state
-        // without waiting for the database.
-        val old = _watchlist.value
-        if (old.containsKey(url)) {
-            _watchlist.value = old - url
-            dao.deleteWatch(profile, url)
-        } else {
-            val entry = make()
-            _watchlist.value = old + (url to entry)
-            dao.upsertWatch(entry.toEntity(profile))
+        // without waiting for the database. One lock keeps fast double taps
+        // in order, so the last tap wins and the database matches the map.
+        watchLock.withLock {
+            val old = _watchlist.value
+            if (old.containsKey(url)) {
+                _watchlist.value = old - url
+                dao.deleteWatch(profile, url)
+            } else {
+                val entry = make()
+                _watchlist.value = old + (url to entry)
+                dao.upsertWatch(entry.toEntity(profile))
+            }
         }
     }
 
     /** Removes the entry at once, so the row disappears without a wait. */
     fun removeWatch(url: String) {
-        val old = _watchlist.value
-        if (!old.containsKey(url)) return
-        _watchlist.value = old - url
-        scope.launch { dao.deleteWatch(profile, url) }
+        scope.launch {
+            watchLock.withLock {
+                val old = _watchlist.value
+                if (!old.containsKey(url)) return@withLock
+                _watchlist.value = old - url
+                dao.deleteWatch(profile, url)
+            }
+        }
     }
 
     fun removeProgress(key: String) {
@@ -278,8 +286,10 @@ class LibraryStore(
                 _progress.value = _progress.value + newerProgress.associateBy { it.key }
             }
             if (newerWatch.isNotEmpty()) {
-                dao.upsertWatch(newerWatch.map { it.toEntity(profile) })
-                _watchlist.value = _watchlist.value + newerWatch.associateBy { it.url }
+                watchLock.withLock {
+                    dao.upsertWatch(newerWatch.map { it.toEntity(profile) })
+                    _watchlist.value = _watchlist.value + newerWatch.associateBy { it.url }
+                }
             }
             newerProgress.size to newerWatch.size
         }

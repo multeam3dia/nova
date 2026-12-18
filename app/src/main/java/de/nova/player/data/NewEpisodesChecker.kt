@@ -12,6 +12,9 @@ import de.nova.player.core.Season
  */
 object NewEpisodesChecker {
 
+    /** Older seasons are read again after this time, not on every run. */
+    const val OLD_SEASON_RECHECK_MS = 24L * 60 * 60 * 1000L
+
     /**
      * Checks all watchlist titles of [profile]. Returns the number of titles
      * with new episodes found in this run.
@@ -31,7 +34,13 @@ object NewEpisodesChecker {
             // Films have no episodes, so there is nothing to check.
             if (kind == Kind.MOVIE) continue
             val savedDetails = cache.savedDetails(entry.url)
-            val freshDetails = runCatching { fetchDetails(kind, entry.url) }.getOrNull() ?: continue
+            val freshDetails = try {
+                fetchDetails(kind, entry.url)
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                continue
+            }
             if (freshDetails.single) {
                 cache.putDetails(entry.url, freshDetails)
                 continue
@@ -41,16 +50,30 @@ object NewEpisodesChecker {
             if (savedDetails == null) {
                 // First sight of this title: only save the lists as a base.
                 for (season in seasons) {
-                    val episodes = runCatching { fetchEpisodes(kind, season.url) }
-                        .getOrNull() ?: continue
+                    val episodes = try {
+                        fetchEpisodes(kind, season.url)
+                    } catch (c: kotlinx.coroutines.CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        continue
+                    }
                     cache.putEpisodes(season.url, episodes)
                 }
                 cache.putDetails(entry.url, freshDetails)
                 continue
             }
 
-            val fetched = fetchAll(kind, seasons, fetchEpisodes) ?: continue
+            // Check the newest season and every new season on each run. An
+            // older season only when its list is missing or a day old, so a
+            // check does not load every season again.
             val knownSeasons = savedDetails.seasons.mapTo(HashSet()) { it.url }
+            val latest = seasons.maxByOrNull { it.number ?: 0 }
+            val toFetch = seasons.filter { season ->
+                season.url == latest?.url ||
+                    season.url !in knownSeasons ||
+                    cache.savedEpisodesOlderThan(season.url, OLD_SEASON_RECHECK_MS)
+            }
+            val fetched = fetchAll(kind, toFetch, fetchEpisodes) ?: continue
             var newCount = 0
             var newSeasonNo: Int? = null
             val updates = ArrayList<Pair<Season, List<Episode>>>()
@@ -64,7 +87,8 @@ object NewEpisodesChecker {
                 if (added.isNotEmpty()) {
                     newCount += added.size
                     val number = NewEpisodesLogic.seasonOf(added, season.number)
-                    if (number != null && (newSeasonNo == null || number > newSeasonNo!!)) {
+                    val highest = newSeasonNo
+                    if (number != null && (highest == null || number > highest)) {
                         newSeasonNo = number
                     }
                 }
@@ -90,8 +114,13 @@ object NewEpisodesChecker {
     ): List<Pair<Season, List<Episode>>>? {
         val out = ArrayList<Pair<Season, List<Episode>>>()
         for (season in seasons) {
-            val episodes = runCatching { fetchEpisodes(kind, season.url) }.getOrNull()
-                ?: return null
+            val episodes = try {
+                fetchEpisodes(kind, season.url)
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                return null
+            }
             out.add(season to episodes)
         }
         return out

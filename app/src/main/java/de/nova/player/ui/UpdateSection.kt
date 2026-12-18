@@ -79,8 +79,7 @@ private sealed interface UpdateUi {
 @Composable
 fun UpdateSection(
     store: SettingsStore,
-    currentVersion: String,
-    initial: UpdateRelease? = null
+    currentVersion: String
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as NovaApp
@@ -89,9 +88,7 @@ fun UpdateSection(
     val settings by store.flow.collectAsState(initial = Settings())
     val lastResult by app.lastUpdateResult.collectAsState()
     var repo by remember(settings.updateRepo) { mutableStateOf(settings.updateRepo) }
-    var state by remember {
-        mutableStateOf<UpdateUi>(initial?.let { UpdateUi.Available(it) } ?: UpdateUi.Idle)
-    }
+    var state by remember { mutableStateOf<UpdateUi>(UpdateUi.Idle) }
     val busy = state is UpdateUi.Checking || state is UpdateUi.Downloading
 
     // The texts change while a check or a download runs. A remote can lose the
@@ -180,10 +177,12 @@ fun UpdateSection(
         state = UpdateUi.Downloading(0)
         scope.launch {
             try {
-                val file = Updater.download(context, release) { percent ->
+                val file = app.updateApk(release) { percent ->
                     state = UpdateUi.Downloading(percent)
                 }
                 installFile(file, release)
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
             } catch (t: Throwable) {
                 Diagnose.record("Update", t)
                 state = UpdateUi.Failed(
@@ -211,6 +210,8 @@ fun UpdateSection(
                 } else {
                     state = UpdateUi.UpToDate
                 }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
             } catch (t: Throwable) {
                 Diagnose.record("Update", t)
                 state = UpdateUi.Failed(
@@ -434,6 +435,7 @@ fun UpdateDialog(
     onInstallStarted: () -> Unit
 ) {
     val context = LocalContext.current
+    val app = context.applicationContext as NovaApp
     val scope = rememberCoroutineScope()
     var state by remember(release.tag) { mutableStateOf<InstallUi>(InstallUi.Idle) }
     val busy = state is InstallUi.Downloading
@@ -484,10 +486,12 @@ fun UpdateDialog(
         state = InstallUi.Downloading(0)
         scope.launch {
             try {
-                val file = Updater.download(context, release) { percent ->
+                val file = app.updateApk(release) { percent ->
                     state = InstallUi.Downloading(percent)
                 }
                 start(file)
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
             } catch (t: Throwable) {
                 Diagnose.record("Update", t)
                 state = InstallUi.Failed(failText(t, "Update fehlgeschlagen"))

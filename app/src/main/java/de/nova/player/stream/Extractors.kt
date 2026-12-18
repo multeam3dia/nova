@@ -8,7 +8,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
-import java.net.URLDecoder
 
 /**
  * Turns a hoster embed link into a direct HLS or MP4 link.
@@ -169,7 +168,4 @@ object Extractors {
         } while (n > 0)
         return sb.reverse().toString()
     }
-
-    @Suppress("unused")
-    private fun decodeParam(s: String): String = URLDecoder.decode(s, "UTF-8")
 }

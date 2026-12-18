@@ -51,6 +51,16 @@ class BackupLogicTest {
     }
 
     @Test
+    fun readLimitedReadsSmallFilesAndRejectsBigOnes() {
+        val small = "{\"format\":1}".toByteArray(Charsets.UTF_8).inputStream()
+        assertEquals("{\"format\":1}", BackupLogic.readLimited(small, maxBytes = 100))
+        val big = ByteArray(101) { 'a'.code.toByte() }.inputStream()
+        assertNull(BackupLogic.readLimited(big, maxBytes = 100))
+        val exact = ByteArray(100) { 'a'.code.toByte() }.inputStream()
+        assertEquals(100, BackupLogic.readLimited(exact, maxBytes = 100)?.length)
+    }
+
+    @Test
     fun emptyBackupIsValid() {
         val text = BackupLogic.encode(emptyList(), emptyList(), now = 1L)
         val backup = BackupLogic.parse(text)

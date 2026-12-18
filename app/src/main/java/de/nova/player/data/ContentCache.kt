@@ -80,6 +80,13 @@ class ContentCache(
     @Synchronized
     fun savedEpisodesAt(seasonUrl: String): Long? = load().episodes[seasonUrl]?.savedAt
 
+    /** True when the cached list of [seasonUrl] is missing or older than [maxAgeMs]. */
+    @Synchronized
+    fun savedEpisodesOlderThan(seasonUrl: String, maxAgeMs: Long): Boolean {
+        val savedAt = load().episodes[seasonUrl]?.savedAt ?: return true
+        return now() - savedAt >= maxAgeMs
+    }
+
     @Synchronized
     fun putDetails(url: String, details: Details) {
         val file = load()

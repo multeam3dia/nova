@@ -1,6 +1,5 @@
 package de.nova.player.core
 
-import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -68,13 +67,15 @@ object Net {
         withContext(Dispatchers.IO) { Jsoup.parse(text(url, referer), url) }
 
     /** Follows the response chain and reports the final URL, which hosters rely on. */
-    suspend fun follow(url: String, referer: String? = null): Pair<String, String> =
-        withContext(Dispatchers.IO) {
+    suspend fun follow(url: String, referer: String? = null): Pair<String, String> {
+        transport?.let { return url to it(url) }
+        return withContext(Dispatchers.IO) {
             client.newCall(request(url, referer)).execute().use { resp ->
                 if (!resp.isSuccessful) throw HttpError(resp.code, url)
                 resp.request.url.toString() to resp.body?.string().orEmpty()
             }
         }
+    }
 
     suspend fun postJson(
         url: String,
@@ -82,23 +83,26 @@ object Net {
         referer: String?,
         csrf: String?,
         xhr: Boolean = true
-    ): String = withContext(Dispatchers.IO) {
-        val b = Request.Builder()
-            .url(url)
-            .post(body.toRequestBody("application/json".toMediaType()))
-            .header("User-Agent", UA)
-            .header("Accept", "application/json, text/plain, */*")
-            .header("Content-Type", "application/json")
-            .header("Accept-Language", "de-DE,de;q=0.9")
-            .apply {
-                if (referer != null) header("Referer", referer)
-                if (csrf != null) header("X-CSRF-TOKEN", csrf)
-                if (xhr) header("X-Requested-With", "XMLHttpRequest")
+    ): String {
+        transport?.let { return it(url) }
+        return withContext(Dispatchers.IO) {
+            val b = Request.Builder()
+                .url(url)
+                .post(body.toRequestBody("application/json".toMediaType()))
+                .header("User-Agent", UA)
+                .header("Accept", "application/json, text/plain, */*")
+                .header("Content-Type", "application/json")
+                .header("Accept-Language", "de-DE,de;q=0.9")
+                .apply {
+                    if (referer != null) header("Referer", referer)
+                    if (csrf != null) header("X-CSRF-TOKEN", csrf)
+                    if (xhr) header("X-Requested-With", "XMLHttpRequest")
+                }
+                .build()
+            client.newCall(b).execute().use { resp ->
+                if (!resp.isSuccessful) throw HttpError(resp.code, url)
+                resp.body?.string().orEmpty()
             }
-            .build()
-        client.newCall(b).execute().use { resp ->
-            if (!resp.isSuccessful) throw HttpError(resp.code, url)
-            resp.body?.string().orEmpty()
         }
     }
 
@@ -129,13 +133,6 @@ object Net {
     }
 
     fun unescapeHtml(s: String): String = Jsoup.parse(s).text().ifBlank { s }
-
-    suspend fun <T> guard(tag: String, block: suspend () -> T): T? = try {
-        block()
-    } catch (t: Throwable) {
-        Log.w("Nova", "$tag failed: ${t.message}")
-        null
-    }
 }
 
 class HttpError(val code: Int, val url: String) : Exception("Die Seite antwortet mit Fehler $code.")

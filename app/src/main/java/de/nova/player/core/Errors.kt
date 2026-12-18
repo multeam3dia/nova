@@ -27,21 +27,21 @@ object Errors {
             is SSLException -> "Die Verbindung ist nicht sicher."
             else -> {
                 val raw = t.message?.trim().orEmpty()
-                if (raw.isNotEmpty() && safe(raw)) raw
-                else "Etwas hat nicht geklappt. Bitte nochmal versuchen."
+                if (raw in ownMessages) raw else DEFAULT
             }
         }
     }
 
-    /** True when a message is short and shows no link, path or source name. */
-    private fun safe(text: String): Boolean {
-        val lower = text.lowercase()
-        if (lower.contains("http") || lower.contains("www.") || lower.contains("://")) return false
-        if (lower.contains("/") || lower.contains("\\")) return false
-        val hidden = listOf(
-            "filmo", "aniworld", "serienstream", "voe", "filemoon", "vidmoly",
-            "doodstream", "hoster", "anbieter", "quelle", "url"
-        )
-        return hidden.none { lower.contains(it) }
-    }
+    private const val DEFAULT = "Etwas hat nicht geklappt. Bitte nochmal versuchen."
+
+    /**
+     * Only our own texts pass. Any other message, e.g. an English one from a
+     * library, stays hidden behind the generic text.
+     */
+    private val ownMessages = setOf(
+        "Kein Stream gefunden.",
+        "Kein Abspiel-Link auf dieser Seite.",
+        "Die Weiterleitung hat nicht geklappt.",
+        "Kein Anbieter auf dieser Seite."
+    )
 }

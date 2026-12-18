@@ -120,14 +120,14 @@ fun NovaRoot() {
                 System.currentTimeMillis(),
                 hours
             ))
-            if (due) runCatching { app.runCheck(profile) }
+            if (due) checkQuietly { app.runCheck(profile) }
             if (mode == CheckMode.OFF) return@repeatOnLifecycle
             while (true) {
                 val last = app.newEpisodes.lastCheckAt(profile) ?: System.currentTimeMillis()
                 val wait = (last + CheckInterval.intervalMs(hours) - System.currentTimeMillis())
                     .coerceAtLeast(1_000L)
                 delay(wait)
-                runCatching { app.runCheck(profile) }
+                checkQuietly { app.runCheck(profile) }
             }
         }
     }
@@ -314,6 +314,16 @@ private fun playerRoute(details: Details, episode: Episode): String = playerRout
     season = episode.season,
     number = episode.number
 )
+
+/** Runs the new-episode check and logs an error, but never swallows cancellation. */
+private suspend fun checkQuietly(block: suspend () -> Unit) {
+    try {
+        block()
+    } catch (c: kotlinx.coroutines.CancellationException) {
+        throw c
+    } catch (_: Throwable) {
+    }
+}
 
 private fun playerRouteFrom(entry: ProgressEntry): String = playerRoute(
     url = entry.url,

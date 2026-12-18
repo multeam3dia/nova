@@ -22,7 +22,9 @@ object StorageInfo {
 
     suspend fun usage(context: Context): Usage = withContext(Dispatchers.IO) {
         Usage(
-            dataBytes = dirSize(context.filesDir),
+            // The Room database lives in databases/, next to the files.
+            dataBytes = dirSize(context.filesDir) +
+                dirSize(File(context.applicationInfo.dataDir, "databases")),
             cacheBytes = dirSize(context.cacheDir),
             freeBytes = runCatching {
                 StatFs(context.cacheDir.path).availableBytes

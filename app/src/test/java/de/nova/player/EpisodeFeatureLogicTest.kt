@@ -82,6 +82,42 @@ class EpisodeFeatureLogicTest {
     }
 
     @Test
+    fun shortSeasonUsesTheOnlyBlock() {
+        val list = episodes(25)
+        val map = mapOf("ep25" to progress("ep25", 50))
+        assertEquals(0, LibraryLogic.blockIndexFor(list, map))
+    }
+
+    @Test
+    fun episodeLineHidesSeasonNumbersForFilms() {
+        val film = ProgressEntry(
+            key = "film",
+            title = "Film",
+            showTitle = "Film",
+            url = "film",
+            source = "FILMO",
+            kind = Kind.MOVIE.name,
+            season = 1,
+            number = 4
+        )
+        assertEquals("Film", LibraryLogic.episodeLine(film))
+        val special = film.copy(
+            title = "Special 1",
+            kind = Kind.ANIME.name,
+            season = 0,
+            number = 1
+        )
+        assertEquals("Special 1", LibraryLogic.episodeLine(special))
+        val episode = film.copy(
+            title = "Folge 2",
+            kind = Kind.SERIES.name,
+            season = 1,
+            number = 2
+        )
+        assertEquals("S1 · E2 · Folge 2", LibraryLogic.episodeLine(episode))
+    }
+
+    @Test
     fun episodesUpToIncludesTheChosenOne() {
         val list = episodes(5)
         val upTo = LibraryLogic.episodesUpTo(list, list[2])
@@ -339,5 +375,26 @@ class EpisodeFeatureLogicTest {
             throw IllegalStateException("kaputt")
         }
         assertNull(result)
+    }
+
+    @Test
+    fun earlierEpisodesOnAFilmOrSpecialListLoadsNothing() = runBlocking {
+        val cache = ContentCache(read = { null }, write = {})
+        val seasons = listOf(
+            Season("Staffel 1", "https://example.test/s1", 1),
+            Season("Filme", "https://example.test/filme", 0)
+        )
+        val result = WatchLogic.earlierEpisodes(seasons, seasonIndex = 1, cache = cache) {
+            throw IllegalStateException("must not fetch")
+        }
+        assertTrue(result!!.isEmpty())
+        val named = listOf(
+            Season("Staffel 1", "https://example.test/s1", 1),
+            Season("OVAs", "https://example.test/ovas", null)
+        )
+        val none = WatchLogic.earlierEpisodes(named, seasonIndex = 1, cache = cache) {
+            throw IllegalStateException("must not fetch")
+        }
+        assertTrue(none!!.isEmpty())
     }
 }

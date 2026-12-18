@@ -365,8 +365,7 @@ private fun ContinueRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (entry.number > 0) "S${entry.season} · E${entry.number} · ${entry.title}"
-                    else entry.title,
+                    text = LibraryLogic.episodeLine(entry),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

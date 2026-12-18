@@ -20,6 +20,7 @@ import de.nova.player.update.UpdateRelease
 import de.nova.player.update.UpdateScheduler
 import de.nova.player.update.Updater
 import de.nova.player.work.NewEpisodesScheduler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -54,6 +55,7 @@ class NovaApp : Application() {
 
     private val libraries = mutableMapOf<String, LibraryStore>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val updateDownloadLock = Mutex()
 
     private val _pendingUpdate = MutableStateFlow<UpdateRelease?>(null)
     /** A newer release that the app found at start, unless it is skipped or snoozed. */
@@ -72,13 +74,21 @@ class NovaApp : Application() {
     private lateinit var updateScheduler: UpdateScheduler
     private val startChecked = Collections.synchronizedSet(HashSet<String>())
 
+    /** Runs [block] and drops an error, but never swallows cancellation. */
+    private suspend fun <T> quietly(block: suspend () -> T): T? = try {
+        block()
+    } catch (c: CancellationException) {
+        throw c
+    } catch (t: Throwable) {
+        null
+    }
+
     override fun onCreate() {
         super.onCreate()
         Diagnose.init(this)
         settings = SettingsStore(this)
         scope.launch {
-            _lastUpdateResult.value =
-                runCatching { settings.updateLastResult() }.getOrDefault("")
+            _lastUpdateResult.value = quietly { settings.updateLastResult() }.orEmpty()
         }
         val cacheFile = File(filesDir, "content_cache.json")
         cache = ContentCache(
@@ -108,14 +118,14 @@ class NovaApp : Application() {
         )
         scope.launch { libraryFor(LibraryStore.DEFAULT_PROFILE).load() }
         // Update APKs from an earlier run are not needed anymore.
-        scope.launch { runCatching { StorageInfo.clearOldUpdates(this@NovaApp) } }
+        scope.launch { quietly { StorageInfo.clearOldUpdates(this@NovaApp) } }
         // The background service follows the setting at once.
         scope.launch {
             settings.flow
                 .map { it.newEpisodesCheck to it.newEpisodesHours }
                 .distinctUntilChanged()
                 .collect { (mode, hours) ->
-                    runCatching { NewEpisodesScheduler.sync(this@NovaApp, mode, hours) }
+                    quietly { NewEpisodesScheduler.sync(this@NovaApp, mode, hours) }
                 }
         }
         // The timer runs in the app process, so a paused screen or the TV
@@ -152,9 +162,11 @@ class NovaApp : Application() {
             val current = Updater.currentVersion(this@NovaApp)
             // A "Später" or skipped version from an older app version must not
             // hide the next update forever.
-            runCatching { settings.prepareUpdateVersion(current) }
+            quietly { settings.prepareUpdateVersion(current) }
             val prefs = try {
                 settings.flow.first()
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
             } catch (t: Throwable) {
                 Diagnose.record("Update-Hinweis", t)
                 noteUpdate("Fehler beim Lesen der Einstellungen")
@@ -196,7 +208,7 @@ class NovaApp : Application() {
                     UpdateDecision.Result.SHOW -> Unit
                 }
                 // The switch may be turned off while GitHub is answering.
-                val now = runCatching { settings.flow.first() }.getOrNull()
+                val now = quietly { settings.flow.first() }
                 if (now != null && !now.autoUpdateCheck) {
                     noteUpdate("Automatische Prüfung ausgeschaltet")
                     return@withLock UpdateCheckResult.SKIPPED
@@ -210,6 +222,8 @@ class NovaApp : Application() {
                 _pendingUpdate.value = release
                 noteUpdate("Neue Version ${release.tag} gefunden (installiert $current)")
                 UpdateCheckResult.CHECKED
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
             } catch (t: Throwable) {
                 Diagnose.record("Update-Hinweis", t)
                 noteUpdate("Fehler: ${t.message ?: t.javaClass.simpleName}")
@@ -223,11 +237,11 @@ class NovaApp : Application() {
         Diagnose.log("Update-Hinweis", text)
         val line = formatUpdateTime(System.currentTimeMillis()) + " " + text
         _lastUpdateResult.value = line
-        runCatching { settings.setUpdateLastResult(line) }
+        quietly { settings.setUpdateLastResult(line) }
     }
 
     private suspend fun autoUpdateEnabled(): Boolean =
-        runCatching { settings.flow.first().autoUpdateCheck }.getOrDefault(true)
+        quietly { settings.flow.first().autoUpdateCheck } ?: true
 
     /** A return to the app or a layout change asks for a check soon. */
     fun checkUpdateOnForeground() {
@@ -237,7 +251,7 @@ class NovaApp : Application() {
     /** TV layout: device detection plus the manual layout setting. */
     private suspend fun tvLayout(): Boolean {
         val detected = isTelevision()
-        val layout = runCatching { settings.flow.first().layout }.getOrNull()
+        val layout = quietly { settings.flow.first().layout }
         return LayoutMode.usesTv(layout, detected)
     }
 
@@ -246,14 +260,30 @@ class NovaApp : Application() {
      * dialog closes and automatic checks stay quiet for a while. So a return
      * from the installer does not show the dialog again and cut it off.
      */
+    /**
+     * Loads the APK for [release] once. The settings and the update dialog both
+     * call this, so they share one download and one file per release.
+     */
+    suspend fun updateApk(release: UpdateRelease, onProgress: (Int) -> Unit): File =
+        updateDownloadLock.withLock {
+            withContext(Dispatchers.IO) {
+                val existing = Updater.cachedApk(this@NovaApp, release)
+                if (existing != null) {
+                    onProgress(100)
+                    return@withContext existing
+                }
+                Updater.download(this@NovaApp, release, onProgress)
+            }
+        }
+
     fun markUpdateInstallStarted(release: UpdateRelease) {
         val until = System.currentTimeMillis() + UpdatePolicy.INSTALL_QUIET_MS
         installQuietUntil = until
         _pendingUpdate.value = null
         Diagnose.log("Update-Hinweis", "Installation gestartet: ${release.tag}")
         scope.launch {
-            val existing = runCatching { settings.flow.first().updateSnoozeUntil }.getOrDefault(0L)
-            runCatching { settings.setUpdateSnoozeUntil(maxOf(existing, until)) }
+            val existing = quietly { settings.flow.first().updateSnoozeUntil } ?: 0L
+            quietly { settings.setUpdateSnoozeUntil(maxOf(existing, until)) }
             noteUpdate("Installation gestartet (${release.tag})")
         }
     }

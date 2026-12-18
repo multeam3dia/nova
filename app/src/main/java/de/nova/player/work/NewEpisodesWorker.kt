@@ -23,19 +23,28 @@ class NewEpisodesWorker(
 
     override suspend fun doWork(): Result {
         val app = applicationContext as? NovaApp ?: return Result.success()
-        val settings = runCatching { app.settings.flow.first() }.getOrNull()
-            ?: return Result.success()
+        val settings = try {
+            app.settings.flow.first()
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            return Result.success()
+        }
         if (CheckMode.parse(settings.newEpisodesCheck) != CheckMode.BACKGROUND) {
             return Result.success()
         }
         for (profile in settings.profiles) {
-            runCatching {
+            try {
                 val library = app.libraryFor(profile)
                 // The watchlist comes from the database. Skip the check when it
                 // is not loaded in time, because prune would drop all entries.
                 NewEpisodesLogic.afterLoaded(library.loaded, LOAD_TIMEOUT_MS) {
                     app.runCheck(profile)
                 }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                // One profile fails: the next profile still gets its check.
             }
         }
         return Result.success()

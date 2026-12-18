@@ -132,6 +132,27 @@ object BackupLogic {
         )
     }
 
+    /** Size limit for reading a backup file. Bigger files are rejected. */
+    const val MAX_BYTES = 5 * 1024 * 1024
+
+    /**
+     * Reads a backup file as UTF-8 text. Stops at [maxBytes] and returns null
+     * when the file is bigger, so a huge file never fills the memory.
+     */
+    fun readLimited(input: java.io.InputStream, maxBytes: Int = MAX_BYTES): String? {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buffer, 0, read)
+        }
+        return out.toString("UTF-8")
+    }
+
     /** A file name the user can find again, e.g. nova-sicherung-2026-12-15.json. */
     fun fileName(now: Long): String {
         val day = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date(now))

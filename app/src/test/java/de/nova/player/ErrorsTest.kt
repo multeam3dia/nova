@@ -42,6 +42,16 @@ class ErrorsTest {
     }
 
     @Test
+    fun technicalAndEnglishMessagesBecomeGeneric() {
+        val generic = "Etwas hat nicht geklappt. Bitte nochmal versuchen."
+        assertEquals(generic, Errors.message(IllegalStateException("Canceled")))
+        assertEquals(generic, Errors.message(IllegalStateException("timeout while reading")))
+        assertEquals(generic, Errors.message(IllegalStateException("No stream found")))
+        assertEquals(generic, Errors.message(IllegalStateException("Kein Stream gefunden")))
+        assertEquals(generic, Errors.message(RuntimeException("java.io.IOException")))
+    }
+
+    @Test
     fun safeMessagesStay() {
         assertEquals(
             "Kein Stream gefunden.",

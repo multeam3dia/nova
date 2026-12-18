@@ -54,9 +54,7 @@ class FilmoSource : ContentSource {
 
     // The letter pages of the site mix titles of all letters. The catalog
     // sorted by title is clean, so the letter list is cut out of it here.
-    private var totalPages: Int? = null
-    private val letterStarts = HashMap<String, Int>()
-
+    // Nothing is kept between calls, so a changed catalog is seen at once.
     private fun letterKey(title: String): Char {
         val clean = java.text.Normalizer.normalize(title.trim(), java.text.Normalizer.Form.NFD)
             .replace(Regex("\\p{Mn}+"), "")
@@ -72,23 +70,19 @@ class FilmoSource : ContentSource {
         cards(Net.doc("$base/movies?sort=title_asc&page=$page"))
 
     private suspend fun totalSortedPages(): Int {
-        totalPages?.let { return it }
         val doc = Net.doc("$base/movies?sort=title_asc")
-        val max = doc.select("a[href*=page=]")
+        return doc.select("a[href*=page=]")
             .mapNotNull {
                 Regex("""[?&]page=(\d+)""").find(it.attr("href"))?.groupValues?.get(1)?.toIntOrNull()
             }
             .maxOrNull() ?: 1
-        totalPages = max
-        return max
     }
 
-    private suspend fun letterStart(letter: String): Int {
+    private suspend fun letterStart(letter: String, total: Int): Int {
         if (letter == "0-9") return 1
-        letterStarts[letter]?.let { return it }
         val target = letter.lowercase().first()
         var lo = 1
-        var hi = totalSortedPages()
+        var hi = total
         while (lo < hi) {
             val mid = (lo + hi) / 2
             val page = sortedPage(mid)
@@ -102,15 +96,15 @@ class FilmoSource : ContentSource {
             }
             if (key < target) lo = mid + 1 else hi = mid
         }
-        letterStarts[letter] = lo
         return lo
     }
 
     override suspend fun byLetter(letter: String, page: Int): List<Card> {
         val p = page.coerceAtLeast(1)
-        val start = letterStart(letter)
+        val total = totalSortedPages()
+        val start = letterStart(letter, total)
         val actual = start + p - 1
-        if (actual > totalSortedPages()) return emptyList()
+        if (actual > total) return emptyList()
         val found = sortedPage(actual).filter { matchesLetter(it.title, letter) }
         // The first page may start with titles of the letter before. From the
         // second page on, an empty result means the letter is done.

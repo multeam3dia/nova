@@ -41,7 +41,20 @@ class MainActivity : ComponentActivity() {
                     return true
                 }
                 val held = now - clickDownAt
-                if (held > LONG_PRESS_MS) return true
+                if (held > LONG_PRESS_MS) {
+                    // The view already got the DOWN. A swallowed UP could leave
+                    // the button pressed. Compose ignores FLAG_CANCELED, so the
+                    // UP goes out with a non-click key and releases the state
+                    // without a click.
+                    val up = KeyEvent(
+                        event.downTime,
+                        event.eventTime,
+                        KeyEvent.ACTION_UP,
+                        KeyEvent.KEYCODE_UNKNOWN,
+                        0
+                    )
+                    return super.dispatchKeyEvent(up)
+                }
                 lastClickAt = now
             }
         }
