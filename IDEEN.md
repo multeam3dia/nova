@@ -961,6 +961,10 @@ Umschalten des Layouts an.
 
 - Diagnose: Unter „Diagnose“ steht jetzt pro Folge eine Zeile „Skip“ mit der aufgelösten MAL-ID, dem zugeordneten MAL-Eintrag und der Folge sowie dem Dienst, der die Skip-Zeiten geliefert hat (auch aus dem Cache oder „keine“).
 
+## Stand 0.9.39 (19.12.2026)
+
+- Gespeicherte Anime-Einträge ohne MAL-ID holen die MAL-ID jetzt sofort per IMDb-ID bei MDBList nach, statt bis zur täglichen Prüfung zu warten. So bekommt die AniSkip-Zuordnung die MAL-ID auch bei älteren Einträgen.
+
 ## Weitere eigene Ideen (17.12.2026)
 
 72. **Update im Hintergrund vorladen**

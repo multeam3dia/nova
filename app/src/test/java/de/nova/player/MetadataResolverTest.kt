@@ -14,6 +14,7 @@ import de.nova.player.metadata.MetadataQuery
 import de.nova.player.metadata.MetadataResolver
 import de.nova.player.metadata.MetadataStatus
 import de.nova.player.metadata.MetadataStore
+import de.nova.player.metadata.TitleMetadata
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -68,6 +69,36 @@ class MetadataResolverTest {
         assertEquals(52299, result.ids.mal)
         assertEquals(MetadataOrigin.MDBLIST, result.origin)
         assertTrue(store.reports().isEmpty())
+    }
+
+    @Test
+    fun savedAnimeWithoutMalGetsMalByIdLookup() = runBlocking {
+        val imdb = FakeProvider(MetadataOrigin.IMDB, error = IllegalStateException("darf nicht laufen"))
+        val mdb = FakeProvider(
+            MetadataOrigin.MDBLIST,
+            byId = MetadataCandidate("Detective Conan", 1996, MediaType.SHOW,
+                ExternalIds(imdb = "tt0131179", tmdb = 30983, mal = 235))
+        )
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val key = "https://serienstream.to/serie/detektiv-conan"
+        store.put(
+            TitleMetadata(
+                key = key, title = "Detektiv Conan", year = 1996, kind = Kind.ANIME,
+                source = SourceId.SERIENSTREAM, sourceImdb = "tt0131179",
+                ids = ExternalIds(imdb = "tt0131179"), status = MetadataStatus.CONFIRMED,
+                origin = MetadataOrigin.TMDB, checkedAt = 1000L, note = null
+            )
+        )
+        val q = MetadataQuery(
+            key, "Detektiv Conan", 1996, Kind.ANIME, SourceId.SERIENSTREAM, "tt0131179"
+        )
+        val resolver = MetadataResolver(imdb, mdb, MetadataCorrections(), store, now = { 2000L })
+        val result = resolver.resolve(q)
+        assertEquals(235, result.ids.mal)
+        assertEquals(1, mdb.lookups)
+        assertEquals(0, mdb.searches)
+        assertEquals(235, store.get(key)?.ids?.mal)
     }
 
     @Test

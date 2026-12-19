@@ -34,7 +34,41 @@ class MetadataResolver(
         }
 
         val existing = store.get(query.key)
-        if (!force && !MetadataPolicy.isDue(existing, ts, mdb != null)) return existing!!
+        if (!force && !MetadataPolicy.isDue(existing, ts, mdb != null)) {
+            val cached = existing!!
+            // A saved anime record can miss the MAL ID until the daily retry.
+            // One cheap ID lookup fills it in right now for the skip mapping.
+            if (mdb != null && query.kind == Kind.ANIME && cached.ids.mal == null) {
+                val imdbId = (query.sourceImdb ?: cached.sourceImdb ?: cached.ids.imdb)
+                    ?.takeIf { MetadataMatcher.isValidImdb(it) }
+                if (imdbId != null) {
+                    val hit = try {
+                        mdb.byImdb(imdbId, Kind.ANIME)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        onError(t)
+                        null
+                    }
+                    val mal = hit?.ids?.mal
+                    if (hit != null && mal != null) {
+                        val updated = cached.copy(
+                            ids = cached.ids.copy(
+                                imdb = cached.ids.imdb ?: hit.ids.imdb,
+                                tmdb = cached.ids.tmdb ?: hit.ids.tmdb,
+                                trakt = cached.ids.trakt ?: hit.ids.trakt,
+                                tvdb = cached.ids.tvdb ?: hit.ids.tvdb,
+                                mal = mal,
+                                mdblist = cached.ids.mdblist ?: hit.ids.mdblist
+                            )
+                        )
+                        store.put(updated)
+                        return updated
+                    }
+                }
+            }
+            return cached
+        }
 
         var candidates: List<MetadataCandidate> = emptyList()
         var origin = MetadataOrigin.IMDB
