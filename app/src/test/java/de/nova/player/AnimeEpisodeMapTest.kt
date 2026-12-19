@@ -79,6 +79,20 @@ class AnimeEpisodeMapTest {
     }
 
     @Test
+    fun absoluteEpisodeWorksWithoutMalId() = runBlocking {
+        val seasons = listOf(Season("Staffel 1", "s1", 1), Season("Staffel 2", "s2", 2))
+        val mapper = AnimeEpisodeMapper(
+            store = AnimeEpisodeMapStore({ null }, {}),
+            loadDetails = { _, _ -> details(SourceId.ANIWORLD, seasons) },
+            loadEpisodes = { _, url -> if (url == "s1") episodes(1, 29) else episodes(2, 27) },
+            loadRules = { emptyList() }
+        )
+        assertEquals(46, mapper.absoluteEpisode("https://aniworld.to/anime/test", SourceId.ANIWORLD, 2, 17))
+        assertNull(mapper.absoluteEpisode("https://aniworld.to/anime/test", SourceId.ANIWORLD, 2, 0))
+        assertNull(mapper.map("https://aniworld.to/anime/test", SourceId.ANIWORLD, null, 2, 17))
+    }
+
+    @Test
     fun relationRulesMapSeasonToOwnMalEntry() = runBlocking {
         val store = AnimeEpisodeMapStore({ null }, {})
         val seasons = listOf(Season("Staffel 1", "s1", 1), Season("Staffel 2", "s2", 2))

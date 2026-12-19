@@ -965,6 +965,10 @@ Umschalten des Layouts an.
 
 - Gespeicherte Anime-Einträge ohne MAL-ID holen die MAL-ID jetzt sofort per IMDb-ID bei MDBList nach, statt bis zur täglichen Prüfung zu warten. So bekommt die AniSkip-Zuordnung die MAL-ID auch bei älteren Einträgen.
 
+## Stand 0.9.40 (19.12.2026)
+
+- Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
+
 ## Weitere eigene Ideen (17.12.2026)
 
 72. **Update im Hintergrund vorladen**

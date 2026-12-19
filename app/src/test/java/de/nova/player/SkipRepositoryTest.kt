@@ -75,5 +75,13 @@ class SkipRepositoryTest {
         // Another resolved MAL episode must not reuse the cached stamps.
         repo.load(SkipQuery("key", "X", null, Kind.ANIME, 1, 1, 1, 1000, null, null, 52299, 2))
         assertEquals(1, provider.calls)
+        // Another mapped service episode must not reuse the cached stamps either.
+        repo.load(
+            SkipQuery(
+                "key", "X", null, Kind.ANIME, 1, 1, 1, 1000, null, null, 52299,
+                tmdbSeason = 1, tmdbEpisode = 2
+            )
+        )
+        assertEquals(2, provider.calls)
     }
 }

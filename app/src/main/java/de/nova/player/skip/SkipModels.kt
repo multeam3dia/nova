@@ -29,7 +29,13 @@ data class SkipQuery(
     val tmdbId: Int?,
     val malId: Int?,
     /** Episode number in the resolved MAL entry, when it differs from the source episode. */
-    val malEpisode: Int? = null
+    val malEpisode: Int? = null,
+    /** Season and episode in TMDB order, used by TheIntroDB. */
+    val tmdbSeason: Int? = null,
+    val tmdbEpisode: Int? = null,
+    /** Season and episode in TVDB aired order, used by IntroDB. */
+    val tvdbSeason: Int? = null,
+    val tvdbEpisode: Int? = null
 )
 
 interface SkipProvider {

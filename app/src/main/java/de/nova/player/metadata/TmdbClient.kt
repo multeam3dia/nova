@@ -259,6 +259,20 @@ class TmdbClient(private val token: String) : MetadataProvider {
         return null
     }
 
+    /** Episode counts of numbered seasons in TMDB order, for the skip mapping. */
+    suspend fun seasonCounts(tvId: Int): List<ServiceSeason> {
+        val root = get("/tv/$tvId?language=de-DE")
+        val seasons = root["seasons"] as? JsonArray ?: return emptyList()
+        val out = ArrayList<ServiceSeason>()
+        for (el in seasons) {
+            val obj = el as? JsonObject ?: continue
+            val number = obj["season_number"]?.jsonPrimitive?.intOrNull ?: continue
+            val count = obj["episode_count"]?.jsonPrimitive?.intOrNull ?: continue
+            if (number > 0 && count > 0) out.add(ServiceSeason(number, count))
+        }
+        return out.sortedBy { it.season }
+    }
+
     companion object {
         fun clearCache() = TmdbResponseCache.clear()
     }

@@ -77,7 +77,7 @@ class MetadataResolverTest {
         val mdb = FakeProvider(
             MetadataOrigin.MDBLIST,
             byId = MetadataCandidate("Detective Conan", 1996, MediaType.SHOW,
-                ExternalIds(imdb = "tt0131179", tmdb = 30983, mal = 235))
+                ExternalIds(imdb = "tt0131179", tmdb = 30983, tvdb = 72454, mal = 235))
         )
         var file: String? = null
         val store = MetadataStore({ file }, { file = it })
@@ -96,9 +96,41 @@ class MetadataResolverTest {
         val resolver = MetadataResolver(imdb, mdb, MetadataCorrections(), store, now = { 2000L })
         val result = resolver.resolve(q)
         assertEquals(235, result.ids.mal)
+        assertEquals(72454, result.ids.tvdb)
         assertEquals(1, mdb.lookups)
         assertEquals(0, mdb.searches)
         assertEquals(235, store.get(key)?.ids?.mal)
+        assertEquals(72454, store.get(key)?.ids?.tvdb)
+    }
+
+    @Test
+    fun savedAnimeWithMalButWithoutTvdbGetsTvdbByIdLookup() = runBlocking {
+        val mdb = FakeProvider(
+            MetadataOrigin.MDBLIST,
+            byId = MetadataCandidate("Detective Conan", 1996, MediaType.SHOW,
+                ExternalIds(imdb = "tt0131179", tmdb = 30983, tvdb = 72454, mal = 235))
+        )
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val key = "https://serienstream.to/serie/detektiv-conan"
+        store.put(
+            TitleMetadata(
+                key = key, title = "Detektiv Conan", year = 1996, kind = Kind.ANIME,
+                source = SourceId.SERIENSTREAM, sourceImdb = "tt0131179",
+                ids = ExternalIds(imdb = "tt0131179", tmdb = 30983, mal = 235),
+                status = MetadataStatus.CONFIRMED, origin = MetadataOrigin.TMDB,
+                checkedAt = 1000L, note = null
+            )
+        )
+        val q = MetadataQuery(
+            key, "Detektiv Conan", 1996, Kind.ANIME, SourceId.SERIENSTREAM, "tt0131179"
+        )
+        val result = MetadataResolver(
+            FakeProvider(MetadataOrigin.IMDB), mdb, MetadataCorrections(), store, now = { 2000L }
+        ).resolve(q)
+        assertEquals(72454, result.ids.tvdb)
+        assertEquals(235, result.ids.mal)
+        assertEquals(1, mdb.lookups)
     }
 
     @Test

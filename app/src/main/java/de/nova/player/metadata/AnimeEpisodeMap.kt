@@ -255,6 +255,47 @@ class AnimeEpisodeMapper(
         }
     }
 
+    /**
+     * Absolute episode number from the source's own season counts, without a
+     * MAL ID. Used as fallback for the skip-service mapping.
+     */
+    suspend fun absoluteEpisode(
+        titleUrl: String,
+        source: SourceId,
+        season: Int,
+        number: Int
+    ): Int? {
+        if (season <= 0 || number <= 0) return null
+        val details = try {
+            loadDetails(source, titleUrl)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            onError(t)
+            null
+        } ?: return null
+        val numbered = details.seasons
+            .filter { it.number != null && it.number > 0 }
+            .sortedBy { it.number }
+        if (numbered.none { it.number == season }) return null
+        var before = 0
+        for (s in numbered) {
+            val n = s.number ?: continue
+            if (n >= season) break
+            val list = try {
+                loadEpisodes(source, s.url)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                onError(t)
+                null
+            } ?: return null
+            if (list.isEmpty()) return null
+            before += list.size
+        }
+        return before + number
+    }
+
     private suspend fun fetchCounts(
         source: SourceId,
         seasons: List<Season>,

@@ -61,13 +61,15 @@ class SkipStore(
     }
 
     companion object {
-        private const val FORMAT = 3
+        private const val FORMAT = 4
         const val NON_EMPTY_TTL_MS = 7L * 24 * 60 * 60 * 1000
         const val EMPTY_TTL_MS = 6L * 60 * 60 * 1000
         const val MAX_RECORDS = 500
 
         fun key(query: SkipQuery): String =
             "${query.titleKey}|${query.season ?: 0}|${query.episode}" +
-                "|${query.malId ?: 0}|${query.malEpisode ?: 0}"
+                "|${query.malId ?: 0}|${query.malEpisode ?: 0}" +
+                "|${query.tmdbSeason ?: 0}:${query.tmdbEpisode ?: 0}" +
+                "|${query.tvdbSeason ?: 0}:${query.tvdbEpisode ?: 0}"
     }
 }

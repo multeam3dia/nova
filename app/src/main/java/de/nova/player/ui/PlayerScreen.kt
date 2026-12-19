@@ -107,6 +107,7 @@ import de.nova.player.player.SkipController
 import de.nova.player.player.SkipSeek
 import de.nova.player.player.SkipSettings
 import de.nova.player.player.SkipUiState
+import de.nova.player.metadata.ServiceEpisode
 import de.nova.player.skip.SkipDiagnose
 import de.nova.player.skip.SkipQuery
 import de.nova.player.skip.SkipStamp
@@ -356,6 +357,8 @@ fun PlayerScreen(
         val knownDuration = durationMs
         var diagMalId: Int? = null
         var diagMapped: de.nova.player.metadata.MappedMalEpisode? = null
+        var diagTmdb: ServiceEpisode? = null
+        var diagTvdb: ServiceEpisode? = null
         skipStamps = try {
             withTimeoutOrNull(20_000) {
                 val meta = app.resolveMetadata(kind, now.url, showTitle, source.id)
@@ -371,6 +374,15 @@ fun PlayerScreen(
                     titleUrl = titleUrl
                 )
                 diagMapped = mapped
+                val absolute = mapped?.absoluteEpisode
+                    ?: app.absoluteEpisodeForSkip(kind, now.url, now.season, now.number, source.id)
+                // Only anime can differ from the service's season order. Regular
+                // series and films keep their source season and episode.
+                val serviceMap = if (kind != Kind.ANIME || absolute == null) null else {
+                    app.mapSkipEpisodes(absolute, meta?.ids?.tmdb, meta?.ids?.tvdb)
+                }
+                diagTmdb = serviceMap?.tmdb
+                diagTvdb = serviceMap?.tvdb
                 val query = SkipQuery(
                     titleKey = titleUrl,
                     title = meta?.title ?: showTitle,
@@ -378,19 +390,28 @@ fun PlayerScreen(
                     kind = kind,
                     season = if (kind == Kind.MOVIE) null else now.season,
                     episode = now.number,
-                    absoluteEpisode = mapped?.absoluteEpisode
-                        ?: app.absoluteEpisode(kind, now.url, now.season, now.number, source.id),
+                    absoluteEpisode = absolute,
                     durationMs = knownDuration,
                     imdbId = meta?.ids?.imdb,
                     tmdbId = meta?.ids?.tmdb,
                     malId = mapped?.malId ?: meta?.ids?.mal,
-                    malEpisode = mapped?.episode
+                    malEpisode = mapped?.episode,
+                    tmdbSeason = diagTmdb?.season,
+                    tmdbEpisode = diagTmdb?.episode,
+                    tvdbSeason = diagTvdb?.season,
+                    tvdbEpisode = diagTvdb?.episode
                 )
                 val result = app.skipRepository.load(query)
-                Diagnose.log("Skip", SkipDiagnose.line(meta?.ids?.mal, mapped, result))
+                Diagnose.log(
+                    "Skip",
+                    SkipDiagnose.line(meta?.ids?.mal, mapped, diagTmdb, diagTvdb, result)
+                )
                 result.stamps
             } ?: run {
-                Diagnose.log("Skip", SkipDiagnose.timeoutLine(diagMalId, diagMapped))
+                Diagnose.log(
+                    "Skip",
+                    SkipDiagnose.timeoutLine(diagMalId, diagMapped, diagTmdb, diagTvdb)
+                )
                 emptyList()
             }
         } catch (c: CancellationException) {

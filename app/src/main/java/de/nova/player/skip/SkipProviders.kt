@@ -61,8 +61,13 @@ class TheIntroDbProvider : SkipProvider {
             else -> return emptyList()
         }
         val seasonPart = if (query.kind != Kind.MOVIE) {
-            val season = query.season ?: return emptyList()
-            "&season=$season&episode=${query.episode}"
+            val season = if (query.tmdbId != null) {
+                query.tmdbSeason ?: query.season
+            } else query.season ?: return emptyList()
+            val episode = if (query.tmdbId != null) {
+                query.tmdbEpisode ?: query.episode
+            } else query.episode
+            "&season=$season&episode=$episode"
         } else ""
         val url = "https://api.theintrodb.org/v4/media?$idPart$seasonPart"
         val root = Net.json.parseToJsonElement(Net.apiText(url)).jsonObject
@@ -81,8 +86,9 @@ class IntroDbProvider : SkipProvider {
 
     override suspend fun fetch(query: SkipQuery): List<SkipStamp> {
         val imdb = query.imdbId?.takeIf { it.isNotBlank() } ?: return emptyList()
-        val season = query.season ?: return emptyList()
-        val url = "https://api.introdb.app/segments?imdb_id=${enc(imdb)}&season=$season&episode=${query.episode}"
+        val season = query.tvdbSeason ?: query.season ?: return emptyList()
+        val episode = query.tvdbEpisode ?: query.episode
+        val url = "https://api.introdb.app/segments?imdb_id=${enc(imdb)}&season=$season&episode=$episode"
         val root = Net.json.parseToJsonElement(Net.apiText(url)).jsonObject
         val out = ArrayList<SkipStamp>()
         addSegments(root["intro"], SkipType.INTRO, out, skipLowConfidence = true)

@@ -24,10 +24,15 @@ import de.nova.player.metadata.MetadataCorrections
 import de.nova.player.metadata.MetadataMatcher
 import de.nova.player.metadata.MetadataResolver
 import de.nova.player.metadata.MappedMalEpisode
+import de.nova.player.metadata.MappedSkipEpisodes
 import de.nova.player.metadata.MetadataService
 import de.nova.player.metadata.MetadataStore
+import de.nova.player.metadata.SkipEpisodeMapStore
+import de.nova.player.metadata.SkipEpisodeMapper
 import de.nova.player.metadata.TitleMetadata
+import de.nova.player.metadata.TmdbClient
 import de.nova.player.metadata.completeEpisodeCount
+import de.nova.player.metadata.fetchTvdbSeasons
 import de.nova.player.skip.AniSkipProvider
 import de.nova.player.skip.AnimeSkipProvider
 import de.nova.player.skip.IntroDbProvider
@@ -81,6 +86,7 @@ class NovaApp : Application() {
 
     private lateinit var metadataService: MetadataService
     private lateinit var animeEpisodeMapper: AnimeEpisodeMapper
+    private lateinit var skipEpisodeMapper: SkipEpisodeMapper
     lateinit var skipRepository: SkipRepository
         private set
     @Volatile
@@ -186,6 +192,27 @@ class NovaApp : Application() {
                 }
             },
             onError = { Diagnose.record("Anime-Folgen", it) }
+        )
+        val skipMapFile = File(filesDir, "skip_episode_map.json")
+        skipEpisodeMapper = SkipEpisodeMapper(
+            store = SkipEpisodeMapStore(
+                read = {
+                    runCatching {
+                        if (skipMapFile.exists()) skipMapFile.readText() else null
+                    }.getOrNull()
+                },
+                write = { text ->
+                    cacheWriter.execute {
+                        runCatching { skipMapFile.writeText(text) }
+                    }
+                }
+            ),
+            fetchTmdb = { id ->
+                val token = settings.flow.first().tmdbToken.ifBlank { EmbeddedSecrets.tmdbToken }
+                TmdbClient(token).seasonCounts(id)
+            },
+            fetchTvdb = { id -> fetchTvdbSeasons(id) },
+            onError = { Diagnose.record("Skip-Mapping", it) }
         )
         val metadataFile = File(filesDir, "metadata.json")
         metadata = MetadataStore(
@@ -554,6 +581,53 @@ class NovaApp : Application() {
             throw c
         } catch (t: Throwable) {
             Diagnose.record("Anime-Folgen", t)
+            null
+        }
+    }
+
+    /** Absolute episode from the source season counts, even when no MAL ID is known. */
+    suspend fun absoluteEpisodeForSkip(
+        kind: Kind,
+        pageUrl: String,
+        season: Int,
+        number: Int,
+        source: SourceId = Sources.of(kind).id
+    ): Int? {
+        if (kind != Kind.ANIME) return appAbsoluteEpisodeFallback(kind, pageUrl, season, number, source)
+        val titleUrl = runCatching { Sources.byId(source).titleUrl(pageUrl) }.getOrNull()
+            ?: return null
+        return try {
+            animeEpisodeMapper.absoluteEpisode(titleUrl, source, season, number)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            Diagnose.record("Anime-Folgen", t)
+            null
+        }
+    }
+
+    private fun appAbsoluteEpisodeFallback(
+        kind: Kind,
+        pageUrl: String,
+        season: Int,
+        number: Int,
+        source: SourceId
+    ): Int? = absoluteEpisode(kind, pageUrl, season, number, source)
+
+    /** Maps an absolute episode to the TMDB and TVDB orders used by TheIntroDB and IntroDB. */
+    suspend fun mapSkipEpisodes(
+        absoluteEpisode: Int?,
+        tmdbId: Int?,
+        tvdbId: Int?
+    ): MappedSkipEpisodes? {
+        if (absoluteEpisode == null || absoluteEpisode <= 0) return null
+        if (tmdbId == null && tvdbId == null) return null
+        return try {
+            skipEpisodeMapper.map(absoluteEpisode, tmdbId, tvdbId)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            Diagnose.record("Skip-Mapping", t)
             null
         }
     }

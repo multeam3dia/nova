@@ -87,6 +87,36 @@ class SkipProvidersTest {
     }
 
     @Test
+    fun theIntroDbUsesMappedTmdbSeasonAndEpisode() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            assertTrue(url.startsWith("https://api.theintrodb.org/v4/media?tmdb_id=30983&season=1&episode=46"))
+            """{"intro":{"start_ms":1000,"end_ms":5000}}"""
+        }
+        val stamps = TheIntroDbProvider().fetch(
+            SkipQuery(
+                "key", "Detektiv Conan", 1996, Kind.ANIME, 2, 17, 46, 1_400_000,
+                "tt0131179", 30983, 235, tmdbSeason = 1, tmdbEpisode = 46
+            )
+        )
+        assertEquals(listOf(SkipStamp(SkipType.INTRO, 1_000, 5_000)), stamps)
+    }
+
+    @Test
+    fun introDbUsesMappedTvdbSeasonAndEpisode() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            assertTrue(url.startsWith("https://api.introdb.app/segments?imdb_id=tt1&season=2&episode=18"))
+            """{"outro":{"start_ms":90000,"end_ms":95000,"confidence":0.9}}"""
+        }
+        val stamps = IntroDbProvider().fetch(
+            SkipQuery(
+                "key", "X", null, Kind.ANIME, 2, 17, 46, 1_400_000,
+                "tt1", 30983, 235, tvdbSeason = 2, tvdbEpisode = 18
+            )
+        )
+        assertEquals(listOf(SkipStamp(SkipType.ENDING, 90_000, 95_000)), stamps)
+    }
+
+    @Test
     fun introDbSkipsLowConfidenceAndUsesFallbackIds() = runBlocking {
         Net.apiTransport = { url, _, _ ->
             assertTrue(url.startsWith("https://api.introdb.app/segments?imdb_id=tt1&season=1&episode=2"))
