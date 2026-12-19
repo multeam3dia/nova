@@ -1,5 +1,6 @@
 package de.nova.player
 
+import de.nova.player.core.HttpError
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
 import de.nova.player.skip.AniSkipProvider
@@ -61,11 +62,100 @@ class SkipProvidersTest {
         Net.apiTransport = { url, _, _ ->
             assertTrue(url.startsWith("https://api.aniskip.com/v2/skip-times/52299/1?"))
             assertTrue(url.contains("types[]=op"))
-            assertTrue(url.contains("episodeLength=1400"))
+            assertTrue(url.contains("episodeLength=0"))
             """{"found":true,"results":[{"interval":{"startTime":10.0,"endTime":100.0},"skipType":"op","skipId":"1","episodeLength":1400.0}]}"""
         }
         val stamps = AniSkipProvider().fetch(SkipQuery("key", "X", null, Kind.ANIME, 1, 1, 1, 1_400_000, null, null, 52299))
         assertEquals(listOf(SkipStamp(SkipType.OPENING, 10_000, 100_000)), stamps)
+    }
+
+    @Test
+    fun aniSkipSelectsClosestReleaseWithoutLengthFilter() = runBlocking {
+        var calls = 0
+        Net.apiTransport = { url, _, _ ->
+            calls++
+            assertTrue(url.contains("episodeLength=0"))
+            """{"found":true,"results":[
+                {"interval":{"startTime":32.0,"endTime":110.0},"skipType":"op","episodeLength":1416.0},
+                {"interval":{"startTime":2.0,"endTime":92.0},"skipType":"recap","episodeLength":1389.1}
+            ]}"""
+        }
+        val stamps = AniSkipProvider().fetch(
+            SkipQuery("key", "X", null, Kind.ANIME, 1, 1, 1, 1_400_000, null, null, 52299)
+        )
+        assertEquals(
+            listOf(
+                SkipStamp(SkipType.RECAP, 2_000, 92_000),
+                SkipStamp(SkipType.OPENING, 32_000, 110_000)
+            ),
+            stamps
+        )
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun aniSkipFallsBackWhenOneReleaseDoesNotFitAndMergesByType() = runBlocking {
+        val urls = ArrayList<String>()
+        Net.apiTransport = { url, _, _ ->
+            urls.add(url)
+            if (url.contains("episodeLength=0")) {
+                """{"found":true,"results":[
+                    {"interval":{"startTime":32.0,"endTime":110.0},"skipType":"op","episodeLength":1416.0},
+                    {"interval":{"startTime":1290.0,"endTime":1375.0},"skipType":"ed","episodeLength":1389.0}
+                ]}"""
+            } else {
+                """{"found":true,"results":[
+                    {"interval":{"startTime":1292.0,"endTime":1375.0},"skipType":"ed","episodeLength":1416.0},
+                    {"interval":{"startTime":32.0,"endTime":110.0},"skipType":"op","episodeLength":1416.0}
+                ]}"""
+            }
+        }
+        val stamps = AniSkipProvider().fetch(
+            SkipQuery("key", "X", null, Kind.ANIME, 1, 1, 1, 1_422_000, null, null, 52299)
+        )
+        assertEquals(
+            listOf(
+                SkipStamp(SkipType.OPENING, 32_000, 110_000),
+                SkipStamp(SkipType.ENDING, 1_292_000, 1_375_000)
+            ),
+            stamps
+        )
+        assertEquals(2, urls.size)
+        assertTrue(urls[0].contains("episodeLength=0"))
+        assertTrue(urls[1].contains("episodeLength=1422"))
+    }
+
+    @Test
+    fun aniSkipFallsBackToActualLengthWhenNoReleaseFits() = runBlocking {
+        val urls = ArrayList<String>()
+        Net.apiTransport = { url, _, _ ->
+            urls.add(url)
+            if (url.contains("episodeLength=0")) {
+                """{"found":true,"results":[
+                    {"interval":{"startTime":32.0,"endTime":110.0},"skipType":"op","episodeLength":1416.0}
+                ]}"""
+            } else {
+                """{"found":true,"results":[
+                    {"interval":{"startTime":13.9,"endTime":115.9},"skipType":"op","episodeLength":1455.2}
+                ]}"""
+            }
+        }
+        val stamps = AniSkipProvider().fetch(
+            SkipQuery("key", "X", null, Kind.ANIME, 1, 1, 1, 1_440_000, null, null, 52299)
+        )
+        assertEquals(listOf(SkipStamp(SkipType.OPENING, 13_900, 115_900)), stamps)
+        assertEquals(2, urls.size)
+        assertTrue(urls[0].contains("episodeLength=0"))
+        assertTrue(urls[1].contains("episodeLength=1440"))
+    }
+
+    @Test
+    fun aniSkipTreats404AsNoTimes() = runBlocking {
+        Net.apiTransport = { _, _, _ -> throw HttpError(404, "https://api.aniskip.com") }
+        val stamps = AniSkipProvider().fetch(
+            SkipQuery("key", "X", null, Kind.ANIME, 2, 17, 46, 1_440_000, null, null, 235, 46)
+        )
+        assertTrue(stamps.isEmpty())
     }
 
     @Test

@@ -1,5 +1,6 @@
 package de.nova.player.skip
 
+import de.nova.player.core.HttpError
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
 import kotlinx.serialization.json.JsonArray
@@ -14,23 +15,50 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToLong
 
 class AniSkipProvider : SkipProvider {
     override val name = "AniSkip"
     override val supportedKinds = setOf(Kind.ANIME)
 
+    private data class Candidate(val stamp: SkipStamp, val lengthSec: Double?)
+
     override suspend fun fetch(query: SkipQuery): List<SkipStamp> {
         if (query.kind != Kind.ANIME) return emptyList()
         val malId = query.malId ?: return emptyList()
         val episode = query.malEpisode ?: query.absoluteEpisode ?: query.episode
-        val lengthSec = query.durationMs / 1000
+        val actualSec = query.durationMs / 1000.0
+        // First ask across every release, then keep the entry closest to our
+        // video length. When an entry does not fit or none fits, ask AniSkip
+        // for our length too and merge both sets per type.
+        val all = request(malId, episode, 0L)
+        if (all.isEmpty()) return emptyList()
+        val first = selectMatching(all, actualSec)
+        val outside = all.any {
+            val length = it.lengthSec
+            length == null || length <= 0 || abs(length - actualSec) > LENGTH_TOLERANCE_SEC
+        }
+        if (first.isNotEmpty() && !outside) return clean(first)
+        // Some entries came from another release, or none matched. Ask the API
+        // with our own length and merge both sets per type by closest length.
+        val fallback = request(malId, episode, (query.durationMs / 1000).coerceAtLeast(1L))
+        return clean(selectMatching(all + fallback, actualSec))
+    }
+
+    private suspend fun request(malId: Int, episode: Int, lengthSec: Long): List<Candidate> {
         val url = "https://api.aniskip.com/v2/skip-times/$malId/$episode?" +
             "types[]=op&types[]=ed&types[]=mixed-op&types[]=mixed-ed&types[]=recap&episodeLength=$lengthSec"
-        val root = Net.json.parseToJsonElement(Net.apiText(url)).jsonObject
+        val raw = try {
+            Net.apiText(url)
+        } catch (e: HttpError) {
+            if (e.code == 404) return emptyList()
+            throw e
+        }
+        val root = Net.json.parseToJsonElement(raw).jsonObject
         if (root.bool("found") == false) return emptyList()
         val results = root["results"] as? JsonArray ?: return emptyList()
-        val out = ArrayList<SkipStamp>()
+        val out = ArrayList<Candidate>()
         for (el in results) {
             val obj = el as? JsonObject ?: continue
             val interval = obj["interval"] as? JsonObject ?: continue
@@ -44,9 +72,28 @@ class AniSkipProvider : SkipProvider {
                 "mixed-ed" -> SkipType.MIXED_ENDING
                 else -> continue
             }
-            validStamp(type, start, end)?.let { out.add(it) }
+            val stamp = validStamp(type, start, end) ?: continue
+            out.add(Candidate(stamp, obj.double("episodeLength")))
         }
-        return clean(out)
+        return out
+    }
+
+    private fun selectMatching(candidates: List<Candidate>, actualSec: Double): List<SkipStamp> {
+        val known = candidates.filter {
+            val length = it.lengthSec
+            length != null && length > 0 && abs(length - actualSec) <= LENGTH_TOLERANCE_SEC
+        }
+        val pool = if (known.isNotEmpty()) known else candidates.filter { it.lengthSec == null }
+        return pool.groupBy { it.stamp.type }.values.mapNotNull { group ->
+            group.minByOrNull { candidate ->
+                candidate.lengthSec?.let { abs(it - actualSec) } ?: Double.MAX_VALUE
+            }?.stamp
+        }
+    }
+
+    companion object {
+        /** AniSkip's own episodeLength search window is about ±20 seconds. */
+        const val LENGTH_TOLERANCE_SEC = 20.0
     }
 }
 
