@@ -31,6 +31,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * with the AniWorld results, so AniWorld wins on duplicates.
  */
 internal object SeriesAnimeFilter {
+    // The AniWorld index refreshes after this time. The SerienStream anime
+    // index is loaded at app start and kept until the app process ends.
     private const val TTL_MS = 30 * 60 * 1000L
     private const val FAIL_TTL_MS = 60 * 1000L
     private const val IMDB_TTL_MS = 30 * 60 * 1000L
@@ -133,7 +135,11 @@ internal object SeriesAnimeFilter {
     fun titleKey(title: String): String =
         TitleText.key(TitleText.cleanTitle(title))
 
-    /** Loads the SerienStream anime genre list; call parallel to the series page. */
+    /**
+     * Loads the SerienStream anime genre list. Called in the background at app
+     * start and parallel to the series page; the list stays in memory until
+     * the app process ends.
+     */
     suspend fun prepare() {
         stIndex()
     }
@@ -144,32 +150,24 @@ internal object SeriesAnimeFilter {
     private suspend fun stIndex(): CatalogIndex {
         val now = System.currentTimeMillis()
         stCatalog?.let { current ->
-            if (now - stLoadedAt <= TTL_MS) {
-                note(
-                    "Serienstream-Index: aus Cache (${current.urls.size} Anime-Titel, " +
-                        "Alter=${(now - stLoadedAt) / 1000} s)"
-                )
-                return current
-            }
-            if (now - stFailedAt <= FAIL_TTL_MS) return current
+            note(
+                "Serienstream-Index: aus Cache (${current.urls.size} Anime-Titel, " +
+                    "Alter=${(now - stLoadedAt) / 1000} s)"
+            )
+            return current
         }
-        if (stCatalog == null && now - stFailedAt <= FAIL_TTL_MS) return emptyIndex()
+        if (now - stFailedAt <= FAIL_TTL_MS) return emptyIndex()
         return stMutex.withLock {
             val time = System.currentTimeMillis()
-            val current = stCatalog
-            if (current != null) {
-                if (time - stLoadedAt <= TTL_MS) return@withLock current
-                if (time - stFailedAt <= FAIL_TTL_MS) return@withLock current
-            } else if (time - stFailedAt <= FAIL_TTL_MS) {
-                return@withLock emptyIndex()
-            }
+            stCatalog?.let { current -> return@withLock current }
+            if (time - stFailedAt <= FAIL_TTL_MS) return@withLock emptyIndex()
             try {
                 val catalog = SerienstreamSource().animeCatalogTitles()
                 val built = withContext(Dispatchers.Default) { buildIndex(catalog) }
                 if (built.urls.isEmpty()) {
                     note("Serienstream-Index: leer (${catalog.entries.size} Einträge)")
                     stFailedAt = time
-                    current ?: emptyIndex()
+                    emptyIndex()
                 } else {
                     note("Serienstream-Index: ${built.urls.size} Anime-Titel von ${catalog.entries.size} Einträgen")
                     stCatalog = built
@@ -182,7 +180,7 @@ internal object SeriesAnimeFilter {
             } catch (t: Throwable) {
                 note("Serienstream-Index fehlgeschlagen: ${t.javaClass.simpleName}: ${t.message.orEmpty()}")
                 stFailedAt = time
-                current ?: emptyIndex()
+                emptyIndex()
             }
         }
     }

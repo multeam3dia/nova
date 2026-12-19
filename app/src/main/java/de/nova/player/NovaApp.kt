@@ -240,6 +240,10 @@ class NovaApp : Application() {
         }
         SeriesAnimeFilter.saveDetails = { details -> cache.putDetails(details.url, details) }
         SeriesAnimeFilter.onTrace = { Diagnose.log("Anime-Filter", it) }
+        // Load the SerienStream anime list in the background and keep it for
+        // the whole app run, so the first series view and the first anime
+        // search do not wait for the list.
+        scope.launch { quietly { SeriesAnimeFilter.prepare() } }
         val assetText = runCatching {
             assets.open("metadata/corrections.json").bufferedReader().use { it.readText() }
         }.getOrNull()

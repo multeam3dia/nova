@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,9 +36,6 @@ import de.nova.player.core.Card
 import de.nova.player.core.Kind
 import kotlinx.coroutines.delay
 
-// About one third shorter than before (5 s).
-private const val HISTORY_HIDE_MS = 3_300L
-
 /**
  * The search part of the start screen. The state lives in [HomeScreen], so the
  * results stay when the user looks at another section and comes back.
@@ -58,26 +57,31 @@ fun SearchSection(
     val isTv = LocalIsTv.current
     // The history shows while the search field or a chip of the history has
     // the focus. After the focus leaves, it stays a few seconds, so the user
-    // has time to move to a chip and pick a term.
-    var fieldFocused by remember { mutableStateOf(false) }
-    var historyFocused by remember { mutableStateOf(false) }
-    var historyVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(fieldFocused || historyFocused, history) {
+    // has time to move to a chip and pick a term. A tap on the field opens it
+    // again, also when the field kept the focus (see SearchHistoryLogic).
+    var historyUi by remember { mutableStateOf(SearchHistoryUi()) }
+    val fieldInteraction = remember { MutableInteractionSource() }
+    LaunchedEffect(historyUi.fieldFocused || historyUi.historyFocused, history) {
         if (history.isEmpty()) {
-            historyVisible = false
-        } else if (fieldFocused || historyFocused) {
-            historyVisible = true
+            historyUi = SearchHistoryLogic.afterWait(historyUi, false)
+        } else if (historyUi.fieldFocused || historyUi.historyFocused) {
+            historyUi = SearchHistoryLogic.afterWait(historyUi, true)
         } else {
-            delay(HISTORY_HIDE_MS)
-            historyVisible = false
+            delay(SearchHistoryLogic.HIDE_MS)
+            historyUi = SearchHistoryLogic.afterWait(historyUi, history.isNotEmpty())
+        }
+    }
+    LaunchedEffect(fieldInteraction, history) {
+        fieldInteraction.interactions.collect { interaction ->
+            if (interaction is PressInteraction.Release) {
+                historyUi = SearchHistoryLogic.onFieldTap(historyUi, history.isNotEmpty())
+            }
         }
     }
     // Going down to the covers closes the history right away, also on a phone
     // where the focus stays on the search field while scrolling.
     fun closeHistory() {
-        historyVisible = false
-        // The covers hold the focus now, so the field is no longer active.
-        fieldFocused = false
+        historyUi = SearchHistoryLogic.close(historyUi)
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -91,12 +95,19 @@ fun SearchSection(
                 onValueChange = onQueryChange,
                 label = "Titel suchen",
                 onDone = { onSearch(query) },
+                interactionSource = fieldInteraction,
                 modifier = Modifier
                     .weight(1f)
                     // No fixed height: the field takes the height it needs for
                     // the label and the text. A fixed height cut the text off
                     // at the bottom.
-                    .onFocusChanged { fieldFocused = it.isFocused || it.hasFocus }
+                    .onFocusChanged {
+                        historyUi = SearchHistoryLogic.onFieldFocus(
+                            historyUi,
+                            it.isFocused || it.hasFocus,
+                            history.isNotEmpty()
+                        )
+                    }
                     .padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 8.dp)
             )
             if (!isTv) {
@@ -116,10 +127,18 @@ fun SearchSection(
         )
         // The history stays visible after a search too, so the user always
         // sees the last terms and can pick one with the remote.
-        if (history.isNotEmpty() && historyVisible) {
+        if (history.isNotEmpty() && historyUi.visible) {
             // hasFocus also reports the focus of the chips inside, so the
             // history stays while the user picks a term.
-            Box(Modifier.onFocusChanged { historyFocused = it.hasFocus }) {
+            Box(
+                Modifier.onFocusChanged {
+                    historyUi = SearchHistoryLogic.onHistoryFocus(
+                        historyUi,
+                        it.hasFocus,
+                        history.isNotEmpty()
+                    )
+                }
+            ) {
                 HistoryRow(
                     history,
                     onSelect = { text ->

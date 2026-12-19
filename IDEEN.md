@@ -969,6 +969,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.50 (19.12.2026)
+
+- Suche: Ein Antippen des Suchfelds öffnet den Suchverlauf wieder, auch wenn das Feld den Fokus behalten hat (z. B. auf dem Handy beim Öffnen der Tastatur).
+- Suche: Suchtext und Ergebnisse bleiben beim Wechsel zwischen „Beliebt“, „A–Z“, „Genre“ und „Suche“ innerhalb der Hauptkategorie erhalten. Nur ein Wechsel zu einer anderen Hauptkategorie löscht sie; erneutes Antippen der aktiven Kategorie nicht. Alte Cover erscheinen nie unter anderem oder leerem Suchtext. Ergebnisse werden im Speicher bis zum App-Ende pro Bereich gehalten; eine Suche mit demselben Text zeigt das Ergebnis sofort, eine Suche mit anderem Text ersetzt es.
+- Anime-Filter: Der Serienstream-Anime-Index wird beim App-Start im Hintergrund geladen und bis zum App-Ende im Speicher gehalten. Danach nutzen Serienansichten und die Anime-Suche den geladenen Index ohne erneutes Laden.
+
 ## Stand 0.9.49 (19.12.2026)
 
 - Metadaten: TMDB liefert zusätzlich alternative Titel (z. B. „Hiiro no Kakera“, „Arcana Famiglia“, „Goddess Café Terrace“), wenn der Haupttitel vom Seitentitel abweicht. Bei exakter Titelähnlichkeit bleibt der Abruf aus; Fehler stören die Zuordnung nicht.

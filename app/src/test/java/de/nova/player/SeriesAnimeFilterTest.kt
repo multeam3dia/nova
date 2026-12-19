@@ -718,4 +718,30 @@ class SeriesAnimeFilterTest {
         assertTrue(messages.any { it.contains("Zeitbudget erreicht") })
         assertTrue(messages.any { it.contains("als zweifelhaft gewertet") })
     }
+
+    @Test
+    fun preloadLoadsIndexOnceAndKeepsItInMemory() = runBlocking {
+        SeriesAnimeFilter.prepare()
+        assertEquals(1, stGenreRequests)
+        val urls = SeriesAnimeFilter.animeUrls()
+        assertTrue("https://serienstream.to/serie/attack-on-titan" in urls)
+        assertFalse("https://serienstream.to/serie/dark" in urls)
+        val cards = listOf(
+            Card(
+                title = "Attack on Titan",
+                url = "https://serienstream.to/serie/attack-on-titan",
+                source = SourceId.SERIENSTREAM,
+                kind = Kind.SERIES
+            ),
+            Card(
+                title = "Dark",
+                url = "https://serienstream.to/serie/dark",
+                source = SourceId.SERIENSTREAM,
+                kind = Kind.SERIES
+            )
+        )
+        assertEquals(listOf("Dark"), SeriesAnimeFilter.filterCards(cards).map { it.title })
+        SeriesAnimeFilter.prepare()
+        assertEquals(1, stGenreRequests)
+    }
 }

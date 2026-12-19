@@ -11,6 +11,12 @@ import kotlinx.coroutines.coroutineScope
 /** Search across all three catalogs at once. */
 object SearchLogic {
 
+    private data class CachedResult(val query: String, val cards: List<Card>)
+
+    // Last result per scope (0 = all catalogs, 1 and up = the categories).
+    // Kept until the app process ends, so the same search is shown at once.
+    private val cache = java.util.concurrent.ConcurrentHashMap<Int, CachedResult>()
+
     private val CONNECTOR_WORD = Regex("""(?i)(?<!\p{L})(?:und|and)(?!\p{L})""")
     private val AMPERSAND = Regex("""\s*[&+]\s*""")
     private val SPACES = Regex("""\s+""")
@@ -36,6 +42,29 @@ object SearchLogic {
         }
         merge(lists, trace)
     }
+
+    /** Keeps the result of a search until another text is searched in this scope. */
+    fun remember(scope: Int, query: String, cards: List<Card>) {
+        val key = queryKey(query)
+        if (key.isEmpty()) return
+        cache[scope] = CachedResult(key, cards)
+    }
+
+    /** The kept result for this scope and text, or null when another text was searched. */
+    fun cached(scope: Int, query: String): List<Card>? {
+        val key = queryKey(query)
+        if (key.isEmpty()) return null
+        val hit = cache[scope] ?: return null
+        return if (hit.query == key) hit.cards else null
+    }
+
+    /** Test seam: drops all kept search results. */
+    fun clearCache() {
+        cache.clear()
+    }
+
+    private fun queryKey(query: String): String =
+        query.trim().replace(SPACES, " ").lowercase()
 
     /** Searches one catalog with every spelling variant and joins the hits. */
     suspend fun one(kind: Kind, query: String, trace: (String) -> Unit = {}): List<Card> {

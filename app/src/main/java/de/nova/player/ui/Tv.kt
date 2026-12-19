@@ -2,6 +2,7 @@ package de.nova.player.ui
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -93,7 +94,8 @@ fun TvTextField(
     label: String,
     modifier: Modifier = Modifier,
     secret: Boolean = false,
-    onDone: () -> Unit = {}
+    onDone: () -> Unit = {},
+    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() }
 ) {
     val isTv = LocalIsTv.current
     var editing by rememberSaveable { mutableStateOf(!isTv) }
@@ -113,6 +115,7 @@ fun TvTextField(
         onValueChange = onValueChange,
         singleLine = true,
         readOnly = !active,
+        interactionSource = interactionSource,
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         label = { Text(label) },
         trailingIcon = if (!active) {

@@ -10,6 +10,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -19,11 +20,13 @@ class SearchLogicTest {
     @Before
     fun setUp() {
         SeriesAnimeFilter.clear()
+        SearchLogic.clearCache()
     }
 
     @After
     fun tearDown() {
         SeriesAnimeFilter.clear()
+        SearchLogic.clearCache()
     }
 
     private fun card(title: String, url: String, kind: Kind) = Card(
@@ -238,6 +241,34 @@ class SearchLogicTest {
         )
         val sorted = SearchLogic.relevance(listOf(aw, st), "30-sai")
         assertEquals(setOf(aw.url, st.url), sorted.map { it.url }.toSet())
+    }
+
+    @Test
+    fun searchCacheKeepsTheLastResultPerScopeUntilOtherText() {
+        val naruto = listOf(card("Naruto", "a1", Kind.ANIME))
+        SearchLogic.remember(2, "Naruto", naruto)
+        // Same text with other spaces or case gives the kept result.
+        assertEquals(naruto, SearchLogic.cached(2, " naruto "))
+        assertEquals(naruto, SearchLogic.cached(2, "NARUTO"))
+        // Another scope has its own result.
+        assertNull(SearchLogic.cached(1, "Naruto"))
+        assertNull(SearchLogic.cached(0, "Naruto"))
+        // Another text has no result; the old result is not used for it.
+        assertNull(SearchLogic.cached(2, "One Piece"))
+        val onePiece = listOf(card("One Piece", "a2", Kind.ANIME))
+        SearchLogic.remember(2, "One Piece", onePiece)
+        assertNull(SearchLogic.cached(2, "Naruto"))
+        assertEquals(onePiece, SearchLogic.cached(2, "one piece"))
+        // The other scope keeps its result.
+        SearchLogic.remember(1, "Naruto", naruto)
+        assertEquals(naruto, SearchLogic.cached(1, "Naruto"))
+        assertEquals(onePiece, SearchLogic.cached(2, "One Piece"))
+        SearchLogic.clearCache()
+        assertNull(SearchLogic.cached(1, "Naruto"))
+        assertNull(SearchLogic.cached(2, "One Piece"))
+        // Blank text is never kept.
+        SearchLogic.remember(2, "   ", naruto)
+        assertNull(SearchLogic.cached(2, "   "))
     }
 
     @Test
