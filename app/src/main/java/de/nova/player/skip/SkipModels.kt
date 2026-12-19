@@ -27,7 +27,9 @@ data class SkipQuery(
     val durationMs: Long,
     val imdbId: String?,
     val tmdbId: Int?,
-    val malId: Int?
+    val malId: Int?,
+    /** Episode number in the resolved MAL entry, when it differs from the source episode. */
+    val malEpisode: Int? = null
 )
 
 interface SkipProvider {

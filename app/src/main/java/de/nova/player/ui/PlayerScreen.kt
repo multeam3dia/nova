@@ -354,20 +354,32 @@ fun PlayerScreen(
         if (!playbackStarted || durationMs <= 0L) return@LaunchedEffect
         val knownDuration = durationMs
         skipStamps = try {
-            withTimeoutOrNull(5_000) {
+            withTimeoutOrNull(20_000) {
                 val meta = app.resolveMetadata(kind, now.url, showTitle, source.id)
+                val titleUrl = source.titleUrl(now.url)
+                val mapped = app.mapMalEpisode(
+                    kind = kind,
+                    pageUrl = now.url,
+                    season = now.season,
+                    number = now.number,
+                    source = source.id,
+                    malId = meta?.ids?.mal,
+                    titleUrl = titleUrl
+                )
                 val query = SkipQuery(
-                    titleKey = source.titleUrl(now.url),
+                    titleKey = titleUrl,
                     title = meta?.title ?: showTitle,
                     year = meta?.year,
                     kind = kind,
                     season = if (kind == Kind.MOVIE) null else now.season,
                     episode = now.number,
-                    absoluteEpisode = app.absoluteEpisode(kind, now.url, now.season, now.number, source.id),
+                    absoluteEpisode = mapped?.absoluteEpisode
+                        ?: app.absoluteEpisode(kind, now.url, now.season, now.number, source.id),
                     durationMs = knownDuration,
                     imdbId = meta?.ids?.imdb,
                     tmdbId = meta?.ids?.tmdb,
-                    malId = meta?.ids?.mal
+                    malId = mapped?.malId ?: meta?.ids?.mal,
+                    malEpisode = mapped?.episode
                 )
                 app.skipRepository.load(query).stamps
             } ?: emptyList()

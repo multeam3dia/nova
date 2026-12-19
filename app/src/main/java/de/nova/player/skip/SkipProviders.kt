@@ -23,7 +23,7 @@ class AniSkipProvider : SkipProvider {
     override suspend fun fetch(query: SkipQuery): List<SkipStamp> {
         if (query.kind != Kind.ANIME) return emptyList()
         val malId = query.malId ?: return emptyList()
-        val episode = query.absoluteEpisode ?: query.episode
+        val episode = query.malEpisode ?: query.absoluteEpisode ?: query.episode
         val lengthSec = query.durationMs / 1000
         val url = "https://api.aniskip.com/v2/skip-times/$malId/$episode?" +
             "types[]=op&types[]=ed&types[]=mixed-op&types[]=mixed-ed&types[]=recap&episodeLength=$lengthSec"

@@ -45,6 +45,18 @@ class SkipProvidersTest {
     }
 
     @Test
+    fun aniSkipUsesMappedMalEpisode() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            assertTrue(url.startsWith("https://api.aniskip.com/v2/skip-times/25777/3?"))
+            """{"found":false,"results":[]}"""
+        }
+        val stamps = AniSkipProvider().fetch(
+            SkipQuery("key", "X", null, Kind.ANIME, 2, 1, 26, 1_400_000, null, null, 25777, 3)
+        )
+        assertTrue(stamps.isEmpty())
+    }
+
+    @Test
     fun aniSkipMapsIntervals() = runBlocking {
         Net.apiTransport = { url, _, _ ->
             assertTrue(url.startsWith("https://api.aniskip.com/v2/skip-times/52299/1?"))

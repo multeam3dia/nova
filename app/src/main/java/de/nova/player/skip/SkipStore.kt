@@ -16,7 +16,7 @@ class SkipStore(
 
     @Serializable
     private data class StorageFile(
-        val format: Int = 1,
+        val format: Int = FORMAT,
         val entries: List<Entry> = emptyList()
     )
 
@@ -29,7 +29,7 @@ class SkipStore(
         loaded = true
         val raw = read() ?: return
         val file = runCatching { json.decodeFromString<StorageFile>(raw) }.getOrNull() ?: return
-        if (file.format != 1) return
+        if (file.format != FORMAT) return
         for (entry in file.entries) entries[entry.key] = entry
     }
 
@@ -56,11 +56,13 @@ class SkipStore(
     }
 
     companion object {
+        private const val FORMAT = 2
         const val NON_EMPTY_TTL_MS = 7L * 24 * 60 * 60 * 1000
         const val EMPTY_TTL_MS = 6L * 60 * 60 * 1000
         const val MAX_RECORDS = 500
 
         fun key(query: SkipQuery): String =
-            "${query.titleKey}|${query.season ?: 0}|${query.episode}"
+            "${query.titleKey}|${query.season ?: 0}|${query.episode}" +
+                "|${query.malId ?: 0}|${query.malEpisode ?: 0}"
     }
 }

@@ -14,6 +14,8 @@ import de.nova.player.data.NewEpisodesStore
 import de.nova.player.data.SettingsStore
 import de.nova.player.data.StorageInfo
 import de.nova.player.data.isTelevision
+import de.nova.player.metadata.AnimeEpisodeMapStore
+import de.nova.player.metadata.AnimeEpisodeMapper
 import de.nova.player.metadata.EmbeddedSecrets
 import de.nova.player.metadata.ImdbSuggestionClient
 import de.nova.player.metadata.MdbListAuth
@@ -21,6 +23,7 @@ import de.nova.player.metadata.MdbListOAuth
 import de.nova.player.metadata.MetadataCorrections
 import de.nova.player.metadata.MetadataMatcher
 import de.nova.player.metadata.MetadataResolver
+import de.nova.player.metadata.MappedMalEpisode
 import de.nova.player.metadata.MetadataService
 import de.nova.player.metadata.MetadataStore
 import de.nova.player.metadata.TitleMetadata
@@ -77,6 +80,7 @@ class NovaApp : Application() {
         private set
 
     private lateinit var metadataService: MetadataService
+    private lateinit var animeEpisodeMapper: AnimeEpisodeMapper
     lateinit var skipRepository: SkipRepository
         private set
     @Volatile
@@ -144,6 +148,44 @@ class NovaApp : Application() {
                     runCatching { newFile.writeText(text) }
                 }
             }
+        )
+        val animeMapFile = File(filesDir, "anime_episode_map.json")
+        animeEpisodeMapper = AnimeEpisodeMapper(
+            store = AnimeEpisodeMapStore(
+                read = {
+                    runCatching {
+                        if (animeMapFile.exists()) animeMapFile.readText() else null
+                    }.getOrNull()
+                },
+                write = { text ->
+                    cacheWriter.execute {
+                        runCatching { animeMapFile.writeText(text) }
+                    }
+                }
+            ),
+            loadDetails = { source, url ->
+                cache.details(url) ?: try {
+                    Sources.byId(source).details(url).also { cache.putDetails(url, it) }
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    Diagnose.record("Anime-Folgen", t)
+                    cache.savedDetails(url)
+                }
+            },
+            loadEpisodes = { source, url ->
+                cache.episodes(url) ?: try {
+                    Sources.byId(source).episodes(url).also { list ->
+                        if (list.isNotEmpty()) cache.putEpisodes(url, list)
+                    }
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    Diagnose.record("Anime-Folgen", t)
+                    cache.savedEpisodes(url)
+                }
+            },
+            onError = { Diagnose.record("Anime-Folgen", it) }
         )
         val metadataFile = File(filesDir, "metadata.json")
         metadata = MetadataStore(
@@ -489,6 +531,32 @@ class NovaApp : Application() {
         title: String,
         source: SourceId = Sources.of(kind).id
     ): TitleMetadata? = metadataService.resolve(kind, pageUrl, title, source)
+
+    /**
+     * Maps an anime episode of a source season to its MAL entry and episode number.
+     * Returns null for films, specials and when the mapping is not available.
+     */
+    suspend fun mapMalEpisode(
+        kind: Kind,
+        pageUrl: String,
+        season: Int,
+        number: Int,
+        source: SourceId,
+        malId: Int?,
+        titleUrl: String? = null
+    ): MappedMalEpisode? {
+        if (kind != Kind.ANIME || malId == null) return null
+        val key = titleUrl ?: runCatching { Sources.byId(source).titleUrl(pageUrl) }.getOrNull()
+            ?: return null
+        return try {
+            animeEpisodeMapper.map(key, source, malId, season, number)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            Diagnose.record("Anime-Folgen", t)
+            null
+        }
+    }
 
     /** Absolute episode number across earlier seasons when cached episode lists exist. */
     fun absoluteEpisode(

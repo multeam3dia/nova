@@ -953,6 +953,10 @@ Umschalten des Layouts an.
 
 - Aufräumen: Das Verschieben alter Serien-Einträge von Serienstream-Anime beim App-Start ist entfernt. Es gab keine alte Version mit solchen Einträgen.
 
+## Stand 0.9.37 (18.12.2026)
+
+- Anime: Folgen von AniWorld und von Serienstream-Anime werden jetzt auf die MAL-Folgenstruktur abgebildet. Die App zählt die Folgen der früheren Staffeln zusammen und nutzt die MAL-Zuordnungsregeln für Anime, deren spätere Staffeln einen eigenen MAL-Eintrag haben. Die Zuordnung wird gespeichert und beim Skip-Feature für AniSkip verwendet. Alte Skip-Cache-Einträge werden einmal verworfen.
+
 ## Weitere eigene Ideen (17.12.2026)
 
 72. **Update im Hintergrund vorladen**

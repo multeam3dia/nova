@@ -61,7 +61,7 @@ class SkipRepositoryTest {
         var file: String? = null
         val store = SkipStore({ file }, { file = it })
         store.put(
-            SkipStore.key(SkipQuery("key", "X", null, Kind.ANIME, 1, 1, 1, 1000, null, null, null)),
+            SkipStore.key(SkipQuery("key", "X", null, Kind.ANIME, 1, 1, 1, 1000, null, null, 52299)),
             listOf(SkipStamp(SkipType.INTRO, 0, 1000)),
             1000
         )
@@ -70,5 +70,8 @@ class SkipRepositoryTest {
         val result = repo.load(SkipQuery("key", "X", null, Kind.ANIME, 1, 1, 1, 1000, null, null, 52299))
         assertTrue(result.cached)
         assertEquals(0, provider.calls)
+        // Another resolved MAL episode must not reuse the cached stamps.
+        repo.load(SkipQuery("key", "X", null, Kind.ANIME, 1, 1, 1, 1000, null, null, 52299, 2))
+        assertEquals(1, provider.calls)
     }
 }
