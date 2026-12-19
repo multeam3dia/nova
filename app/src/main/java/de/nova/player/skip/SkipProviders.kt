@@ -116,8 +116,15 @@ class TheIntroDbProvider : SkipProvider {
             } else query.episode
             "&season=$season&episode=$episode"
         } else ""
-        val url = "https://api.theintrodb.org/v4/media?$idPart$seasonPart"
-        val root = Net.json.parseToJsonElement(Net.apiText(url)).jsonObject
+        val durationPart = if (query.durationMs > 0) "&duration_ms=${query.durationMs}" else ""
+        val url = "https://api.theintrodb.org/v4/media?$idPart$seasonPart$durationPart"
+        val raw = try {
+            Net.apiText(url)
+        } catch (e: HttpError) {
+            if (e.code == 404) return emptyList()
+            throw e
+        }
+        val root = Net.json.parseToJsonElement(raw).jsonObject
         val out = ArrayList<SkipStamp>()
         addSegments(root["intro"], SkipType.INTRO, out)
         addSegments(root["credits"], SkipType.CREDITS, out)

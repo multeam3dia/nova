@@ -969,6 +969,10 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.42 (19.12.2026)
+
+- TheIntroDB bekommt die tatsächliche Videolänge (`duration_ms`) mitgeschickt und wählt damit die passende Fassung. Ein 404 „no submissions“ gilt als „keine Zeiten“ statt als Fehler. Der Skip-Cache wurde geleert (Format 5), damit alte Einträge neu mit Länge geladen werden.
+
 ## Stand 0.9.41 (19.12.2026)
 
 - AniSkip wird zuerst ohne Längenfilter abgefragt. Die App wählt die Zeiten selbst nach der tatsächlichen Videolänge aus (±20 s). Wenn ein Eintrag nicht passt oder keiner passt, fragt sie zusätzlich mit der echten Länge ab und führt beide Ergebnisse zusammen. Ein 404 von AniSkip gilt als „keine Zeiten“ und nicht als Fehler.

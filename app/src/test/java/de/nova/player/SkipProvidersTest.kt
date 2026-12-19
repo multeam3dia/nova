@@ -162,6 +162,7 @@ class SkipProvidersTest {
     fun theIntroDbUsesTmdbIdAndMapsAllSegments() = runBlocking {
         Net.apiTransport = { url, _, _ ->
             assertTrue(url.startsWith("https://api.theintrodb.org/v4/media?tmdb_id=5&season=1&episode=2"))
+            assertTrue(url.contains("duration_ms=1400000"))
             """{"intro":{"start_ms":1000,"end_ms":5000},"credits":{"start_sec":100.0,"end_sec":110.0},"recap":{"start_ms":6000,"end_ms":9000},"preview":{"start_ms":120000,"end_ms":125000}}"""
         }
         val stamps = TheIntroDbProvider().fetch(SkipQuery("key", "X", null, Kind.SERIES, 1, 2, 2, 1_400_000, "tt1", 5, null))
@@ -187,6 +188,28 @@ class SkipProvidersTest {
                 "key", "Detektiv Conan", 1996, Kind.ANIME, 2, 17, 46, 1_400_000,
                 "tt0131179", 30983, 235, tmdbSeason = 1, tmdbEpisode = 46
             )
+        )
+        assertEquals(listOf(SkipStamp(SkipType.INTRO, 1_000, 5_000)), stamps)
+    }
+
+    @Test
+    fun theIntroDbKeepsNoSubmissions404AsNoTimes() = runBlocking {
+        Net.apiTransport = { _, _, _ -> throw HttpError(404, "https://api.theintrodb.org/v4/media") }
+        val stamps = TheIntroDbProvider().fetch(
+            SkipQuery("key", "X", null, Kind.SERIES, 1, 2, 2, 1_400_000, "tt1", 5, null)
+        )
+        assertTrue(stamps.isEmpty())
+    }
+
+    @Test
+    fun theIntroDbOmitsMissingDuration() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            assertTrue(url.startsWith("https://api.theintrodb.org/v4/media?imdb_id=tt1"))
+            assertTrue(!url.contains("duration_ms"))
+            """{"intro":{"start_ms":1000,"end_ms":5000}}"""
+        }
+        val stamps = TheIntroDbProvider().fetch(
+            SkipQuery("key", "X", null, Kind.MOVIE, 0, 0, 0, 0, "tt1", null, null)
         )
         assertEquals(listOf(SkipStamp(SkipType.INTRO, 1_000, 5_000)), stamps)
     }

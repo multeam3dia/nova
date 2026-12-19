@@ -61,7 +61,7 @@ class SkipStore(
     }
 
     companion object {
-        private const val FORMAT = 4
+        private const val FORMAT = 5
         const val NON_EMPTY_TTL_MS = 7L * 24 * 60 * 60 * 1000
         const val EMPTY_TTL_MS = 6L * 60 * 60 * 1000
         const val MAX_RECORDS = 500
