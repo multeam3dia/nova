@@ -29,18 +29,22 @@ class SeriesAnimeFilterTest {
         SeriesAnimeFilter.onTrace = null
         stGenreRequests = 0
         Net.transport = { url -> page(url) }
+        Net.apiTransport = { url, _, _ ->
+            if (url.contains("kitsu.io")) """{"data":[]}""" else ""
+        }
     }
 
     @After
     fun tearDown() {
         Net.transport = null
+        Net.apiTransport = null
         SeriesAnimeFilter.cachedImdb = null
         SeriesAnimeFilter.saveDetails = null
         SeriesAnimeFilter.onTrace = null
         SeriesAnimeFilter.clear()
     }
 
-    private fun detail(imdb: String?, poster: String? = null): String = buildString {
+    private fun detail(imdb: String?, poster: String? = null, year: String? = null): String = buildString {
         append("<html><body><h1>Title</h1>")
         if (poster != null) {
             append("<img data-src=\"$poster\">")
@@ -48,8 +52,28 @@ class SeriesAnimeFilterTest {
         if (imdb != null) {
             append("<a href=\"https://www.imdb.com/title/$imdb/\">IMDb</a>")
         }
+        if (year != null) {
+            append("<a href=\"/jahr/$year\">$year</a>")
+        }
         append("</body></html>")
     }
+
+    private fun kitsuTitle(
+        id: String,
+        title: String,
+        year: Int? = null,
+        aliases: List<String> = emptyList(),
+        subtype: String = "TV"
+    ): String {
+        val titles = (listOf(title) + aliases).distinct()
+            .mapIndexed { index, value -> "\"t$index\":\"$value\"" }
+            .joinToString(",")
+        val date = if (year == null) "null" else "\"$year-04-01\""
+        return """{"id":"$id","attributes":{"canonicalTitle":"$title","titles":{$titles},"abbreviatedTitles":[],"startDate":$date,"subtype":"$subtype"}}"""
+    }
+
+    private fun kitsuResponse(vararg titles: String): String =
+        """{"data":[${titles.joinToString(",")}]}"""
 
     private fun stGenrePage(): String {
         stGenreRequests += 1
@@ -79,6 +103,7 @@ class SeriesAnimeFilterTest {
               <li class="series-item" data-search="beyblade: shogun steel beyblade shogun steel"><a href="/serie/beyblade-shogun-steel">Beyblade: Shogun Steel</a></li>
               <li class="series-item" data-search="some title some title"><a href="/serie/some-title">Some Title</a></li>
               <li class="series-item" data-search="some other some other"><a href="/serie/some-other">Some Other</a></li>
+              <li class="series-item" data-search="card captor sakura cardcaptors, card captor sakura"><a href="/serie/card-captor-sakura">Card Captor Sakura</a></li>
             </ul>
             <div class="background-1"><h3>Drama</h3></div>
             <ul class="series-list">
@@ -121,6 +146,9 @@ class SeriesAnimeFilterTest {
           </li>
           <li class="series-item" data-search="ayaka ayaka">
             <a href="/anime/ayaka">AYAKA</a>
+          </li>
+          <li class="series-item" data-search="cardcaptors card captor sakura, cardcaptors">
+            <a href="/anime/cardcaptors">Cardcaptors</a>
           </li>
         </ul>
     """.trimIndent()
@@ -189,6 +217,8 @@ class SeriesAnimeFilterTest {
         url.contains("aniworld.to/anime/hacksign") -> detail("tt0361140")
         url.contains("aniworld.to/anime/monogatari") -> detail("tt1480925")
         url.contains("aniworld.to/anime/beyblade-metal-fusion") -> detail("tt1674928")
+        url.contains("aniworld.to/anime/cardcaptors") -> detail(null, year = "1998")
+        url.contains("serienstream.to/serie/card-captor-sakura") -> detail("tt0221735", year = "1998")
         url.contains("aniworld.to/anime/ayaka") -> "<html><body><h1>AYAKA</h1></body></html>"
         url.contains("serienstream.to/serie/30-sai-made-doutei") ->
             """<html><body><h1>30-sai made Doutei</h1>
@@ -551,6 +581,102 @@ class SeriesAnimeFilterTest {
         assertTrue(
             messages.none {
                 it.contains("Attack on Titan: Junior High") && it.contains("zweifelhaft")
+            }
+        )
+    }
+
+    @Test
+    fun kitsuConfirmsClearTranslationWithoutImdb() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            val decoded = java.net.URLDecoder.decode(url, "UTF-8")
+            when {
+                decoded.contains("filter[text]=Card Captor Sakura") ->
+                    kitsuResponse(kitsuTitle("207", "Cardcaptor Sakura", 1998, listOf("Cardcaptors")))
+                decoded.contains("filter[text]=Cardcaptors") ->
+                    kitsuResponse(kitsuTitle("207", "Cardcaptor Sakura", 1998, listOf("Cardcaptors")))
+                else -> """{"data":[]}"""
+            }
+        }
+        val messages = ArrayList<String>()
+        val hits = SearchLogic.one(Kind.ANIME, "cardcaptor", messages::add)
+        val ranked = SearchLogic.relevance(hits, "cardcaptor")
+        val card = ranked.single { it.title == "Cardcaptors" }
+        assertEquals(SourceId.ANIWORLD, card.source)
+        assertTrue(
+            messages.any {
+                it.contains("Card Captor Sakura") && it.contains("gleiche Kitsu-ID 207")
+            }
+        )
+        assertTrue(ranked.none { it.title == "Card Captor Sakura" })
+    }
+
+    @Test
+    fun kitsuYearMismatchKeepsSerienstreamTitle() = runBlocking {
+        Net.transport = { url ->
+            if (url.contains("aniworld.to/anime/cardcaptors")) {
+                detail(null, year = "2020")
+            } else page(url)
+        }
+        Net.apiTransport = { url, _, _ ->
+            val decoded = java.net.URLDecoder.decode(url, "UTF-8")
+            when {
+                decoded.contains("filter[text]=Card Captor Sakura") ||
+                    decoded.contains("filter[text]=Cardcaptors") ->
+                    kitsuResponse(kitsuTitle("207", "Cardcaptor Sakura", 1998, listOf("Cardcaptors")))
+                else -> """{"data":[]}"""
+            }
+        }
+        val messages = ArrayList<String>()
+        val hits = SearchLogic.one(Kind.ANIME, "cardcaptor", messages::add)
+        val ranked = SearchLogic.relevance(hits, "cardcaptor")
+        assertTrue(
+            ranked.any {
+                it.title == "Card Captor Sakura" && it.source == SourceId.SERIENSTREAM
+            }
+        )
+        assertTrue(ranked.none { it.title == "Cardcaptors" })
+        assertTrue(messages.any { it.contains("keine eindeutige Zuordnung") })
+    }
+
+    @Test
+    fun kitsuFranchiseAliasWithoutImdbKeepsSerienstreamTitle() = runBlocking {
+        Net.transport = { url ->
+            when {
+                url.contains("aniworld.to/suche") && url.contains("term=hack") ->
+                    "<a href=\"/anime/hacksign\"><img alt=\".hack//SIGN\" src=\"https://x/hack.jpg\"></a>"
+                url.contains("aniworld.to/anime/hacksign") -> detail(null, year = "2002")
+                url.contains("serienstream.to/serie/hack-legend-of-the-twilight") ->
+                    detail("tt0419299", year = "2003")
+                else -> page(url)
+            }
+        }
+        Net.apiTransport = { url, _, _ ->
+            val decoded = java.net.URLDecoder.decode(url, "UTF-8")
+            when {
+                decoded.contains("filter[text]=.hack//SIGN") ->
+                    kitsuResponse(kitsuTitle("30", ".hack//SIGN", 2002))
+                decoded.contains("filter[text]=.hack//Legend of the Twilight") ->
+                    kitsuResponse(kitsuTitle("273", ".hack//Legend of the Twilight", 2003))
+                else -> """{"data":[]}"""
+            }
+        }
+        val messages = ArrayList<String>()
+        val hits = SearchLogic.one(Kind.ANIME, "hack legend", messages::add)
+        val ranked = SearchLogic.relevance(hits, "hack legend")
+        assertTrue(
+            ranked.any {
+                it.title == ".hack//Legend of the Twilight" && it.source == SourceId.SERIENSTREAM
+            }
+        )
+        assertTrue(
+            messages.any {
+                it.contains("Prüfung \".hack//Legend of the Twilight\"") &&
+                    it.contains("andere Kitsu-ID") && it.contains("273")
+            }
+        )
+        assertTrue(
+            messages.none {
+                it.contains(".hack//Legend of the Twilight") && it.contains("zu AniWorld entfernt")
             }
         )
     }

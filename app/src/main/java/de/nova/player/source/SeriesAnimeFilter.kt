@@ -7,6 +7,8 @@ import de.nova.player.core.SourceId
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.TitleDiagnose
 import de.nova.player.data.TitleText
+import de.nova.player.metadata.KitsuClient
+import de.nova.player.metadata.KitsuTitle
 import de.nova.player.metadata.MetadataMatcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +40,7 @@ internal object SeriesAnimeFilter {
     private const val MAX_IMDB_FETCH = 8
     private const val MAX_METADATA_CANDIDATES = 3
     private const val MAX_POSTER_FETCH = 12
+    private const val MIN_KITSU_PREFIX = 8
     private const val POSTER_TTL_MS = 30 * 60 * 1000L
     private const val POSTER_MISS_TTL_MS = 60 * 1000L
     private const val POSTER_TIMEOUT_MS = 2_000L
@@ -73,6 +76,12 @@ internal object SeriesAnimeFilter {
         val doubtful: Boolean
     )
 
+    private sealed interface KitsuCheck {
+        data class Same(val id: String) : KitsuCheck
+        data class Different(val reason: String) : KitsuCheck
+        data class Unclear(val reason: String) : KitsuCheck
+    }
+
     private sealed interface IndexPlan {
         data class Final(val outcome: MatchOutcome) : IndexPlan
         data class Confirm(
@@ -104,6 +113,7 @@ internal object SeriesAnimeFilter {
     @Volatile private var awLoadedAt = 0L
     @Volatile private var awFailedAt = 0L
     private val imdbCache = ConcurrentHashMap<String, CachedImdb>()
+    private val detailsCache = ConcurrentHashMap<String, Details>()
     private val posterCache = ConcurrentHashMap<String, CachedPoster>()
 
     /** Cached IMDb ID by URL from the local cache or metadata store; no request. */
@@ -849,12 +859,10 @@ internal object SeriesAnimeFilter {
                 "Serienstream-IMDb=${stImdb ?: "keine"}",
             trace
         )
-        if (stImdb == null) {
-            val why = budgetReason(timeBudgetHit, imdbBudget) ?: "keine Serienstream-IMDb"
-            return ImdbConfirmation(null, "$label, aber $why", true)
-        }
         var withImdb = 0
         var withoutImdb = 0
+        var kitsuDifferent = 0
+        var kitsuUnclear = 0
         val details = ArrayList<String>()
         for (candidate in limited) {
             val awImdb = imdbFor(
@@ -863,7 +871,26 @@ internal object SeriesAnimeFilter {
             )
             if (awImdb == null) {
                 withoutImdb += 1
-                details.add("${TitleDiagnose.quoted(candidate.title)} ohne IMDb")
+                when (val check = confirmWithKitsu(
+                    stEntry, candidate, imdbBudget, metadataDeadline, timeBudgetHit, trace
+                )) {
+                    is KitsuCheck.Same -> return ImdbConfirmation(
+                        candidate,
+                        "$label und gleiche Kitsu-ID ${check.id} (AniWorld ohne IMDb)",
+                        false
+                    )
+                    is KitsuCheck.Different -> {
+                        kitsuDifferent += 1
+                        details.add("${TitleDiagnose.quoted(candidate.title)} ohne IMDb; ${check.reason}")
+                    }
+                    is KitsuCheck.Unclear -> {
+                        kitsuUnclear += 1
+                        details.add(
+                            "${TitleDiagnose.quoted(candidate.title)} ohne IMDb; " +
+                                "Kitsu unklar (${check.reason})"
+                        )
+                    }
+                }
                 continue
             }
             withImdb += 1
@@ -873,6 +900,25 @@ internal object SeriesAnimeFilter {
             details.add("${TitleDiagnose.quoted(candidate.title)} IMDb=$awImdb")
         }
         val unexamined = distinct.size - limited.size
+        if (unexamined == 0 && withoutImdb > 0 && kitsuUnclear == 0 && kitsuDifferent == withoutImdb) {
+            return ImdbConfirmation(
+                null,
+                "$label, aber andere Kitsu-ID (Serienstream=${stImdb ?: "ohne IMDb"}; " +
+                    "${details.joinToString("; ")})",
+                false
+            )
+        }
+        if (stImdb == null) {
+            val why = budgetReason(timeBudgetHit, imdbBudget) ?: "nicht alle AniWorld-Titel hatten IMDb"
+            return ImdbConfirmation(
+                null,
+                "$label, aber keine Serienstream-IMDb (mit IMDb=$withImdb, " +
+                    "ohne IMDb=$withoutImdb" +
+                    (if (unexamined > 0) ", nicht geprüft=$unexamined" else "") +
+                    "; $why)",
+                true
+            )
+        }
         if (withoutImdb == 0 && unexamined == 0) {
             return ImdbConfirmation(
                 null,
@@ -889,6 +935,147 @@ internal object SeriesAnimeFilter {
                 "; $why)",
             true
         )
+    }
+
+    /**
+     * Uses Kitsu only when AniWorld has no IMDb ID. Both site titles must
+     * resolve to the same Kitsu entry and match the page year (when known).
+     * Movies are ignored because the compared SerienStream title is a series.
+     * Several possible matches or a missing year with several entries keep
+     * the title unchanged.
+     */
+    private suspend fun confirmWithKitsu(
+        stEntry: CatalogEntry,
+        candidate: CatalogEntry,
+        budget: AtomicInteger,
+        deadline: Long,
+        timeBudgetHit: AtomicBoolean,
+        trace: ((String) -> Unit)?
+    ): KitsuCheck {
+        val now = System.currentTimeMillis()
+        val remaining = deadline - now
+        if (remaining <= 0L) {
+            timeBudgetHit.set(true)
+            return KitsuCheck.Unclear("Zeitbudget erreicht")
+        }
+        if (budget.decrementAndGet() < 0) {
+            return KitsuCheck.Unclear("Aufrufbudget erschöpft")
+        }
+        val limit = minOf(IMDB_CALL_TIMEOUT_MS.coerceAtLeast(1L), remaining)
+        val stDetails = detailsCache["${SourceId.SERIENSTREAM.name}|${stEntry.url}"]
+        val awDetails = detailsCache["${SourceId.ANIWORLD.name}|${candidate.url}"]
+        val stYear = detailYear(stDetails, stEntry.title)
+        val awYear = detailYear(awDetails, candidate.title)
+        note(
+            "Kitsu laden Serienstream ${TitleDiagnose.quoted(stEntry.title)} und " +
+                "AniWorld ${TitleDiagnose.quoted(candidate.title)}: Start " +
+                "(Zeitlimit=$limit ms, Jahr Serienstream=${stYear ?: "ohne"}, " +
+                "AniWorld=${awYear ?: "ohne"})",
+            trace
+        )
+        return try {
+            val pair = withTimeoutOrNull(limit) {
+                coroutineScope {
+                    val stAsync = async { KitsuClient.search(stEntry.title) }
+                    val awAsync = async { KitsuClient.search(candidate.title) }
+                    stAsync.await() to awAsync.await()
+                }
+            }
+            if (pair == null) {
+                note(
+                    "Kitsu laden ${TitleDiagnose.quoted(stEntry.title)}: nach " +
+                        "${System.currentTimeMillis() - now} ms abgebrochen (Zeitlimit=$limit ms)",
+                    trace
+                )
+                KitsuCheck.Unclear("Zeitlimit")
+            } else {
+                val stTitle = resolveKitsu(stEntry.title, stYear, pair.first)
+                val awTitle = resolveKitsu(candidate.title, awYear, pair.second)
+                val result = when {
+                    stTitle != null && awTitle != null && stTitle.id == awTitle.id ->
+                        KitsuCheck.Same(stTitle.id)
+                    stTitle != null && awTitle != null -> KitsuCheck.Different(
+                        "Kitsu-ID ${stTitle.id} (${stTitle.names.first()}) statt " +
+                            "${awTitle.id} (${awTitle.names.first()})"
+                    )
+                    else -> KitsuCheck.Unclear(
+                        "keine eindeutige Zuordnung (Serienstream=" +
+                            "${stTitle?.id ?: "unklar"}, AniWorld=${awTitle?.id ?: "unklar"})"
+                    )
+                }
+                note(
+                    "Kitsu laden Serienstream ${TitleDiagnose.quoted(stEntry.title)} und " +
+                        "AniWorld ${TitleDiagnose.quoted(candidate.title)}: " +
+                        (when (result) {
+                            is KitsuCheck.Same -> "gleiche Kitsu-ID ${result.id}"
+                            is KitsuCheck.Different -> result.reason
+                            is KitsuCheck.Unclear -> result.reason
+                        }) + " in ${System.currentTimeMillis() - now} ms",
+                    trace
+                )
+                result
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            note(
+                "Kitsu laden ${TitleDiagnose.quoted(stEntry.title)}: Fehler nach " +
+                    "${System.currentTimeMillis() - now} ms: ${t.javaClass.simpleName}: ${t.message.orEmpty()}",
+                trace
+            )
+            KitsuCheck.Unclear("Fehler")
+        }
+    }
+
+    private fun detailYear(details: Details?, title: String): Int? =
+        details?.year?.let { year ->
+            Regex("(?:19|20)\\d{2}").find(year)?.value?.toIntOrNull()
+        } ?: titleYear(title)?.toIntOrNull()
+
+    private fun resolveKitsu(
+        title: String,
+        year: Int?,
+        results: List<KitsuTitle>
+    ): KitsuTitle? {
+        val query = titleKey(title)
+        if (query.isEmpty()) return null
+        val series = results.filterNot { it.movie }
+        val exact = series.filter { entry ->
+            entry.names.any { name -> titleKey(name) == query }
+        }
+        val prefix = if (query.length >= MIN_KITSU_PREFIX) {
+            series.filter { entry ->
+                entry.names.any { name ->
+                    val key = titleKey(name)
+                    key.length >= MIN_KITSU_PREFIX &&
+                        (key.startsWith(query) || query.startsWith(key))
+                }
+            }
+        } else emptyList()
+        when (val first = chooseKitsu(exact, year)) {
+            is KitsuChoice.Found -> return first.title
+            KitsuChoice.Ambiguous -> return null
+            KitsuChoice.Retry -> Unit
+        }
+        return (chooseKitsu(prefix, year) as? KitsuChoice.Found)?.title
+    }
+
+    private sealed interface KitsuChoice {
+        data class Found(val title: KitsuTitle) : KitsuChoice
+        data object Ambiguous : KitsuChoice
+        data object Retry : KitsuChoice
+    }
+
+    private fun chooseKitsu(pool: List<KitsuTitle>, year: Int?): KitsuChoice {
+        if (pool.isEmpty()) return KitsuChoice.Retry
+        val distinct = pool.distinctBy { it.id }
+        if (year != null) {
+            val sameYear = distinct.filter { it.year == year }
+            if (sameYear.size == 1) return KitsuChoice.Found(sameYear[0])
+            if (sameYear.size > 1) return KitsuChoice.Ambiguous
+            return KitsuChoice.Retry
+        }
+        return if (distinct.size == 1) KitsuChoice.Found(distinct[0]) else KitsuChoice.Ambiguous
     }
 
     private fun budgetReason(timeBudgetHit: AtomicBoolean, imdbBudget: AtomicInteger): String? =
@@ -951,6 +1138,7 @@ internal object SeriesAnimeFilter {
         )
         return try {
             val details = withTimeout(limit) { Sources.byId(source).details(url) }
+            detailsCache[key] = details
             saveDetails?.invoke(details)
             val id = details.imdbId?.takeIf { MetadataMatcher.isValidImdb(it) }
             imdbCache[key] = CachedImdb(id, System.currentTimeMillis())
@@ -993,6 +1181,8 @@ internal object SeriesAnimeFilter {
         posterTimeoutMs = POSTER_TIMEOUT_MS
         imdbTotalTimeoutMs = IMDB_TOTAL_TIMEOUT_MS
         imdbCache.clear()
+        detailsCache.clear()
         posterCache.clear()
+        KitsuClient.clearCache()
     }
 }

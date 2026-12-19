@@ -68,7 +68,7 @@ object Net {
 
     private val safeTraceHosts = setOf(
         "aniworld.to", "serienstream.to", "filmo.to",
-        "api.themoviedb.org", "api.mdblist.com",
+        "api.themoviedb.org", "api.mdblist.com", "kitsu.io",
         "v3.sg.media-imdb.com", "api.graphql.imdb.com",
         "raw.githubusercontent.com", "api.github.com"
     )
