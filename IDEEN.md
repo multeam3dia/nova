@@ -969,6 +969,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.46 (19.12.2026)
+
+- Anime-Suche: Serienstream-Titel, die im AniWorld-Index unter gleichem Namen oder Alias stehen, werden jetzt durch den AniWorld-Titel ersetzt. Das gilt auch, wenn die AniWorld-Suche den Titel nicht findet (z. B. „Shangri-La Frontier“ bei „ige“). Der Suchbegriff-Alias des Serienstream-Titels wandert mit, damit der Treffer sichtbar bleibt. Titel mit gleichem Haupttitel vor „:“ oder „ - “, mehrere Index-Treffer oder abweichende/fehlende Jahresangaben (z. B. Remakes) werden nur bei gleicher IMDb-ID ersetzt; sonst bleibt der Serienstream-Titel. Index-Treffer werden vor dem breiten IMDb-Abgleich geprüft, damit dieser das Zeitbudget nicht vorher aufbraucht.
+- Anime-Suche: Der vollständige Metadaten-Resolver wird nicht mehr als Dublettenprüfung aufgerufen. Name/Alias, AniWorld-Index und ein zeitlich begrenzter IMDb-Vergleich entscheiden. Kann die Prüfung nicht entscheiden, bleibt der Serienstream-Titel und wird im Protokoll als „zweifelhaft“ markiert. So kann die Suche nicht mehr an der Dublettenprüfung hängen.
+- Diagnose-Protokoll: Der Anime-Filter nennt AniWorld-Index-Treffer, den Grund für „ersetzt“, „entfernt“ oder „behalten“ und die Zahl der zweifelhaften Titel. Jede Ersetzung steht mit Serienstream-Titel, AniWorld-Titel und Beleg im Protokoll.
+
 ## Stand 0.9.45 (19.12.2026)
 
 - Suche: Der Anime-Abgleich mit Serienstream bleibt nicht mehr im Laden hängen. Metadaten- und IMDb-Abfragen für die Dublettenprüfung teilen sich jetzt ein Zeitbudget von 4 s (höchstens 3 s je Metadaten-Aufruf, 2,5 s je IMDb-Seite). Cover lädt die Suche höchstens 2 s. Läuft das Budget ab, behält die Suche den Serienstream-Titel vorerst und schreibt den Grund ins Protokoll.

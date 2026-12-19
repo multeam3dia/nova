@@ -7,7 +7,6 @@ import de.nova.player.core.SourceId
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.TitleDiagnose
 import de.nova.player.data.TitleText
-import de.nova.player.metadata.ExternalIds
 import de.nova.player.metadata.MetadataMatcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -37,14 +36,14 @@ internal object SeriesAnimeFilter {
     private const val MIN_ALIAS_KEY_LENGTH = 6
     private const val MAX_ST_ANIME_RESULTS = 40
     private const val MAX_IMDB_FETCH = 8
-    private const val MAX_RESOLVER_CALLS = 4
+    private const val MAX_METADATA_CANDIDATES = 3
     private const val MAX_POSTER_FETCH = 12
     private const val POSTER_TTL_MS = 30 * 60 * 1000L
     private const val POSTER_MISS_TTL_MS = 60 * 1000L
     private const val POSTER_TIMEOUT_MS = 2_000L
     private const val IMDB_CALL_TIMEOUT_MS = 2_500L
-    private const val RESOLVER_CALL_TIMEOUT_MS = 3_000L
-    private const val RESOLVER_TOTAL_TIMEOUT_MS = 4_000L
+    private const val IMDB_TOTAL_TIMEOUT_MS = 4_000L
+    private val YEAR_SUFFIX = Regex("""[（(]((?:19|20)\d{2})[）)]\s*$""")
 
     private data class CatalogEntry(
         val url: String,
@@ -56,13 +55,44 @@ internal object SeriesAnimeFilter {
     private data class CatalogIndex(
         val keysByUrl: Map<String, Set<String>>,
         val aliasesByUrl: Map<String, List<String>>,
-        val entries: List<CatalogEntry>
+        val entries: List<CatalogEntry>,
+        val byKey: Map<String, List<CatalogEntry>>
     ) {
         val urls: Set<String> get() = keysByUrl.keys
     }
 
+    private sealed interface MatchOutcome {
+        data class Duplicate(val reason: String) : MatchOutcome
+        data class Replace(val entry: CatalogEntry, val reason: String) : MatchOutcome
+        data class Keep(val reason: String, val doubtful: Boolean) : MatchOutcome
+    }
+
+    private data class ImdbConfirmation(
+        val entry: CatalogEntry?,
+        val reason: String,
+        val doubtful: Boolean
+    )
+
+    private sealed interface IndexPlan {
+        data class Final(val outcome: MatchOutcome) : IndexPlan
+        data class Confirm(
+            val candidates: List<CatalogEntry>,
+            val label: String,
+            val appendChosen: Boolean
+        ) : IndexPlan
+        object None : IndexPlan
+    }
+
+    private data class ConfirmRequest(val index: Int, val plan: IndexPlan.Confirm)
+
+    private data class PendingCard(
+        val source: SourceId,
+        val url: String,
+        val title: String,
+        val aliases: List<String>
+    )
+
     private data class CachedImdb(val imdb: String?, val at: Long)
-    private data class CachedIds(val ids: ExternalIds?, val at: Long)
     private data class CachedPoster(val poster: String?, val at: Long)
 
     private val stMutex = Mutex()
@@ -74,26 +104,18 @@ internal object SeriesAnimeFilter {
     @Volatile private var awLoadedAt = 0L
     @Volatile private var awFailedAt = 0L
     private val imdbCache = ConcurrentHashMap<String, CachedImdb>()
-    private val resolvedCache = ConcurrentHashMap<String, CachedIds>()
     private val posterCache = ConcurrentHashMap<String, CachedPoster>()
 
     /** Cached IMDb ID by URL from the local cache or metadata store; no request. */
     @Volatile var cachedImdb: ((String) -> String?)? = null
     @Volatile var saveDetails: ((Details) -> Unit)? = null
 
-    /**
-     * Full metadata resolver lookup, the same one the skip feature uses.
-     * It receives the kind, the source, the page URL and the title.
-     */
-    @Volatile var resolveIds: (suspend (Kind, SourceId, String, String) -> ExternalIds?)? = null
-
     /** Extra log lines for the filter decisions and duplicates. */
     @Volatile var onTrace: ((String) -> Unit)? = null
 
     /** Test seam: shorter limits keep a hanging lookup from blocking a test. */
     @Volatile var posterTimeoutMs: Long = POSTER_TIMEOUT_MS
-    @Volatile var resolverCallTimeoutMs: Long = RESOLVER_CALL_TIMEOUT_MS
-    @Volatile var resolverTotalTimeoutMs: Long = RESOLVER_TOTAL_TIMEOUT_MS
+    @Volatile var imdbTotalTimeoutMs: Long = IMDB_TOTAL_TIMEOUT_MS
 
     private fun note(message: String, trace: ((String) -> Unit)? = null) {
         if (trace != null) trace(message) else onTrace?.invoke(message)
@@ -203,12 +225,13 @@ internal object SeriesAnimeFilter {
     }
 
     private fun emptyIndex(): CatalogIndex =
-        CatalogIndex(emptyMap(), emptyMap(), emptyList())
+        CatalogIndex(emptyMap(), emptyMap(), emptyList(), emptyMap())
 
     private fun buildIndex(catalog: AnimeCatalogTitles): CatalogIndex {
         val keysByUrl = HashMap<String, Set<String>>()
         val aliasesByUrl = HashMap<String, List<String>>()
         val entries = ArrayList<CatalogEntry>()
+        val byKey = HashMap<String, MutableList<CatalogEntry>>()
         for (entry in catalog.entries) {
             val keys = LinkedHashSet<String>()
             val mainKey = titleKey(entry.title)
@@ -219,9 +242,11 @@ internal object SeriesAnimeFilter {
             }
             keysByUrl[entry.url] = keys
             aliasesByUrl[entry.url] = entry.aliases
-            entries.add(CatalogEntry(entry.url, entry.title, entry.aliases, keys))
+            val built = CatalogEntry(entry.url, entry.title, entry.aliases, keys)
+            entries.add(built)
+            for (key in keys) byKey.getOrPut(key) { ArrayList() }.add(built)
         }
-        return CatalogIndex(keysByUrl, aliasesByUrl, entries)
+        return CatalogIndex(keysByUrl, aliasesByUrl, entries, byKey)
     }
 
     /** Removes every SerienStream title that the site tags as anime. */
@@ -260,9 +285,10 @@ internal object SeriesAnimeFilter {
 
     /**
      * Adds matching SerienStream anime titles to the AniWorld results. A
-     * SerienStream title is dropped when it is the same work as an AniWorld
-     * result: same name or alias, same IMDb ID, or (in doubt) the same
-     * identity from the full metadata resolver.
+     * SerienStream title is replaced by the AniWorld index title when both
+     * are clearly the same work. Index matches run before the broad IMDb
+     * check. If the check stays unclear, the SerienStream title remains and
+     * is marked doubtful in the log.
      */
     suspend fun mergeAnimeSearch(
         query: String,
@@ -271,14 +297,24 @@ internal object SeriesAnimeFilter {
     ): List<Card> {
         val searchStarted = System.currentTimeMillis()
         val st = stIndex()
-        val aw = if (aniworld.isEmpty()) null else awIndex()
-        val annotated = if (aw == null) aniworld else withContext(Dispatchers.Default) {
+        val needle = titleKey(query)
+        val stMatches = if (needle.isEmpty() || st.entries.isEmpty()) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.Default) {
+                st.entries
+                    .filter { entry -> entry.keys.any { it.contains(needle) } }
+                    .sortedWith(compareBy({ searchRank(it.keys, needle) }, { it.title.lowercase() }))
+                    .take(MAX_ST_ANIME_RESULTS)
+            }
+        }
+        val aw = if (aniworld.isNotEmpty() || stMatches.isNotEmpty()) awIndex() else emptyIndex()
+        val annotated = if (aw.urls.isEmpty()) aniworld else withContext(Dispatchers.Default) {
             aniworld.map { card ->
                 val aliases = aw.aliasesByUrl[card.url].orEmpty()
                 if (aliases.isEmpty()) card else card.copy(aliases = aliases)
             }
         }
-        val needle = titleKey(query)
         if (needle.isEmpty() || st.entries.isEmpty()) {
             note(
                 "Anime-Suche ${TitleDiagnose.quoted(query)}: übersprungen " +
@@ -288,16 +324,11 @@ internal object SeriesAnimeFilter {
             )
             return annotated
         }
-        val stMatches = withContext(Dispatchers.Default) {
-            st.entries
-                .filter { entry -> entry.keys.any { it.contains(needle) } }
-                .sortedWith(compareBy({ searchRank(it.keys, needle) }, { it.title.lowercase() }))
-                .take(MAX_ST_ANIME_RESULTS)
-        }
         note(
             "Anime-Suche ${TitleDiagnose.quoted(query)}: AniWorld=${aniworld.size}, " +
                 "Serienstream-Treffer=${stMatches.size}, Serienstream-Index=${st.urls.size}, " +
-                "IDs-Budget=$MAX_RESOLVER_CALLS, Zeitbudget=${resolverTotalTimeoutMs} ms",
+                "AniWorld-Index=${aw.urls.size}, IMDb-Budget=$MAX_IMDB_FETCH, " +
+                "Zeitbudget=${imdbTotalTimeoutMs} ms",
             trace
         )
         if (stMatches.isEmpty()) {
@@ -308,100 +339,252 @@ internal object SeriesAnimeFilter {
             )
             return annotated
         }
+        val awUrls = annotated.mapTo(HashSet()) { it.url }
+        val outcomes = arrayOfNulls<MatchOutcome>(stMatches.size)
+        val searchRequests = ArrayList<ConfirmRequest>()
+        val indexRequests = ArrayList<ConfirmRequest>()
+        val broadIndices = ArrayList<Int>()
+        fun planIndex(index: Int) {
+            val entry = stMatches[index]
+            when (val plan = exactPlan(entry, aw, awUrls)) {
+                is IndexPlan.Final -> outcomes[index] = plan.outcome
+                is IndexPlan.Confirm -> {
+                    note(
+                        "Prüfung ${TitleDiagnose.quoted(entry.title)}: ${plan.candidates.size} " +
+                            "AniWorld-Index-Treffer (${plan.candidates.joinToString(", ") { TitleDiagnose.quoted(it.title) }}) " +
+                            "-> IMDb vergleichen (${plan.label})",
+                        trace
+                    )
+                    indexRequests.add(ConfirmRequest(index, plan))
+                }
+                IndexPlan.None -> when (val base = basePlan(entry, aw)) {
+                    is IndexPlan.Confirm -> {
+                        note(
+                            "Prüfung ${TitleDiagnose.quoted(entry.title)}: ${base.candidates.size} mögliche " +
+                                "AniWorld-Index-Treffer (${base.candidates.joinToString(", ") { TitleDiagnose.quoted(it.title) }}) " +
+                                "-> IMDb vergleichen (${base.label})",
+                            trace
+                        )
+                        indexRequests.add(ConfirmRequest(index, base))
+                    }
+                    is IndexPlan.Final -> outcomes[index] = base.outcome
+                    IndexPlan.None -> broadIndices.add(index)
+                }
+            }
+        }
+        // Search hits and the catalogue index come first. Only entries without
+        // such a match go to the broad IMDb check at the end, so those checks
+        // cannot use up the budget for index replacements.
+        for ((index, entry) in stMatches.withIndex()) {
+            when (val plan = searchCardPlan(entry, annotated, aw)) {
+                is IndexPlan.Final -> outcomes[index] = plan.outcome
+                is IndexPlan.Confirm -> {
+                    note(
+                        "Prüfung ${TitleDiagnose.quoted(entry.title)}: ${plan.candidates.size} " +
+                            "AniWorld-Suchtreffer (${plan.candidates.joinToString(", ") { TitleDiagnose.quoted(it.title) }}) " +
+                            "-> IMDb vergleichen (${plan.label})",
+                        trace
+                    )
+                    searchRequests.add(ConfirmRequest(index, plan))
+                }
+                IndexPlan.None -> planIndex(index)
+            }
+        }
         val imdbBudget = AtomicInteger(MAX_IMDB_FETCH)
-        val resolverBudget = AtomicInteger(MAX_RESOLVER_CALLS)
-        val metadataDeadline = System.currentTimeMillis() + resolverTotalTimeoutMs
+        val metadataDeadline = System.currentTimeMillis() + imdbTotalTimeoutMs
         val timeBudgetHit = AtomicBoolean(false)
-        val out = ArrayList<Card>(annotated)
-        val stOnly = ArrayList<CatalogEntry>()
-        for (entry in stMatches) {
-            val reason = if (aniworld.isNotEmpty()) {
-                duplicateReason(
-                    entry, aniworld, imdbBudget, resolverBudget,
-                    metadataDeadline, timeBudgetHit, trace
-                )
-            } else null
-            if (reason != null) {
-                note(
-                    "Anime-Suche ${TitleDiagnose.quoted(query)}: Serienstream " +
-                        "${TitleDiagnose.quoted(entry.title)} zu AniWorld entfernt: $reason",
-                    trace
+        for (request in searchRequests) {
+            val entry = stMatches[request.index]
+            val check = confirmWithImdb(
+                entry, request.plan.candidates, request.plan.label,
+                imdbBudget, metadataDeadline, timeBudgetHit, trace
+            )
+            val chosen = check.entry
+            if (chosen != null) {
+                val reason = if (request.plan.appendChosen) {
+                    "${check.reason} (AniWorld ${TitleDiagnose.quoted(chosen.title)})"
+                } else check.reason
+                outcomes[request.index] = catalogOutcome(chosen, reason, awUrls)
+            } else {
+                // The search hit is another work (for example a remake);
+                // still check whether the index has the right title.
+                planIndex(request.index)
+            }
+        }
+        for (request in indexRequests) {
+            val entry = stMatches[request.index]
+            val check = confirmWithImdb(
+                entry, request.plan.candidates, request.plan.label,
+                imdbBudget, metadataDeadline, timeBudgetHit, trace
+            )
+            val chosen = check.entry
+            outcomes[request.index] = if (chosen != null) {
+                val reason = if (request.plan.appendChosen) {
+                    "${check.reason} (AniWorld ${TitleDiagnose.quoted(chosen.title)})"
+                } else check.reason
+                catalogOutcome(chosen, reason, awUrls)
+            } else {
+                MatchOutcome.Keep(check.reason, check.doubtful)
+            }
+        }
+        for (index in broadIndices) {
+            val entry = stMatches[index]
+            outcomes[index] = if (aniworld.isEmpty()) {
+                MatchOutcome.Keep(
+                    "kein AniWorld-Index-Treffer und keine AniWorld-Suchergebnisse",
+                    false
                 )
             } else {
                 note(
-                    "Anime-Suche ${TitleDiagnose.quoted(query)}: Serienstream " +
-                        "${TitleDiagnose.quoted(entry.title)} behalten",
+                    "Prüfung ${TitleDiagnose.quoted(entry.title)}: kein Name/Alias- oder " +
+                        "Haupttitel-Treffer im AniWorld-Index -> IMDb gegen ${aniworld.size} " +
+                        "AniWorld-Suchergebnisse prüfen",
                     trace
                 )
-                stOnly.add(entry)
+                compareSearchResults(
+                    entry, aniworld, imdbBudget, metadataDeadline, timeBudgetHit, trace
+                )
+            }
+        }
+        val out = ArrayList<Card>(annotated)
+        val pending = ArrayList<PendingCard>()
+        var replaced = 0
+        var removed = 0
+        var doubtful = 0
+        for ((index, entry) in stMatches.withIndex()) {
+            val outcome = outcomes[index] ?: MatchOutcome.Keep("keine Prüfung möglich", true)
+            when (outcome) {
+                is MatchOutcome.Duplicate -> {
+                    removed += 1
+                    note(
+                        "Anime-Suche ${TitleDiagnose.quoted(query)}: Serienstream " +
+                            "${TitleDiagnose.quoted(entry.title)} zu AniWorld entfernt: ${outcome.reason}",
+                        trace
+                    )
+                }
+                is MatchOutcome.Replace -> {
+                    val awEntry = outcome.entry
+                    if (!awUrls.add(awEntry.url)) {
+                        removed += 1
+                        note(
+                            "Anime-Suche ${TitleDiagnose.quoted(query)}: Serienstream " +
+                                "${TitleDiagnose.quoted(entry.title)} zu AniWorld entfernt: " +
+                                "${outcome.reason}; AniWorld-Titel ist schon in den Ergebnissen",
+                            trace
+                        )
+                    } else {
+                        replaced += 1
+                        note(
+                            "Anime-Suche ${TitleDiagnose.quoted(query)}: Serienstream " +
+                                "${TitleDiagnose.quoted(entry.title)} durch AniWorld-Titel " +
+                                "${TitleDiagnose.quoted(awEntry.title)} ersetzt: ${outcome.reason}",
+                            trace
+                        )
+                        pending.add(
+                            PendingCard(
+                                source = SourceId.ANIWORLD,
+                                url = awEntry.url,
+                                title = awEntry.title,
+                                aliases = replacementAliases(awEntry, entry)
+                            )
+                        )
+                    }
+                }
+                is MatchOutcome.Keep -> {
+                    if (outcome.doubtful) {
+                        doubtful += 1
+                        note(
+                            "Prüfung ${TitleDiagnose.quoted(entry.title)}: ${outcome.reason} " +
+                                "-> als zweifelhaft gewertet, Serienstream behalten",
+                            trace
+                        )
+                    } else {
+                        note(
+                            "Prüfung ${TitleDiagnose.quoted(entry.title)}: ${outcome.reason} " +
+                                "-> behalten",
+                            trace
+                        )
+                    }
+                    pending.add(
+                        PendingCard(
+                            source = SourceId.SERIENSTREAM,
+                            url = entry.url,
+                            title = entry.title,
+                            aliases = entry.aliases
+                        )
+                    )
+                }
             }
         }
         val posterBudget = AtomicInteger(MAX_POSTER_FETCH)
         val posterStarted = System.currentTimeMillis()
-        if (stOnly.isNotEmpty()) {
+        if (pending.isNotEmpty()) {
             note(
                 "Anime-Suche ${TitleDiagnose.quoted(query)}: Cover laden für " +
-                    "${stOnly.size} Serienstream-Titel Start (Zeitlimit=$posterTimeoutMs ms)",
+                    "${pending.size} Titel Start (Zeitlimit=$posterTimeoutMs ms)",
                 trace
             )
         }
         val posters = coroutineScope {
-            stOnly.map { entry ->
-                async { posterFor(entry.url, posterBudget) }
+            pending.map { item ->
+                async { posterFor(item.source, item.url, posterBudget) }
             }.awaitAll()
         }
-        if (stOnly.isNotEmpty()) {
+        if (pending.isNotEmpty()) {
             note(
                 "Anime-Suche ${TitleDiagnose.quoted(query)}: Cover fertig in " +
                     "${System.currentTimeMillis() - posterStarted} ms",
                 trace
             )
         }
-        for ((index, entry) in stOnly.withIndex()) {
+        for ((index, item) in pending.withIndex()) {
             out.add(
                 Card(
-                    title = entry.title,
-                    url = entry.url,
+                    title = item.title,
+                    url = item.url,
                     poster = posters[index],
-                    source = SourceId.SERIENSTREAM,
+                    source = item.source,
                     kind = Kind.ANIME,
-                    aliases = entry.aliases
+                    aliases = item.aliases
                 )
             )
         }
+        val stAdded = pending.count { it.source == SourceId.SERIENSTREAM }
         note(
             "Anime-Suche ${TitleDiagnose.quoted(query)}: fertig in " +
                 "${System.currentTimeMillis() - searchStarted} ms, AniWorld=${aniworld.size}, " +
-                "Serienstream ergänzt=${stOnly.size}, entfernt=${stMatches.size - stOnly.size}",
+                "Serienstream ergänzt=$stAdded, durch AniWorld ersetzt=$replaced, " +
+                "entfernt=$removed, zweifelhaft=$doubtful",
             trace
         )
         return out
     }
 
-    /** Loads the cover of a SerienStream anime title from its detail page. */
-    private suspend fun posterFor(url: String, budget: AtomicInteger): String? {
+    /** Loads the cover of a title from its detail page. */
+    private suspend fun posterFor(source: SourceId, url: String, budget: AtomicInteger): String? {
+        val key = source.name + "|" + url
         val now = System.currentTimeMillis()
-        posterCache[url]?.let { cached ->
+        posterCache[key]?.let { cached ->
             val ttl = if (cached.poster == null) POSTER_MISS_TTL_MS else POSTER_TTL_MS
             if (now - cached.at <= ttl) return cached.poster
         }
         if (budget.decrementAndGet() < 0) return null
         return try {
             val details = withTimeoutOrNull(posterTimeoutMs.coerceAtLeast(1L)) {
-                Sources.byId(SourceId.SERIENSTREAM).details(url)
+                Sources.byId(source).details(url)
             }
             if (details == null) {
-                posterCache[url] = CachedPoster(null, System.currentTimeMillis())
+                posterCache[key] = CachedPoster(null, System.currentTimeMillis())
                 return null
             }
             saveDetails?.invoke(details)
             val poster = details.poster?.takeIf { it.isNotBlank() }
-            posterCache[url] = CachedPoster(poster, System.currentTimeMillis())
+            posterCache[key] = CachedPoster(poster, System.currentTimeMillis())
             poster
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
-            posterCache[url] = CachedPoster(null, System.currentTimeMillis())
+            posterCache[key] = CachedPoster(null, System.currentTimeMillis())
             null
         }
     }
@@ -412,135 +595,313 @@ internal object SeriesAnimeFilter {
         else -> 2
     }
 
-    /** Says why a SerienStream title is the same work as an AniWorld hit, or null. */
-    private suspend fun duplicateReason(
+    /**
+     * Checks the AniWorld search hits. A single match with the same year (or
+     * both without a year) removes the SerienStream title at once. Several
+     * hits or a different/missing year must pass the IMDb comparison.
+     */
+    private fun searchCardPlan(
+        stEntry: CatalogEntry,
+        aniworld: List<Card>,
+        aw: CatalogIndex
+    ): IndexPlan {
+        val matched = aniworld.filter { card ->
+            val awTitleKey = titleKey(card.title)
+            (awTitleKey.isNotEmpty() && awTitleKey in stEntry.keys) ||
+                card.aliases.any { titleKey(it) in stEntry.keys }
+        }.distinctBy { it.url }
+        if (matched.isEmpty()) return IndexPlan.None
+        val candidates = matched.map { entryForCard(it, aw) }
+        if (candidates.size == 1) {
+            val card = matched[0]
+            val stYear = titleYear(stEntry.title)
+            val awYear = titleYear(card.title)
+            if (stYear == awYear) {
+                return IndexPlan.Final(MatchOutcome.Duplicate(searchCardReason(stEntry, card)))
+            }
+            val label = "gleicher Name/Alias wie AniWorld-Suchergebnis " +
+                "(AniWorld ${TitleDiagnose.quoted(card.title)}, " +
+                "Jahr Serienstream=${stYear ?: "ohne"}, AniWorld=${awYear ?: "ohne"})"
+            return IndexPlan.Confirm(candidates, label, false)
+        }
+        return IndexPlan.Confirm(
+            candidates,
+            "gleicher Name/Alias wie AniWorld-Suchergebnisse",
+            true
+        )
+    }
+
+    private fun searchCardReason(stEntry: CatalogEntry, card: Card): String {
+        val awTitleKey = titleKey(card.title)
+        return if (awTitleKey.isNotEmpty() && awTitleKey in stEntry.keys) {
+            "gleicher Name wie AniWorld ${TitleDiagnose.quoted(card.title)}"
+        } else {
+            "gleicher Alias wie AniWorld ${TitleDiagnose.quoted(card.title)}"
+        }
+    }
+
+    private fun entryForCard(card: Card, aw: CatalogIndex): CatalogEntry {
+        aw.entries.firstOrNull { it.url == card.url }?.let { return it }
+        val keys = LinkedHashSet<String>()
+        val main = titleKey(card.title)
+        if (main.isNotEmpty()) keys.add(main)
+        for (alias in card.aliases) {
+            val key = titleKey(alias)
+            if (key.length >= MIN_ALIAS_KEY_LENGTH) keys.add(key)
+        }
+        return CatalogEntry(card.url, card.title, card.aliases, keys)
+    }
+
+    /**
+     * First look at the AniWorld index. A single clear name match is enough to
+     * replace. Several hits, or a year that differs between the two titles,
+     * need the IMDb comparison so remakes are not swapped by mistake.
+     */
+    private fun exactPlan(stEntry: CatalogEntry, aw: CatalogIndex, awUrls: Set<String>): IndexPlan {
+        val exact = exactCandidates(stEntry, aw)
+        if (exact.isEmpty()) return IndexPlan.None
+        val ranked = rankExactCandidates(stEntry, exact)
+        if (ranked.size > 1) {
+            return IndexPlan.Confirm(ranked, "gleicher Name/Alias im AniWorld-Index", true)
+        }
+        val chosen = ranked[0]
+        val stYear = titleYear(stEntry.title)
+        val awYear = titleYear(chosen.title)
+        if (stYear != null && awYear != null && stYear != awYear) {
+            return IndexPlan.Final(
+                MatchOutcome.Keep(
+                    "gleicher Name/Alias im AniWorld-Index (AniWorld ${TitleDiagnose.quoted(chosen.title)}), " +
+                        "aber anderes Jahr (Serienstream=$stYear, AniWorld=$awYear)",
+                    false
+                )
+            )
+        }
+        if (stYear != awYear) {
+            val label = "gleicher Name/Alias im AniWorld-Index " +
+                "(AniWorld ${TitleDiagnose.quoted(chosen.title)}, " +
+                "Jahr Serienstream=${stYear ?: "ohne"}, AniWorld=${awYear ?: "ohne"})"
+            return IndexPlan.Confirm(ranked, label, false)
+        }
+        val reason = exactReason(stEntry, chosen)
+        return IndexPlan.Final(catalogOutcome(chosen, reason, awUrls))
+    }
+
+    /** The part before a subtitle mark matches an index title; confirm by IMDb. */
+    private fun basePlan(stEntry: CatalogEntry, aw: CatalogIndex): IndexPlan {
+        val base = baseCandidates(stEntry, aw) ?: return IndexPlan.None
+        val (baseTitle, possible) = base
+        val label = if (possible.size == 1) {
+            "Haupttitel ${TitleDiagnose.quoted(baseTitle)} gleich wie AniWorld-Index " +
+                TitleDiagnose.quoted(possible[0].title)
+        } else {
+            "Haupttitel ${TitleDiagnose.quoted(baseTitle)} gleich wie ${possible.size} " +
+                "AniWorld-Index-Treffer"
+        }
+        return IndexPlan.Confirm(possible, label, false)
+    }
+
+    /** Last step for titles without an index hit: compare IMDb with the search hits. */
+    private suspend fun compareSearchResults(
         stEntry: CatalogEntry,
         aniworld: List<Card>,
         imdbBudget: AtomicInteger,
-        resolverBudget: AtomicInteger,
         metadataDeadline: Long,
         timeBudgetHit: AtomicBoolean,
         trace: ((String) -> Unit)?
-    ): String? {
-        for (card in aniworld) {
-            val awTitleKey = titleKey(card.title)
-            if (awTitleKey.isNotEmpty() && awTitleKey in stEntry.keys) {
-                return "gleicher Name wie AniWorld ${TitleDiagnose.quoted(card.title)}"
-            }
-            if (card.aliases.any { titleKey(it) in stEntry.keys }) {
-                return "gleicher Alias wie AniWorld ${TitleDiagnose.quoted(card.title)}"
-            }
-        }
+    ): MatchOutcome {
         val stImdb = imdbFor(
             SourceId.SERIENSTREAM, stEntry.url, "Serienstream", stEntry.title,
             imdbBudget, metadataDeadline, timeBudgetHit, trace
         )
         note("Prüfung ${TitleDiagnose.quoted(stEntry.title)}: Serienstream-IMDb=${stImdb ?: "keine"}", trace)
-        if (stImdb != null) {
-            var allCompared = true
-            var withImdb = 0
-            var withoutImdb = 0
-            for (card in aniworld) {
-                val awImdb = imdbFor(
-                    SourceId.ANIWORLD, card.url, "AniWorld", card.title,
-                    imdbBudget, metadataDeadline, timeBudgetHit, trace
-                )
-                if (awImdb == null) {
-                    allCompared = false
-                    withoutImdb += 1
-                    continue
-                }
-                withImdb += 1
-                if (awImdb == stImdb) {
-                    return "gleiche IMDb-ID $stImdb wie AniWorld ${TitleDiagnose.quoted(card.title)}"
-                }
-            }
-            if (allCompared) {
-                note(
-                    "Prüfung ${TitleDiagnose.quoted(stEntry.title)}: keine Übereinstimmung " +
-                        "(Name/Alias und IMDb gegen ${aniworld.size} AniWorld-Titel geprüft) -> behalten",
-                    trace
-                )
-                return null
-            }
-            note(
-                "Prüfung ${TitleDiagnose.quoted(stEntry.title)}: IMDb nicht entscheidend " +
-                    "(AniWorld mit IMDb=$withImdb, ohne IMDb=$withoutImdb) -> Metadaten-IDs prüfen",
-                trace
+        if (stImdb == null) {
+            val why = budgetReason(timeBudgetHit, imdbBudget) ?: "keine Serienstream-IMDb"
+            return MatchOutcome.Keep(
+                "kein Name/Alias- oder Haupttitel-Treffer im AniWorld-Index; $why",
+                true
             )
+        }
+        var compared = 0
+        var withoutImdb = 0
+        for (card in aniworld) {
+            val awImdb = imdbFor(
+                SourceId.ANIWORLD, card.url, "AniWorld", card.title,
+                imdbBudget, metadataDeadline, timeBudgetHit, trace
+            )
+            if (awImdb == null) {
+                withoutImdb += 1
+                continue
+            }
+            compared += 1
+            if (awImdb == stImdb) {
+                return MatchOutcome.Duplicate(
+                    "gleiche IMDb-ID $stImdb wie AniWorld ${TitleDiagnose.quoted(card.title)}"
+                )
+            }
+        }
+        if (withoutImdb == 0) {
+            return MatchOutcome.Keep(
+                "keine Übereinstimmung (weder Name/Alias/Haupttitel im AniWorld-Index noch " +
+                    "IMDb gegen ${aniworld.size} AniWorld-Suchergebnisse)",
+                false
+            )
+        }
+        val why = budgetReason(timeBudgetHit, imdbBudget) ?: "nicht alle AniWorld-Titel hatten IMDb"
+        return MatchOutcome.Keep(
+            "IMDb-Abgleich unvollständig (AniWorld mit IMDb=$compared, ohne IMDb=$withoutImdb; $why)",
+            true
+        )
+    }
+
+    private fun exactCandidates(stEntry: CatalogEntry, aw: CatalogIndex): List<CatalogEntry> {
+        val out = LinkedHashMap<String, CatalogEntry>()
+        for (key in stEntry.keys) {
+            for (entry in aw.byKey[key].orEmpty()) out.putIfAbsent(entry.url, entry)
+        }
+        return out.values.toList()
+    }
+
+    /** Prefers the same title and year when the index has several hits. */
+    private fun rankExactCandidates(
+        stEntry: CatalogEntry,
+        candidates: List<CatalogEntry>
+    ): List<CatalogEntry> {
+        if (candidates.size <= 1) return candidates
+        val stKey = titleKey(stEntry.title)
+        val sameTitle = candidates.filter { titleKey(it.title) == stKey }
+        val pool = if (sameTitle.isNotEmpty()) sameTitle else candidates
+        if (pool.size <= 1) return pool
+        val stYear = titleYear(stEntry.title) ?: return pool
+        val sameYear = pool.filter { titleYear(it.title) == stYear }
+        if (sameYear.size == 1) return sameYear
+        val withoutYear = pool.filter { titleYear(it.title) == null }
+        if (sameYear.isEmpty() && withoutYear.size == 1) return withoutYear
+        return pool
+    }
+
+    private fun titleYear(title: String): String? =
+        YEAR_SUFFIX.find(title.trim())?.groupValues?.get(1)
+
+    private fun exactReason(stEntry: CatalogEntry, chosen: CatalogEntry): String =
+        if (titleKey(chosen.title) == titleKey(stEntry.title)) {
+            "gleicher Name wie AniWorld-Index ${TitleDiagnose.quoted(chosen.title)}"
         } else {
-            note(
-                "Prüfung ${TitleDiagnose.quoted(stEntry.title)}: " +
-                    "keine Serienstream-IMDb -> Metadaten-IDs prüfen",
-                trace
+            "gleicher Name/Alias im AniWorld-Index (AniWorld ${TitleDiagnose.quoted(chosen.title)})"
+        }
+
+    /** Finds AniWorld index titles that equal the part before a subtitle mark. */
+    private fun baseCandidates(
+        stEntry: CatalogEntry,
+        aw: CatalogIndex
+    ): Pair<String, List<CatalogEntry>>? {
+        val found = LinkedHashMap<String, CatalogEntry>()
+        var label: String? = null
+        for (text in listOf(stEntry.title) + stEntry.aliases) {
+            for (separator in listOf(":", " - ")) {
+                val index = text.indexOf(separator)
+                if (index <= 0) continue
+                val baseTitle = text.substring(0, index).trim()
+                val baseKey = titleKey(baseTitle)
+                if (baseKey.isEmpty()) continue
+                val matches = aw.byKey[baseKey].orEmpty()
+                if (matches.isEmpty()) continue
+                if (label == null) label = baseTitle
+                for (match in matches) found.putIfAbsent(match.url, match)
+            }
+        }
+        val title = label ?: return null
+        if (found.isEmpty()) return null
+        return title to found.values.toList()
+    }
+
+    private suspend fun confirmWithImdb(
+        stEntry: CatalogEntry,
+        candidates: List<CatalogEntry>,
+        label: String,
+        imdbBudget: AtomicInteger,
+        metadataDeadline: Long,
+        timeBudgetHit: AtomicBoolean,
+        trace: ((String) -> Unit)?
+    ): ImdbConfirmation {
+        val distinct = candidates.distinctBy { it.url }
+        val limited = distinct.take(MAX_METADATA_CANDIDATES)
+        val stImdb = imdbFor(
+            SourceId.SERIENSTREAM, stEntry.url, "Serienstream", stEntry.title,
+            imdbBudget, metadataDeadline, timeBudgetHit, trace
+        )
+        note(
+            "Prüfung ${TitleDiagnose.quoted(stEntry.title)}: $label, " +
+                "Serienstream-IMDb=${stImdb ?: "keine"}",
+            trace
+        )
+        if (stImdb == null) {
+            val why = budgetReason(timeBudgetHit, imdbBudget) ?: "keine Serienstream-IMDb"
+            return ImdbConfirmation(null, "$label, aber $why", true)
+        }
+        var withImdb = 0
+        var withoutImdb = 0
+        val details = ArrayList<String>()
+        for (candidate in limited) {
+            val awImdb = imdbFor(
+                SourceId.ANIWORLD, candidate.url, "AniWorld", candidate.title,
+                imdbBudget, metadataDeadline, timeBudgetHit, trace
+            )
+            if (awImdb == null) {
+                withoutImdb += 1
+                details.add("${TitleDiagnose.quoted(candidate.title)} ohne IMDb")
+                continue
+            }
+            withImdb += 1
+            if (awImdb == stImdb) {
+                return ImdbConfirmation(candidate, "$label und gleiche IMDb-ID $stImdb", false)
+            }
+            details.add("${TitleDiagnose.quoted(candidate.title)} IMDb=$awImdb")
+        }
+        val unexamined = distinct.size - limited.size
+        if (withoutImdb == 0 && unexamined == 0) {
+            return ImdbConfirmation(
+                null,
+                "$label, aber andere IMDb (Serienstream=$stImdb; ${details.joinToString("; ")})",
+                false
             )
         }
-        // Names and IMDb did not decide: ask the full metadata resolver, but only
-        // for a short, bounded time so the search can finish.
-        val stIds = resolveFor(
-            SourceId.SERIENSTREAM, stEntry.url, stEntry.title, "Serienstream", stEntry.title,
-            resolverBudget, metadataDeadline, timeBudgetHit, trace
+        val why = budgetReason(timeBudgetHit, imdbBudget) ?: "nicht alle AniWorld-Titel hatten IMDb"
+        return ImdbConfirmation(
+            null,
+            "$label, IMDb-Abgleich unvollständig (Serienstream=$stImdb, mit IMDb=$withImdb, " +
+                "ohne IMDb=$withoutImdb" +
+                (if (unexamined > 0) ", nicht geprüft=$unexamined" else "") +
+                "; $why)",
+            true
         )
-        note(
-            "Prüfung ${TitleDiagnose.quoted(stEntry.title)}: " +
-                "Serienstream-IDs=${TitleDiagnose.ids(stIds)}",
-            trace
-        )
-        if (stIds != null) {
-            var allCompared = true
-            for (card in aniworld) {
-                val awIds = resolveFor(
-                    SourceId.ANIWORLD, card.url, card.title, "AniWorld", stEntry.title,
-                    resolverBudget, metadataDeadline, timeBudgetHit, trace
-                )
-                if (awIds == null) {
-                    allCompared = false
-                    continue
-                }
-                matchingIdentity(stIds, awIds)?.let { id ->
-                    return "gleiche Identität ($id) wie AniWorld ${TitleDiagnose.quoted(card.title)}"
-                }
-            }
-            if (allCompared) {
-                note(
-                    "Prüfung ${TitleDiagnose.quoted(stEntry.title)}: keine Übereinstimmung " +
-                        "(Name/Alias, IMDb und IDs gegen ${aniworld.size} AniWorld-Titel geprüft) -> behalten",
-                    trace
-                )
-                return null
-            }
-        }
-        val incomplete = when {
-            timeBudgetHit.get() -> "Zeitbudget erreicht"
-            resolverBudget.get() <= 0 -> "Aufrufbudget erschöpft"
-            else -> "nicht alle Titel hatten IDs"
-        }
-        note(
-            "Prüfung ${TitleDiagnose.quoted(stEntry.title)}: Metadaten-Prüfung unvollständig " +
-                "($incomplete) -> behalten",
-            trace
-        )
-        return null
     }
 
-    private fun hasIdentity(ids: ExternalIds?): Boolean =
-        ids != null && (ids.imdb != null || ids.tmdb != null || ids.mal != null || ids.tvdb != null)
+    private fun budgetReason(timeBudgetHit: AtomicBoolean, imdbBudget: AtomicInteger): String? =
+        when {
+            timeBudgetHit.get() -> "IMDb-Zeitbudget erreicht"
+            imdbBudget.get() <= 0 -> "IMDb-Aufrufbudget erschöpft"
+            else -> null
+        }
 
-    private fun matchingIdentity(a: ExternalIds, b: ExternalIds): String? {
-        if (a.imdb != null && b.imdb != null) {
-            return if (a.imdb == b.imdb) "IMDb=${a.imdb}" else null
+    private fun catalogOutcome(
+        awEntry: CatalogEntry,
+        reason: String,
+        awUrls: Set<String>
+    ): MatchOutcome =
+        if (awEntry.url in awUrls) {
+            MatchOutcome.Duplicate("$reason; AniWorld-Titel ist schon in den Ergebnissen")
+        } else {
+            MatchOutcome.Replace(awEntry, reason)
         }
-        if (a.tmdb != null && b.tmdb != null) {
-            return if (a.tmdb == b.tmdb) "TMDB=${a.tmdb}" else null
-        }
-        if (a.mal != null && b.mal != null) {
-            return if (a.mal == b.mal) "MAL=${a.mal}" else null
-        }
-        if (a.tvdb != null && b.tvdb != null) {
-            return if (a.tvdb == b.tvdb) "TVDB=${a.tvdb}" else null
-        }
-        return null
-    }
+
+    private fun replacementAliases(
+        awEntry: CatalogEntry,
+        stEntry: CatalogEntry
+    ): List<String> =
+        (awEntry.aliases + stEntry.title + stEntry.aliases)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
 
     private suspend fun imdbFor(
         source: SourceId,
@@ -606,70 +967,6 @@ internal object SeriesAnimeFilter {
         }
     }
 
-    private suspend fun resolveFor(
-        source: SourceId,
-        url: String,
-        title: String,
-        label: String,
-        contextTitle: String,
-        budget: AtomicInteger,
-        deadline: Long,
-        timeBudgetHit: AtomicBoolean,
-        trace: ((String) -> Unit)?
-    ): ExternalIds? {
-        val key = source.name + "|" + url
-        val now = System.currentTimeMillis()
-        resolvedCache[key]?.let { cached ->
-            val ttl = if (hasIdentity(cached.ids)) IMDB_TTL_MS else IMDB_MISS_TTL_MS
-            if (now - cached.at <= ttl) return cached.ids
-        }
-        val resolver = resolveIds ?: return null
-        val remaining = deadline - System.currentTimeMillis()
-        if (remaining <= 0L) {
-            timeBudgetHit.set(true)
-            return null
-        }
-        if (budget.decrementAndGet() < 0) return null
-        val limit = minOf(resolverCallTimeoutMs.coerceAtLeast(1L), remaining)
-        note(
-            "Prüfung ${TitleDiagnose.quoted(contextTitle)}: $label ${TitleDiagnose.quoted(title)} -> " +
-                "Metadaten-IDs Start (Zeitlimit=$limit ms)",
-            trace
-        )
-        return try {
-            val ids = withTimeout(limit) { resolver(Kind.ANIME, source, url, title) }
-            val elapsed = System.currentTimeMillis() - now
-            note(
-                "Prüfung ${TitleDiagnose.quoted(contextTitle)}: $label ${TitleDiagnose.quoted(title)} -> " +
-                    "IDs ${TitleDiagnose.ids(ids)} in $elapsed ms",
-                trace
-            )
-            resolvedCache[key] = CachedIds(ids, System.currentTimeMillis())
-            ids
-        } catch (t: TimeoutCancellationException) {
-            val elapsed = System.currentTimeMillis() - now
-            if (remaining <= limit) timeBudgetHit.set(true)
-            note(
-                "Prüfung ${TitleDiagnose.quoted(contextTitle)}: $label ${TitleDiagnose.quoted(title)} -> " +
-                    "nach $elapsed ms abgebrochen (Zeitlimit=$limit ms)",
-                trace
-            )
-            resolvedCache[key] = CachedIds(null, System.currentTimeMillis())
-            null
-        } catch (c: CancellationException) {
-            throw c
-        } catch (t: Throwable) {
-            val elapsed = System.currentTimeMillis() - now
-            note(
-                "Prüfung ${TitleDiagnose.quoted(contextTitle)}: $label ${TitleDiagnose.quoted(title)} -> " +
-                    "Fehler nach $elapsed ms: ${t.javaClass.simpleName}: ${t.message.orEmpty()}",
-                trace
-            )
-            resolvedCache[key] = CachedIds(null, System.currentTimeMillis())
-            null
-        }
-    }
-
     /** Test seam: drops the loaded catalogs and cached lookup results. */
     fun clear() {
         stCatalog = null
@@ -679,10 +976,8 @@ internal object SeriesAnimeFilter {
         awLoadedAt = 0L
         awFailedAt = 0L
         posterTimeoutMs = POSTER_TIMEOUT_MS
-        resolverCallTimeoutMs = RESOLVER_CALL_TIMEOUT_MS
-        resolverTotalTimeoutMs = RESOLVER_TOTAL_TIMEOUT_MS
+        imdbTotalTimeoutMs = IMDB_TOTAL_TIMEOUT_MS
         imdbCache.clear()
-        resolvedCache.clear()
         posterCache.clear()
     }
 }

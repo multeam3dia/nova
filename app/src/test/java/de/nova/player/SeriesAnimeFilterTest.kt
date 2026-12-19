@@ -6,7 +6,6 @@ import de.nova.player.core.Net
 import de.nova.player.core.SourceId
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.SearchLogic
-import de.nova.player.metadata.ExternalIds
 import de.nova.player.source.SerienstreamSource
 import de.nova.player.source.SeriesAnimeFilter
 import kotlinx.coroutines.delay
@@ -27,7 +26,6 @@ class SeriesAnimeFilterTest {
         SeriesAnimeFilter.clear()
         SeriesAnimeFilter.cachedImdb = null
         SeriesAnimeFilter.saveDetails = null
-        SeriesAnimeFilter.resolveIds = null
         SeriesAnimeFilter.onTrace = null
         stGenreRequests = 0
         Net.transport = { url -> page(url) }
@@ -38,13 +36,15 @@ class SeriesAnimeFilterTest {
         Net.transport = null
         SeriesAnimeFilter.cachedImdb = null
         SeriesAnimeFilter.saveDetails = null
-        SeriesAnimeFilter.resolveIds = null
         SeriesAnimeFilter.onTrace = null
         SeriesAnimeFilter.clear()
     }
 
-    private fun detail(imdb: String?): String = buildString {
+    private fun detail(imdb: String?, poster: String? = null): String = buildString {
         append("<html><body><h1>Title</h1>")
+        if (poster != null) {
+            append("<img data-src=\"$poster\">")
+        }
         if (imdb != null) {
             append("<a href=\"https://www.imdb.com/title/$imdb/\">IMDb</a>")
         }
@@ -67,6 +67,13 @@ class SeriesAnimeFilterTest {
               <li class="series-item" data-search="30-sai no hoken taiiku 30 sai no hoken taiiku"><a href="/serie/30-sai-no-hoken-taiiku">30-sai no Hoken Taiiku</a></li>
               <li class="series-item" data-search="30-sai made doutei dato mahoutsukai ni nareru rashii cherry magic"><a href="/serie/30-sai-made-doutei">30-sai made Doutei dato Mahoutsukai ni Nareru Rashii</a></li>
               <li class="series-item" data-search="sorcery fight sorcery fight"><a href="/serie/sorcery-fight">Sorcery Fight</a></li>
+              <li class="series-item" data-search="shangri-la frontier: kusogee hunter, kamige ni idoman to su shangri-la frontier, shangri la frontier kusogee hunter kamige ni idoman to su"><a href="/serie/shangri-la-frontier-kusogee-hunter-kamige-ni-idoman-to-su">Shangri-La Frontier: Kusogee Hunter, Kamige ni Idoman to Su</a></li>
+              <li class="series-item" data-search="aishang ta de liyou the girl downstairs, aishang ta de liyou"><a href="/serie/aishang-ta-de-liyou">Aishang Ta De Liyou</a></li>
+              <li class="series-item" data-search="attack on titan junior high attack on titan junior high"><a href="/serie/attack-on-titan-junior-high">Attack on Titan: Junior High</a></li>
+              <li class="series-item" data-search="flint hammerhead jikuu tantei genshi-kun, flint hammerhead"><a href="/serie/flint-hammerhead">Flint Hammerhead</a></li>
+              <li class="series-item" data-search="garouden: the way of the lone wolf garouden the way of the lone wolf | garouden: wie hungrige wölfe"><a href="/serie/garouden-the-way-of-the-lone-wolf">Garouden: The Way of the Lone Wolf</a></li>
+              <li class="series-item" data-search="cat's eye - ein supertrio cat's eye ein supertrio | kyattsu ai"><a href="/serie/cats-eye-ein-supertrio">Cat's Eye - Ein Supertrio</a></li>
+              <li class="series-item" data-search="ein supertrio cat's eye, ein supertrio"><a href="/serie/ein-supertrio">Ein Supertrio</a></li>
               <li class="series-item" data-search="some title some title"><a href="/serie/some-title">Some Title</a></li>
               <li class="series-item" data-search="some other some other"><a href="/serie/some-other">Some Other</a></li>
             </ul>
@@ -90,6 +97,15 @@ class SeriesAnimeFilterTest {
           </li>
           <li class="series-item" data-search="attack on titan shingeki no kyojin">
             <a href="/anime/attack-on-titan">Attack on Titan</a>
+          </li>
+          <li class="series-item" data-search="shangri-la frontier shangri la frontier, shangri la frontier">
+            <a href="/anime/shangri-la-frontier">Shangri-La Frontier</a>
+          </li>
+          <li class="series-item" data-search="the girl downstairs aishang ta de liyou, the girl downstairs">
+            <a href="/anime/the-girl-downstairs">The Girl Downstairs</a>
+          </li>
+          <li class="series-item" data-search="cat's eye (2025) kyattsu ai, cat's eye remake, cat s eye 2025">
+            <a href="/anime/cats-eye-2025">Cat's Eye (2025)</a>
           </li>
         </ul>
     """.trimIndent()
@@ -139,6 +155,19 @@ class SeriesAnimeFilterTest {
             detail("tt3692292")
         url.contains("aniworld.to/anime/different-name") -> detail("tt7777777")
         url.contains("aniworld.to/anime/jujutsu-kaisen") -> detail(null)
+        url.contains("aniworld.to/anime/shangri-la-frontier") ->
+            detail("tt28776190", "https://x/media/images/channel/aw-cover.jpg")
+        url.contains("aniworld.to/anime/the-girl-downstairs") -> detail("tt9999999")
+        url.contains("aniworld.to/anime/attack-on-titan") -> detail("tt1111111")
+        url.contains("aniworld.to/anime/cats-eye-2025") ->
+            detail("tt34710525", "https://x/media/images/channel/aw-cats.jpg")
+        url.contains("serienstream.to/serie/shangri-la-frontier") -> detail("tt28776190")
+        url.contains("serienstream.to/serie/aishang-ta-de-liyou") -> detail("tt9999999")
+        url.contains("serienstream.to/serie/attack-on-titan-junior-high") -> detail("tt5555555")
+        url.contains("serienstream.to/serie/flint-hammerhead") -> detail("tt4444444")
+        url.contains("serienstream.to/serie/garouden-the-way-of-the-lone-wolf") -> detail("tt3333333")
+        url.contains("serienstream.to/serie/cats-eye-ein-supertrio") -> detail("tt34710525")
+        url.contains("serienstream.to/serie/ein-supertrio") -> detail("tt0131160")
         url.contains("serienstream.to/serie/30-sai-made-doutei") ->
             """<html><body><h1>30-sai made Doutei</h1>
                <img data-src="https://x/media/images/channel/st-cover.jpg"></body></html>"""
@@ -260,120 +289,181 @@ class SeriesAnimeFilterTest {
         SeriesAnimeFilter.onTrace = { messages.add(it) }
         val aw = listOf(
             Card(
+                title = "Different Name",
+                url = "https://aniworld.to/anime/different-name",
+                source = SourceId.ANIWORLD,
+                kind = Kind.ANIME
+            )
+        )
+        val hits = SeriesAnimeFilter.mergeAnimeSearch("some", aw)
+        assertEquals(listOf("Different Name", "Some Other"), hits.map { it.title })
+        assertTrue(
+            messages.any {
+                it.contains("zu AniWorld entfernt") && it.contains("IMDb-ID tt7777777")
+            }
+        )
+    }
+
+    @Test
+    fun doubtfulSerienstreamTitleStaysAndIsLogged() = runBlocking {
+        val aw = listOf(
+            Card(
                 title = "Jujutsu Kaisen",
                 url = "https://aniworld.to/anime/jujutsu-kaisen",
                 source = SourceId.ANIWORLD,
                 kind = Kind.ANIME
             )
         )
-        SeriesAnimeFilter.resolveIds = { _, _, url, _ ->
-            when {
-                url.contains("/serie/sorcery-fight") || url.contains("/anime/jujutsu-kaisen") ->
-                    ExternalIds(tvdb = 12345)
-                else -> null
-            }
-        }
+        val messages = ArrayList<String>()
+        SeriesAnimeFilter.onTrace = { messages.add(it) }
         val hits = SeriesAnimeFilter.mergeAnimeSearch("sorcery", aw)
-        assertEquals(listOf("Jujutsu Kaisen"), hits.map { it.title })
-        assertTrue(
-            messages.any {
-                it.contains("zu AniWorld entfernt") && it.contains("TVDB=12345")
-            }
-        )
-    }
-
-    @Test
-    fun resolverDecidesWhenNameAndImdbDoNotMatch() = runBlocking {
-        val aw = listOf(
-            Card(
-                title = "Jujutsu Kaisen",
-                url = "https://aniworld.to/anime/jujutsu-kaisen",
-                source = SourceId.ANIWORLD,
-                kind = Kind.ANIME
-            )
-        )
-        val messages = ArrayList<String>()
-        SeriesAnimeFilter.onTrace = { messages.add(it) }
-        var resolverCalls = 0
-        SeriesAnimeFilter.resolveIds = { _, _, url, _ ->
-            resolverCalls += 1
-            when {
-                url.contains("/serie/sorcery-fight") || url.contains("/anime/jujutsu-kaisen") ->
-                    ExternalIds(tvdb = 12345)
-                else -> null
-            }
-        }
-        val same = SeriesAnimeFilter.mergeAnimeSearch("sorcery", aw)
-        assertEquals(listOf("Jujutsu Kaisen"), same.map { it.title })
-        assertTrue(resolverCalls >= 2)
-        assertTrue(
-            messages.any {
-                it.contains("Serienstream \"Sorcery Fight\" -> Metadaten-IDs Start")
-            }
-        )
-        assertTrue(messages.any { it.contains("AniWorld \"Jujutsu Kaisen\" -> IDs TVDB=12345") })
-
-        SeriesAnimeFilter.clear()
-        SeriesAnimeFilter.resolveIds = { _, _, url, _ ->
-            when {
-                url.contains("/serie/sorcery-fight") -> ExternalIds(tvdb = 12345)
-                url.contains("/anime/jujutsu-kaisen") -> ExternalIds(tvdb = 99999)
-                else -> null
-            }
-        }
-        val different = SeriesAnimeFilter.mergeAnimeSearch("sorcery", aw)
-        assertEquals(
-            listOf("Jujutsu Kaisen", "Sorcery Fight"),
-            different.map { it.title }
-        )
-        assertEquals(SourceId.SERIENSTREAM, different[1].source)
-        assertEquals(Kind.ANIME, different[1].kind)
-    }
-
-    @Test
-    fun hangingMetadataLookupDoesNotBlockTheSearch() = runBlocking {
-        SeriesAnimeFilter.resolverCallTimeoutMs = 1_000L
-        SeriesAnimeFilter.resolverTotalTimeoutMs = 120L
-        val messages = ArrayList<String>()
-        SeriesAnimeFilter.onTrace = { messages.add(it) }
-        val aw = listOf(
-            Card(
-                title = "Jujutsu Kaisen",
-                url = "https://aniworld.to/anime/jujutsu-kaisen",
-                source = SourceId.ANIWORLD,
-                kind = Kind.ANIME
-            )
-        )
-        var calls = 0
-        SeriesAnimeFilter.resolveIds = { _, _, _, _ ->
-            calls += 1
-            delay(5_000)
-            null
-        }
-        val started = System.currentTimeMillis()
-        val hits = withTimeout(2_000) {
-            SeriesAnimeFilter.mergeAnimeSearch("sorcery", aw)
-        }
-        val elapsed = System.currentTimeMillis() - started
         assertEquals(listOf("Jujutsu Kaisen", "Sorcery Fight"), hits.map { it.title })
-        assertEquals(1, calls)
-        assertTrue("Suche wartete ${elapsed} ms", elapsed < 1_000)
+        assertEquals(SourceId.SERIENSTREAM, hits[1].source)
+        assertEquals(Kind.ANIME, hits[1].kind)
+        assertTrue(messages.any { it.contains("keine Serienstream-IMDb") })
         assertTrue(
             messages.any {
-                it.contains("Metadaten-IDs Start") && it.contains("Zeitlimit=") &&
-                    !it.contains("Zeitlimit=1000 ms")
+                it.contains("als zweifelhaft gewertet") && it.contains("Sorcery Fight")
             }
         )
-        assertTrue(messages.any { it.contains("abgebrochen (Zeitlimit") })
-        assertTrue(messages.any { it.contains("Zeitbudget erreicht") })
+    }
+
+    @Test
+    fun catalogMatchReplacesSerienstreamTitleWithAniWorldTitle() = runBlocking {
+        val messages = ArrayList<String>()
+        val hits = SearchLogic.one(Kind.ANIME, "ige", messages::add)
+        val ranked = SearchLogic.relevance(hits, "ige")
+        val card = ranked.single { it.title == "Shangri-La Frontier" && it.source == SourceId.ANIWORLD }
+        assertTrue(ranked.none { it.source == SourceId.SERIENSTREAM && it.title.startsWith("Shangri-La") })
+        assertEquals(SourceId.ANIWORLD, card.source)
+        assertEquals("https://aniworld.to/anime/shangri-la-frontier", card.url)
+        assertEquals("https://x/media/images/channel/aw-cover.jpg", card.poster)
+        assertTrue(card.aliases.any { it.contains("Kamige", ignoreCase = true) })
+        assertTrue(
+            messages.any {
+                it.contains("durch AniWorld-Titel") && it.contains("Shangri-La Frontier") &&
+                    it.contains("Haupttitel") && it.contains("IMDb-ID tt28776190")
+            }
+        )
+        assertTrue(messages.any { it.contains("durch AniWorld ersetzt=1") })
+    }
+
+    @Test
+    fun indexReplacementRunsBeforeBroadImdbBudget() = runBlocking {
+        Net.transport = { url ->
+            if (url.contains("aniworld.to/suche") && url.contains("term=ige")) {
+                (1..7).joinToString("\n") { i ->
+                    "<a href=\"/anime/ige-treffer-$i\"><img alt=\"Anderer Treffer $i\" src=\"https://x/ige$i.jpg\"></a>"
+                }
+            } else {
+                page(url)
+            }
+        }
+        val messages = ArrayList<String>()
+        val hits = SearchLogic.one(Kind.ANIME, "ige", messages::add)
+        val shangri = hits.single { it.title == "Shangri-La Frontier" }
+        assertEquals(SourceId.ANIWORLD, shangri.source)
+        assertTrue(
+            messages.any {
+                it.contains("durch AniWorld-Titel") && it.contains("Shangri-La Frontier") &&
+                    it.contains("IMDb-ID tt28776190")
+            }
+        )
+        assertTrue(messages.any { it.contains("durch AniWorld ersetzt=1") })
+    }
+
+    @Test
+    fun yearMismatchAliasNeedsSameImdbBeforeReplacement() = runBlocking {
+        val messages = ArrayList<String>()
+        val hits = SearchLogic.one(Kind.ANIME, "supertrio", messages::add)
+        val ranked = SearchLogic.relevance(hits, "supertrio")
+        assertEquals(setOf("Cat's Eye (2025)", "Ein Supertrio"), ranked.map { it.title }.toSet())
+        assertEquals(SourceId.ANIWORLD, ranked.single { it.title == "Cat's Eye (2025)" }.source)
+        assertEquals(SourceId.SERIENSTREAM, ranked.single { it.title == "Ein Supertrio" }.source)
+        assertTrue(
+            messages.any {
+                it.contains("durch AniWorld-Titel") && it.contains("Cat's Eye (2025)") &&
+                    it.contains("tt34710525")
+            }
+        )
+        assertTrue(
+            messages.any {
+                it.contains("Ein Supertrio") && it.contains("andere IMDb")
+            }
+        )
+    }
+
+    @Test
+    fun searchCardYearMismatchNeedsSameImdbBeforeRemoval() = runBlocking {
+        Net.transport = { url ->
+            if (url.contains("aniworld.to/suche") && url.contains("term=cat")) {
+                "<a href=\"/anime/cats-eye-2025\"><img alt=\"Cat's Eye (2025)\" src=\"https://x/cats.jpg\"></a>"
+            } else {
+                page(url)
+            }
+        }
+        val messages = ArrayList<String>()
+        val hits = SearchLogic.one(Kind.ANIME, "cat's eye", messages::add)
+        val ranked = SearchLogic.relevance(hits, "cat's eye")
+        assertEquals(setOf("Cat's Eye (2025)", "Ein Supertrio"), ranked.map { it.title }.toSet())
+        assertEquals(
+            1,
+            ranked.count { it.title == "Cat's Eye (2025)" && it.source == SourceId.ANIWORLD }
+        )
+        assertEquals(SourceId.SERIENSTREAM, ranked.single { it.title == "Ein Supertrio" }.source)
+        assertTrue(
+            messages.any {
+                it.contains("zu AniWorld entfernt") && it.contains("Cat's Eye (2025)") &&
+                    it.contains("tt34710525")
+            }
+        )
+        assertTrue(
+            messages.any {
+                it.contains("Ein Supertrio") && it.contains("andere IMDb")
+            }
+        )
+    }
+
+    @Test
+    fun exactAliasIndexMatchReplacesWithoutImdbFetch() = runBlocking {
+        val messages = ArrayList<String>()
+        val hits = SearchLogic.one(Kind.ANIME, "aishang", messages::add)
+        val ranked = SearchLogic.relevance(hits, "aishang")
+        assertEquals(listOf("The Girl Downstairs"), ranked.map { it.title })
+        assertEquals(SourceId.ANIWORLD, ranked.single().source)
+        assertTrue(
+            messages.any {
+                it.contains("durch AniWorld-Titel") && it.contains("The Girl Downstairs") &&
+                    it.contains("gleicher Name/Alias im AniWorld-Index")
+            }
+        )
+        assertTrue(messages.none { it.contains("IMDb laden") })
+    }
+
+    @Test
+    fun subtitleMatchWithDifferentImdbKeepsSerienstreamTitle() = runBlocking {
+        val messages = ArrayList<String>()
+        val hits = SearchLogic.one(Kind.ANIME, "junior", messages::add)
+        val ranked = SearchLogic.relevance(hits, "junior")
+        assertEquals(listOf("Attack on Titan: Junior High"), ranked.map { it.title })
+        assertEquals(SourceId.SERIENSTREAM, ranked.single().source)
+        assertTrue(
+            messages.any {
+                it.contains("Haupttitel") && it.contains("andere IMDb") &&
+                    it.contains("Attack on Titan: Junior High")
+            }
+        )
+        assertTrue(
+            messages.none {
+                it.contains("Attack on Titan: Junior High") && it.contains("zweifelhaft")
+            }
+        )
     }
 
     @Test
     fun hangingImdbDetailFetchDoesNotBlockTheSearch() = runBlocking {
         SeriesAnimeFilter.posterTimeoutMs = 80L
-        SeriesAnimeFilter.resolverCallTimeoutMs = 1_000L
-        SeriesAnimeFilter.resolverTotalTimeoutMs = 120L
-        SeriesAnimeFilter.resolveIds = { _, _, _, _ -> null }
+        SeriesAnimeFilter.imdbTotalTimeoutMs = 120L
         Net.transport = { url ->
             if (url.contains("serienstream.to/serie/sorcery-fight")) {
                 delay(5_000)
@@ -405,5 +495,6 @@ class SeriesAnimeFilterTest {
         )
         assertTrue(messages.any { it.contains("IMDb laden Serienstream") && it.contains("abgebrochen (Zeitlimit") })
         assertTrue(messages.any { it.contains("Zeitbudget erreicht") })
+        assertTrue(messages.any { it.contains("als zweifelhaft gewertet") })
     }
 }

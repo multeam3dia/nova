@@ -321,9 +321,6 @@ class NovaApp : Application() {
                 )
             }
         )
-        SeriesAnimeFilter.resolveIds = { kind, source, url, title ->
-            quietly { metadataService.resolve(kind, url, title, source) }?.ids
-        }
         val skipFile = File(filesDir, "skip.json")
         val skipStore = SkipStore(
             read = {
