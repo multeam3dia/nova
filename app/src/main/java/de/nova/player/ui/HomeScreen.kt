@@ -39,7 +39,9 @@ import de.nova.player.core.Card
 import de.nova.player.core.Errors
 import de.nova.player.core.Genre
 import de.nova.player.core.Kind
+import de.nova.player.core.PersonHit
 import de.nova.player.core.PopularRow
+import de.nova.player.core.SearchHits
 import de.nova.player.data.Diagnose
 import de.nova.player.data.GenreUsage
 import de.nova.player.data.LibraryLogic
@@ -76,6 +78,7 @@ fun HomeScreen(
     settings: SettingsStore,
     library: LibraryStore,
     onOpen: (Card) -> Unit,
+    onOpenPerson: (PersonHit) -> Unit,
     onPlayEpisode: (ProgressEntry) -> Unit
 ) {
     var kindName by rememberSaveable { mutableStateOf(Kind.MOVIE.name) }
@@ -88,7 +91,7 @@ fun HomeScreen(
     // The search state lives here while the user stays in the main category.
     // A section change keeps text and results; a category change clears them.
     var query by rememberSaveable { mutableStateOf("") }
-    var results by remember { mutableStateOf<Load<List<Card>>>(Load.Idle) }
+    var results by remember { mutableStateOf<Load<SearchHits>>(Load.Idle) }
     // Global search is off by default: the search uses the category chosen
     // above. The switch "Alle Kategorien" turns it on and off.
     var searchAll by rememberSaveable { mutableStateOf(false) }
@@ -177,7 +180,7 @@ fun HomeScreen(
             Diagnose.log(
                 "Suche",
                 "Cache Suchbegriff=${TitleDiagnose.quoted(clean)}, Bereich=$area, " +
-                    "Grund=$reason, Treffer=${cached.size}"
+                    "Grund=$reason, Treffer=${cached.cards.size}, Personen=${cached.people.size}"
             )
             scope.launch { settings.addSearch(historyScope, clean) }
             return
@@ -212,19 +215,20 @@ fun HomeScreen(
                     )
                     return@launch
                 }
-                val ranked = SearchLogic.relevance(found, clean)
-                if (ranked.size != found.size) {
+                val ranked = SearchLogic.rank(found, clean)
+                if (ranked.cards.size != found.cards.size) {
                     Diagnose.log(
                         "Suche",
                         "Relevanz Suchbegriff=${TitleDiagnose.quoted(clean)}, Bereich=$area: " +
-                            "${found.size - ranked.size} von ${found.size} ohne Titelbezug verworfen"
+                            "${found.cards.size - ranked.cards.size} von ${found.cards.size} ohne Titelbezug verworfen"
                     )
                 }
                 Diagnose.log(
                     "Suche",
                     "Ergebnis Suchbegriff=${TitleDiagnose.quoted(clean)}, Bereich=$area, " +
-                        "Treffer=${ranked.size}, Dauer=${System.currentTimeMillis() - started} ms, " +
-                        "Liste=[${TitleDiagnose.cardList(ranked)}]"
+                        "Titel=${ranked.cards.size}, Personen=${ranked.people.size}, " +
+                        "Dauer=${System.currentTimeMillis() - started} ms, " +
+                        "Liste=[${TitleDiagnose.cardList(ranked.cards)}]"
                 )
                 SearchLogic.remember(historyScope, clean, ranked)
                 results = Load.Ok(ranked)
@@ -351,6 +355,7 @@ fun HomeScreen(
                 onSearch = { runSearch(it, "Eingabe") },
                 onClearHistory = { scope.launch { settings.clearSearches(scopeIndex) } },
                 onOpen = onOpen,
+                onOpenPerson = onOpenPerson,
                 allCategories = searchAll,
                 onToggleAll = { searchAll = !searchAll }
             )

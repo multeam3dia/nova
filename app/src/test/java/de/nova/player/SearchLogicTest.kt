@@ -3,6 +3,8 @@ package de.nova.player
 import de.nova.player.core.Card
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
+import de.nova.player.core.PersonHit
+import de.nova.player.core.SearchHits
 import de.nova.player.core.SourceId
 import de.nova.player.data.SearchLogic
 import de.nova.player.source.SeriesAnimeFilter
@@ -245,7 +247,7 @@ class SearchLogicTest {
 
     @Test
     fun searchCacheKeepsTheLastResultPerScopeUntilOtherText() {
-        val naruto = listOf(card("Naruto", "a1", Kind.ANIME))
+        val naruto = SearchHits(cards = listOf(card("Naruto", "a1", Kind.ANIME)))
         SearchLogic.remember(2, "Naruto", naruto)
         // Same text with other spaces or case gives the kept result.
         assertEquals(naruto, SearchLogic.cached(2, " naruto "))
@@ -255,7 +257,7 @@ class SearchLogicTest {
         assertNull(SearchLogic.cached(0, "Naruto"))
         // Another text has no result; the old result is not used for it.
         assertNull(SearchLogic.cached(2, "One Piece"))
-        val onePiece = listOf(card("One Piece", "a2", Kind.ANIME))
+        val onePiece = SearchHits(cards = listOf(card("One Piece", "a2", Kind.ANIME)))
         SearchLogic.remember(2, "One Piece", onePiece)
         assertNull(SearchLogic.cached(2, "Naruto"))
         assertEquals(onePiece, SearchLogic.cached(2, "one piece"))
@@ -292,10 +294,146 @@ class SearchLogicTest {
                     "https://aniworld.to/anime/dick-und-doof-special",
                     "https://aniworld.to/anime/dick-and-doof-folgen"
                 ),
-                found.map { it.url }
+                found.cards.map { it.url }
             )
         } finally {
             Net.transport = null
         }
+    }
+
+    @Test
+    fun allCollectsPeopleFromAllCatalogsInOrder() = runBlocking {
+        Net.transport = { url ->
+            when {
+                url.contains("filmo.to/search") ->
+                    """<a class="search-link-results__link" href="/people/film-person">Film Person</a>"""
+                url.contains("serienstream.to/suche") ->
+                    """<div class="search-section search-section--people"><a href="/schauspieler/serie-person">Serie Person <small>(Schauspieler)</small></a></div>"""
+                url.contains("aniworld.to/suche") -> """
+                    <section class="search-block">
+                      <h2 id="search-block-people">Personen</h2>
+                      <a class="search-row" href="/schauspieler/anime-person">
+                        <span class="search-row__title">Anime Person</span>
+                        <span class="search-row__meta">Schauspieler · 1 Anime</span>
+                      </a>
+                    </section>
+                """.trimIndent()
+                else -> ""
+            }
+        }
+        try {
+            val hits = SearchLogic.all("person")
+            assertEquals(
+                listOf(Kind.MOVIE, Kind.SERIES, Kind.ANIME),
+                hits.people.map { it.kind }
+            )
+            assertEquals(
+                listOf("Film Person", "Serie Person", "Anime Person"),
+                hits.people.map { it.name }
+            )
+            assertEquals("https://filmo.to/people/film-person", hits.people[0].url)
+            assertNull(hits.people[0].role)
+            assertEquals("Schauspieler", hits.people[1].role)
+            assertEquals("Schauspieler", hits.people[2].role)
+        } finally {
+            Net.transport = null
+        }
+    }
+
+    @Test
+    fun variantsMergePeopleOnce() = runBlocking {
+        Net.transport = { url ->
+            if (url.contains("aniworld.to/suche")) {
+                """
+                    <section class="search-block">
+                      <h2 id="search-block-people">Personen</h2>
+                      <a class="search-row" href="/schauspieler/moeka-kishimoto">
+                        <span class="search-row__title">Moeka Kishimoto</span>
+                        <span class="search-row__meta">Schauspieler · 1 Anime</span>
+                      </a>
+                    </section>
+                """.trimIndent()
+            } else ""
+        }
+        try {
+            val hits = SearchLogic.one(Kind.ANIME, "Moeka und Kishimoto")
+            assertEquals(1, hits.people.count { it.name == "Moeka Kishimoto" })
+        } finally {
+            Net.transport = null
+        }
+    }
+
+    @Test
+    fun mergePeopleKeepsSamePersonInTwoRoles() {
+        val director = PersonHit(
+            "Masashi Kishimoto",
+            "https://serienstream.to/regisseur/masashi-kishimoto",
+            "Regisseur",
+            SourceId.SERIENSTREAM,
+            Kind.SERIES
+        )
+        val producer = director.copy(
+            url = "https://serienstream.to/produzent/masashi-kishimoto",
+            role = "Produzent"
+        )
+        val merged = SearchLogic.mergePeople(listOf(listOf(director, producer, director)))
+        assertEquals(listOf(director, producer), merged)
+    }
+
+    @Test
+    fun rankKeepsPeopleWhenTitlesAreFiltered() {
+        val person = PersonHit(
+            "Heath Ledger",
+            "https://filmo.to/people/heath-ledger",
+            null,
+            SourceId.FILMO,
+            Kind.MOVIE
+        )
+        val matching = card("Heath Ledger", "h1", Kind.MOVIE)
+        val other = card("Ganz anderes", "x", Kind.MOVIE)
+        val hits = SearchLogic.rank(
+            SearchHits(cards = listOf(other, matching), people = listOf(person)),
+            "Heath"
+        )
+        assertEquals(listOf("h1"), hits.cards.map { it.url })
+        assertEquals(listOf(person), hits.people)
+    }
+
+    @Test
+    fun allKeepsPeopleWhenNoTitlesMatch() = runBlocking {
+        Net.transport = { url ->
+            if (url.contains("filmo.to/search")) {
+                """<a class="search-link-results__link" href="/people/heath-ledger">Heath Ledger</a>"""
+            } else ""
+        }
+        try {
+            val hits = SearchLogic.all("Heath Ledger")
+            assertTrue(hits.cards.isEmpty())
+            assertEquals("Heath Ledger", hits.people.single().name)
+        } finally {
+            Net.transport = null
+        }
+    }
+
+    @Test
+    fun searchCacheKeepsHitsPerScope() {
+        val naruto = SearchHits(
+            cards = listOf(card("Naruto", "a1", Kind.ANIME)),
+            people = listOf(
+                PersonHit(
+                    "Naruto Person",
+                    "https://aniworld.to/schauspieler/naruto",
+                    null,
+                    SourceId.ANIWORLD,
+                    Kind.ANIME
+                )
+            )
+        )
+        SearchLogic.remember(2, "Naruto", naruto)
+        assertEquals(naruto, SearchLogic.cached(2, " naruto "))
+        assertNull(SearchLogic.cached(1, "Naruto"))
+        assertNull(SearchLogic.cached(2, "One Piece"))
+        SearchLogic.clearCache()
+        assertNull(SearchLogic.cached(2, "Naruto"))
     }
 }

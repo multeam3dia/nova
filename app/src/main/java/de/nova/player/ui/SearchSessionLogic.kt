@@ -1,6 +1,7 @@
 package de.nova.player.ui
 
 import de.nova.player.core.Kind
+import de.nova.player.core.PersonHit
 
 /**
  * Rules for the search text and its results inside a main category. Pure, so
@@ -25,4 +26,17 @@ internal object SearchSessionLogic {
         val clean = query.trim()
         return clean.isNotEmpty() && !showsResults(shownScope, shownText, scope, clean)
     }
+
+    /** Label of a person chip: name, role and, when all catalogs are active, the kind. */
+    fun personLabel(person: PersonHit, showKind: Boolean): String {
+        val parts = ArrayList<String>(3)
+        parts.add(person.name)
+        person.role?.trim()?.takeIf { it.isNotEmpty() }?.let { parts.add(it) }
+        if (showKind) parts.add(person.kind.single)
+        return parts.joinToString(" · ")
+    }
+
+    /** On a TV the first person takes the focus only when no title is there. */
+    fun showsPersonFocus(isTv: Boolean, cards: Int, people: Int): Boolean =
+        isTv && cards == 0 && people > 0
 }

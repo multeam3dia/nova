@@ -300,7 +300,7 @@ class SeriesAnimeFilterTest {
 
     @Test
     fun animeSearchAddsSerienstreamOnlyAnime() = runBlocking {
-        val hits = SearchLogic.one(Kind.ANIME, "30-sai")
+        val hits = SearchLogic.one(Kind.ANIME, "30-sai").cards
         assertEquals(
             listOf(
                 "A 30 Old's Health and Physical Education",
@@ -383,7 +383,7 @@ class SeriesAnimeFilterTest {
     @Test
     fun catalogMatchReplacesSerienstreamTitleWithAniWorldTitle() = runBlocking {
         val messages = ArrayList<String>()
-        val hits = SearchLogic.one(Kind.ANIME, "ige", messages::add)
+        val hits = SearchLogic.one(Kind.ANIME, "ige", messages::add).cards
         val ranked = SearchLogic.relevance(hits, "ige")
         val card = ranked.single { it.title == "Shangri-La Frontier" && it.source == SourceId.ANIWORLD }
         assertTrue(ranked.none { it.source == SourceId.SERIENSTREAM && it.title.startsWith("Shangri-La") })
@@ -412,7 +412,7 @@ class SeriesAnimeFilterTest {
             }
         }
         val messages = ArrayList<String>()
-        val hits = SearchLogic.one(Kind.ANIME, "ige", messages::add)
+        val hits = SearchLogic.one(Kind.ANIME, "ige", messages::add).cards
         val shangri = hits.single { it.title == "Shangri-La Frontier" }
         assertEquals(SourceId.ANIWORLD, shangri.source)
         assertTrue(
@@ -427,7 +427,7 @@ class SeriesAnimeFilterTest {
     @Test
     fun yearMismatchAliasNeedsSameImdbBeforeReplacement() = runBlocking {
         val messages = ArrayList<String>()
-        val hits = SearchLogic.one(Kind.ANIME, "supertrio", messages::add)
+        val hits = SearchLogic.one(Kind.ANIME, "supertrio", messages::add).cards
         val ranked = SearchLogic.relevance(hits, "supertrio")
         assertEquals(setOf("Cat's Eye (2025)", "Ein Supertrio"), ranked.map { it.title }.toSet())
         assertEquals(SourceId.ANIWORLD, ranked.single { it.title == "Cat's Eye (2025)" }.source)
@@ -455,7 +455,7 @@ class SeriesAnimeFilterTest {
             }
         }
         val messages = ArrayList<String>()
-        val hits = SearchLogic.one(Kind.ANIME, "cat's eye", messages::add)
+        val hits = SearchLogic.one(Kind.ANIME, "cat's eye", messages::add).cards
         val ranked = SearchLogic.relevance(hits, "cat's eye")
         assertEquals(setOf("Cat's Eye (2025)", "Ein Supertrio"), ranked.map { it.title }.toSet())
         assertEquals(
@@ -479,7 +479,7 @@ class SeriesAnimeFilterTest {
     @Test
     fun aliasIndexMatchWithSameImdbReplacesSerienstreamTitle() = runBlocking {
         val messages = ArrayList<String>()
-        val hits = SearchLogic.one(Kind.ANIME, "aishang", messages::add)
+        val hits = SearchLogic.one(Kind.ANIME, "aishang", messages::add).cards
         val ranked = SearchLogic.relevance(hits, "aishang")
         assertEquals(listOf("The Girl Downstairs"), ranked.map { it.title })
         assertEquals(SourceId.ANIWORLD, ranked.single().source)
@@ -494,7 +494,7 @@ class SeriesAnimeFilterTest {
     @Test
     fun sameMainTitleReplacesWithoutImdbFetch() = runBlocking {
         val messages = ArrayList<String>()
-        val hits = SearchLogic.one(Kind.ANIME, "ayaka", messages::add)
+        val hits = SearchLogic.one(Kind.ANIME, "ayaka", messages::add).cards
         val ranked = SearchLogic.relevance(hits, "ayaka")
         val card = ranked.single { it.title == "AYAKA" }
         assertEquals(SourceId.ANIWORLD, card.source)
@@ -517,7 +517,7 @@ class SeriesAnimeFilterTest {
             }
         }
         val messages = ArrayList<String>()
-        val hits = SearchLogic.one(Kind.ANIME, "hack legend", messages::add)
+        val hits = SearchLogic.one(Kind.ANIME, "hack legend", messages::add).cards
         val ranked = SearchLogic.relevance(hits, "hack legend")
         assertTrue(
             ranked.any {
@@ -540,7 +540,7 @@ class SeriesAnimeFilterTest {
     @Test
     fun sequelAliasesDoNotReplaceSerienstreamTitle() = runBlocking {
         val monoMessages = ArrayList<String>()
-        val mono = SearchLogic.one(Kind.ANIME, "owari", monoMessages::add)
+        val mono = SearchLogic.one(Kind.ANIME, "owari", monoMessages::add).cards
         assertTrue(
             mono.any { it.title == "Owarimonogatari" && it.source == SourceId.SERIENSTREAM }
         )
@@ -551,7 +551,7 @@ class SeriesAnimeFilterTest {
             }
         )
         val beyMessages = ArrayList<String>()
-        val bey = SearchLogic.one(Kind.ANIME, "shogun", beyMessages::add)
+        val bey = SearchLogic.one(Kind.ANIME, "shogun", beyMessages::add).cards
         assertTrue(
             bey.any {
                 it.title == "Beyblade: Shogun Steel" && it.source == SourceId.SERIENSTREAM
@@ -568,7 +568,7 @@ class SeriesAnimeFilterTest {
     @Test
     fun subtitleMatchWithDifferentImdbKeepsSerienstreamTitle() = runBlocking {
         val messages = ArrayList<String>()
-        val hits = SearchLogic.one(Kind.ANIME, "junior", messages::add)
+        val hits = SearchLogic.one(Kind.ANIME, "junior", messages::add).cards
         val ranked = SearchLogic.relevance(hits, "junior")
         assertEquals(listOf("Attack on Titan: Junior High"), ranked.map { it.title })
         assertEquals(SourceId.SERIENSTREAM, ranked.single().source)
@@ -598,7 +598,7 @@ class SeriesAnimeFilterTest {
             }
         }
         val messages = ArrayList<String>()
-        val hits = SearchLogic.one(Kind.ANIME, "cardcaptor", messages::add)
+        val hits = SearchLogic.one(Kind.ANIME, "cardcaptor", messages::add).cards
         val ranked = SearchLogic.relevance(hits, "cardcaptor")
         val card = ranked.single { it.title == "Cardcaptors" }
         assertEquals(SourceId.ANIWORLD, card.source)
@@ -627,7 +627,7 @@ class SeriesAnimeFilterTest {
             }
         }
         val messages = ArrayList<String>()
-        val hits = SearchLogic.one(Kind.ANIME, "cardcaptor", messages::add)
+        val hits = SearchLogic.one(Kind.ANIME, "cardcaptor", messages::add).cards
         val ranked = SearchLogic.relevance(hits, "cardcaptor")
         assertTrue(
             ranked.any {
@@ -661,7 +661,7 @@ class SeriesAnimeFilterTest {
             }
         }
         val messages = ArrayList<String>()
-        val hits = SearchLogic.one(Kind.ANIME, "hack legend", messages::add)
+        val hits = SearchLogic.one(Kind.ANIME, "hack legend", messages::add).cards
         val ranked = SearchLogic.relevance(hits, "hack legend")
         assertTrue(
             ranked.any {

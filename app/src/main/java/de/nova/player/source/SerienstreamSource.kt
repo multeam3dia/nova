@@ -7,7 +7,9 @@ import de.nova.player.core.Genre
 import de.nova.player.core.Hoster
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
+import de.nova.player.core.PersonHit
 import de.nova.player.core.PopularRow
+import de.nova.player.core.SearchHits
 import de.nova.player.core.Season
 import de.nova.player.core.SourceId
 import de.nova.player.core.Stream
@@ -37,14 +39,16 @@ class SerienstreamSource : ContentSource {
 
     // The anime genre list loads in parallel with the series page, so the first
     // series view waits for the slower of the two requests, not for both.
-    private suspend fun filteredCards(url: String): List<Card> = coroutineScope {
+    private suspend fun loadFiltered(url: String): Pair<Document, List<Card>> = coroutineScope {
         val doc = async { Net.doc(url) }
         val ready = async { SeriesAnimeFilter.prepare() }
         val d = doc.await()
         ready.await()
         val list = withContext(Dispatchers.Default) { cards(d) }
-        SeriesAnimeFilter.filterCards(list)
+        d to SeriesAnimeFilter.filterCards(list)
     }
+
+    private suspend fun filteredCards(url: String): List<Card> = loadFiltered(url).second
 
     override suspend fun popular(): List<Card> = filteredCards("$base/beliebte-serien")
 
@@ -144,10 +148,25 @@ class SerienstreamSource : ContentSource {
         return filteredCards(url)
     }
 
-    override suspend fun search(query: String): List<Card> {
-        if (query.isBlank()) return emptyList()
+    override suspend fun searchWithPeople(query: String): SearchHits {
+        if (query.isBlank()) return SearchHits()
         val url = "$base/suche?term=" + java.net.URLEncoder.encode(query.trim(), "UTF-8")
-        return filteredCards(url)
+        val (doc, cards) = loadFiltered(url)
+        return SearchHits(cards, people(doc))
+    }
+
+    override suspend fun personWorks(url: String): List<Card> = filteredCards(url)
+
+    private fun people(doc: Document): List<PersonHit> {
+        val out = LinkedHashMap<String, PersonHit>()
+        for (section in doc.select(".search-section--people")) {
+            for (a in section.select("a[href]")) {
+                val name = a.clone().also { it.select("small").remove() }.text()
+                val role = a.selectFirst("small")?.text()
+                People.add(out, base, a.attr("href"), name, role, id, kind)
+            }
+        }
+        return out.values.toList()
     }
 
     override suspend fun details(url: String): Details {

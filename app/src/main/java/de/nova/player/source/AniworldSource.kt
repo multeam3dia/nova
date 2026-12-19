@@ -7,7 +7,9 @@ import de.nova.player.core.Genre
 import de.nova.player.core.Hoster
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
+import de.nova.player.core.PersonHit
 import de.nova.player.core.PopularRow
+import de.nova.player.core.SearchHits
 import de.nova.player.core.Season
 import de.nova.player.core.SourceId
 import de.nova.player.core.Stream
@@ -120,10 +122,29 @@ class AniworldSource : ContentSource {
         return cards(Net.doc(url))
     }
 
-    override suspend fun search(query: String): List<Card> {
-        if (query.isBlank()) return emptyList()
+    override suspend fun searchWithPeople(query: String): SearchHits {
+        if (query.isBlank()) return SearchHits()
         val url = "$base/suche?term=" + java.net.URLEncoder.encode(query.trim(), "UTF-8")
-        return cards(Net.doc(url))
+        val doc = Net.doc(url)
+        return SearchHits(cards(doc), people(doc))
+    }
+
+    override suspend fun personWorks(url: String): List<Card> = cards(Net.doc(url))
+
+    private fun people(doc: Element): List<PersonHit> {
+        val out = LinkedHashMap<String, PersonHit>()
+        for (section in doc.select("section.search-block")) {
+            val heading = section.selectFirst("h2") ?: continue
+            if (heading.id() != "search-block-people" &&
+                !heading.text().trim().startsWith("Personen", ignoreCase = true)
+            ) continue
+            for (a in section.select("a.search-row[href]")) {
+                val name = a.selectFirst(".search-row__title")?.text() ?: a.text()
+                val role = a.selectFirst(".search-row__meta")?.text()?.substringBefore("·")?.trim()
+                People.add(out, base, a.attr("href"), name, role, id, kind)
+            }
+        }
+        return out.values.toList()
     }
 
     override suspend fun details(url: String): Details {

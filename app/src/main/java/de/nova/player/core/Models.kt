@@ -25,6 +25,21 @@ data class Card(
     val aliases: List<String> = emptyList()
 )
 
+/** One person from a search result, e.g. an actor or director. */
+data class PersonHit(
+    val name: String,
+    val url: String,
+    val role: String? = null,
+    val source: SourceId,
+    val kind: Kind
+)
+
+/** Titles and people of one search request. */
+data class SearchHits(
+    val cards: List<Card> = emptyList(),
+    val people: List<PersonHit> = emptyList()
+)
+
 @Serializable
 data class Genre(val name: String, val slug: String)
 

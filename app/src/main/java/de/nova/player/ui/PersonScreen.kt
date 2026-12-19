@@ -1,0 +1,125 @@
+package de.nova.player.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import de.nova.player.core.Card
+import de.nova.player.core.Errors
+import de.nova.player.core.Kind
+import de.nova.player.core.SourceId
+import de.nova.player.data.Diagnose
+import de.nova.player.data.TitleDiagnose
+import de.nova.player.source.Sources
+import kotlinx.coroutines.CancellationException
+
+/**
+ * Shows the titles of one person. The person comes from a search result chip.
+ */
+@Composable
+fun PersonScreen(
+    url: String,
+    name: String,
+    role: String?,
+    kindName: String,
+    sourceName: String,
+    onOpen: (Card) -> Unit,
+    onBack: () -> Unit
+) {
+    val kind = runCatching { Kind.valueOf(kindName) }.getOrDefault(Kind.SERIES)
+    val source = runCatching { Sources.byId(SourceId.valueOf(sourceName)) }.getOrNull()
+        ?: Sources.of(kind)
+    var attempt by remember(url) { mutableStateOf(0) }
+    var state by remember(url) { mutableStateOf<Load<List<Card>>>(Load.Loading) }
+
+    LaunchedEffect(url, attempt) {
+        state = Load.Loading
+        state = try {
+            Load.Ok(source.personWorks(url))
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            Diagnose.record(
+                "Person",
+                "Name=${TitleDiagnose.quoted(name)}, Art=${kind.name}, " +
+                    "Quelle=${source.id.name}, URL=$url",
+                t
+            )
+            Load.Fail(Errors.message(t))
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, top = 4.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Default.ArrowBack, contentDescription = "Zurück")
+            }
+            Column(
+                Modifier
+                    .weight(1f)
+                    .padding(bottom = 4.dp)
+            ) {
+                Text(
+                    text = name.ifBlank { kind.single },
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!role.isNullOrBlank()) {
+                    Text(
+                        text = role,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            when (val s = state) {
+                Load.Idle, Load.Loading -> LoadingBox()
+                is Load.Fail -> ErrorBox(s.message) { attempt++ }
+                is Load.Ok -> if (s.value.isEmpty()) {
+                    EmptyBox("Keine Titel gefunden.")
+                } else {
+                    PosterGrid(
+                        cards = s.value,
+                        onOpen = onOpen,
+                        focusFirst = LocalIsTv.current
+                    )
+                }
+            }
+        }
+    }
+}

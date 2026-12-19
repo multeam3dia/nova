@@ -969,6 +969,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.52 (19.12.2026)
+
+- Suche: Filme, Serien und Anime finden auch Personen wie Schauspieler, Regisseure und Produzenten. Personen erscheinen als Chips über den Titeln, mit Rolle und bei „Alle Kategorien“ zusätzlich mit der Art. Eine Suche nur nach Person zeigt keinen „Kein Treffer“-Hinweis; auf dem TV nimmt der erste Chip den Fokus, wenn keine Titel da sind.
+- Personenseite: Ein Tipp auf eine Person zeigt ihre Filme, Serien oder Anime als Titel-Karten. Ein Tipp auf eine Karte öffnet die gewohnte Detailseite, Zurück führt zur Suche mit den vorherigen Ergebnissen. Serien-Personenseiten lassen Anime-Titel weiterhin weg.
+- Suche: Personen werden aus den Suchvarianten und Kategorien zusammengeführt und ohne Dubletten angezeigt; dieselbe Person in mehreren Rollen bleibt sichtbar. Der Speicher-Cache hält Personen mit, sodass sie nach einem Rückweg sofort wieder da sind.
+
 ## Stand 0.9.51 (19.12.2026)
 
 - Suche: Der Suchverlauf zeigt zum Löschen jetzt eine Mülltonne wie in der Favoritenliste statt des Textes „Verlauf löschen“.

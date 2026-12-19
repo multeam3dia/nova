@@ -1,6 +1,8 @@
 package de.nova.player
 
+import de.nova.player.core.Kind
 import de.nova.player.core.Net
+import de.nova.player.core.SourceId
 import de.nova.player.source.AniworldSource
 import de.nova.player.source.FilmoSource
 import de.nova.player.source.SerienstreamSource
@@ -37,7 +39,11 @@ class SourceParsingTest {
             url == "https://aniworld.to" || url == "https://aniworld.to/" -> "aniworld_home.html"
             url == "https://serienstream.to" || url == "https://serienstream.to/" -> "st_home.html"
             url == "https://aniworld.to/suche" -> "aniworld_genres.html"
+            url.contains("aniworld.to/suche") && url.contains("kishimoto") -> "aniworld_search_people.html"
             url.contains("aniworld.to/suche") -> "aniworld_search.html"
+            url.contains("aniworld.to/schauspieler/") ||
+                url.contains("aniworld.to/regisseur/") ||
+                url.contains("aniworld.to/produzent/") -> "aniworld_person.html"
             url.contains("aniworld.to/beliebte-animes") -> "aniworld_popular.html"
             url.contains("aniworld.to/animes") -> "aniworld_catalog.html"
             url.contains("aniworld.to") && url.contains("/episode-") -> "aniworld_episode.html"
@@ -47,6 +53,9 @@ class SourceParsingTest {
             url.contains("aniworld.to/genre/") -> "aniworld_popular.html"
 
             url.contains("serienstream.to/suche") -> "st_search.html"
+            url.contains("serienstream.to/schauspieler/") ||
+                url.contains("serienstream.to/regisseur/") ||
+                url.contains("serienstream.to/produzent/") -> "st_person.html"
             url.contains("serienstream.to/beliebte-serien") -> "st_popular.html"
             url.contains("serienstream.to/serien?by=genre") -> "st_genre_anime.html"
             url.contains("serienstream.to/serien") -> "st_catalog.html"
@@ -58,6 +67,7 @@ class SourceParsingTest {
             url.contains("filmo.to/popular") -> "fi_popular.html"
             url.contains("filmo.to/collections/") -> "fi_popular.html"
             url.contains("filmo.to/search") -> "fi_search.html"
+            url.contains("filmo.to/people/") -> "fi_person.html"
             url.contains("filmo.to/movies?page") -> "fi_catalog.html"
             url.contains("filmo.to/movies/") -> "fi_movie.html"
             url == "https://filmo.to/genres" -> "fi_genres.html"
@@ -248,6 +258,128 @@ class SourceParsingTest {
             "genre in title: $titles",
             titles.none { title -> genres.any { g -> title.startsWith("$g ") } }
         )
+    }
+
+    @Test
+    fun filmoSearchReturnsPeople() = runBlocking {
+        val hits = FilmoSource().searchWithPeople("heat")
+        assertTrue("no movie titles", hits.cards.isNotEmpty())
+        val person = hits.people.first { it.name == "Heather Burridge" }
+        assertEquals("https://filmo.to/people/heather-burridge", person.url)
+        assertNull(person.role)
+        assertEquals(Kind.MOVIE, person.kind)
+        assertEquals(SourceId.FILMO, person.source)
+    }
+
+    @Test
+    fun serienstreamSearchReturnsPeople() = runBlocking {
+        val hits = SerienstreamSource().searchWithPeople("dark")
+        assertTrue("no series titles", hits.cards.isNotEmpty())
+        val person = hits.people.first { it.name == "Darko Peric" }
+        assertEquals("https://serienstream.to/schauspieler/darko-peric", person.url)
+        assertEquals("Schauspieler", person.role)
+        assertEquals(Kind.SERIES, person.kind)
+        assertEquals(SourceId.SERIENSTREAM, person.source)
+    }
+
+    @Test
+    fun serienstreamSearchDeduplicatesPeople() = runBlocking {
+        val hits = SerienstreamSource().searchWithPeople("dark")
+        assertEquals(1, hits.people.count { it.name == "Wendy Darke" && it.role == "Produzent" })
+        val keys = hits.people.map { Triple(it.url, it.role, it.kind) }
+        assertEquals(keys.size, keys.distinct().size)
+    }
+
+    @Test
+    fun aniworldSearchReturnsPerson() = runBlocking {
+        val hits = AniworldSource().searchWithPeople("kishimoto")
+        val person = hits.people.first { it.name == "Moeka Kishimoto" }
+        assertEquals("https://aniworld.to/schauspieler/moeka-kishimoto", person.url)
+        assertEquals("Schauspieler", person.role)
+        assertEquals(Kind.ANIME, person.kind)
+        assertEquals(SourceId.ANIWORLD, person.source)
+    }
+
+    @Test
+    fun personPagesReturnTitles() = runBlocking {
+        val filmo = FilmoSource().personWorks("https://filmo.to/people/tom-hanks")
+        assertTrue(
+            "Forrest Gump missing: ${filmo.map { it.title }}",
+            filmo.any { it.title == "Forrest Gump" && it.url == "https://filmo.to/movies/forrest-gump" }
+        )
+        val series = SerienstreamSource().personWorks("https://serienstream.to/schauspieler/darko-peric")
+        assertTrue(
+            "Haus des Geldes missing: ${series.map { it.title }}",
+            series.any { it.title == "Haus des Geldes" && it.url == "https://serienstream.to/serie/haus-des-geldes" }
+        )
+        val anime = AniworldSource().personWorks("https://aniworld.to/schauspieler/moeka-kishimoto")
+        assertTrue(
+            "Anime missing: ${anime.map { it.title }}",
+            anime.any { it.title == "How a Realist Hero Rebuilt the Kingdom" }
+        )
+    }
+
+    @Test
+    fun serienstreamPersonWorksFilterAnime() = runBlocking {
+        SeriesAnimeFilter.clear()
+        Net.transport = { url ->
+            when {
+                url.contains("serienstream.to/schauspieler/") -> """
+                    <a href="/serie/attack-on-titan"><img alt="Attack on Titan" src="https://x/a.jpg"></a>
+                    <a href="/serie/dark"><img alt="Dark" src="https://x/d.jpg"></a>
+                """.trimIndent()
+                else -> page(url)
+            }
+        }
+        try {
+            val works = SerienstreamSource().personWorks("https://serienstream.to/schauspieler/test")
+            assertEquals(listOf("Dark"), works.map { it.title })
+        } finally {
+            Net.transport = { url -> page(url) }
+            SeriesAnimeFilter.clear()
+        }
+    }
+
+    @Test
+    fun serienstreamPeopleIgnoreLinksOutsidePeoplePaths() = runBlocking {
+        Net.transport = { url ->
+            if (url.contains("serienstream.to/suche")) {
+                """
+                    <div class="search-section search-section--people">
+                      <a href="/serie/keine-person">Keine Person <small>(Schauspieler)</small></a>
+                      <a href="/schauspieler/darko-peric">Darko Peric <small>(Schauspieler)</small></a>
+                    </div>
+                """.trimIndent()
+            } else ""
+        }
+        try {
+            val people = SerienstreamSource().searchWithPeople("dark").people
+            assertEquals(
+                listOf("https://serienstream.to/schauspieler/darko-peric"),
+                people.map { it.url }
+            )
+        } finally {
+            Net.transport = { url -> page(url) }
+        }
+    }
+
+    @Test
+    fun peopleLinksAreAbsoluteAndBlankLinksDropped() = runBlocking {
+        Net.transport = { url ->
+            when {
+                url.contains("filmo.to/search") ->
+                    """<a class="search-link-results__link" href="/people/alpha">Alpha</a>""" +
+                        """<a class="search-link-results__link" href="">Leer</a>"""
+                url.contains("filmo.to/people/") -> ""
+                else -> ""
+            }
+        }
+        try {
+            val people = FilmoSource().searchWithPeople("alpha").people
+            assertEquals(listOf("https://filmo.to/people/alpha"), people.map { it.url })
+        } finally {
+            Net.transport = { url -> page(url) }
+        }
     }
 
     @Test

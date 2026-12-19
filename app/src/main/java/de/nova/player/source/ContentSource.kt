@@ -7,7 +7,9 @@ import de.nova.player.core.Genre
 import de.nova.player.core.Hoster
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
+import de.nova.player.core.PersonHit
 import de.nova.player.core.PopularRow
+import de.nova.player.core.SearchHits
 import de.nova.player.core.SourceId
 import de.nova.player.core.Stream
 import org.jsoup.nodes.Document
@@ -47,7 +49,14 @@ interface ContentSource {
     suspend fun byLetter(letter: String, page: Int): List<Card> = emptyList()
     suspend fun genres(): List<Genre>
     suspend fun byGenre(slug: String, page: Int): List<Card>
-    suspend fun search(query: String): List<Card>
+    /** Titles of a search, kept for existing callers. */
+    suspend fun search(query: String): List<Card> = searchWithPeople(query).cards
+
+    /** One search request with titles and people. */
+    suspend fun searchWithPeople(query: String): SearchHits
+
+    /** Titles of one person page. */
+    suspend fun personWorks(url: String): List<Card>
 
     suspend fun details(url: String): Details
     suspend fun episodes(seasonUrl: String): List<Episode>
@@ -88,6 +97,31 @@ object Sources {
         SourceId.ANIWORLD -> aniworld
         SourceId.SERIENSTREAM -> serienstream
         SourceId.FILMO -> filmo
+    }
+}
+
+/** Shared helpers for people search results. */
+internal object People {
+    private val PERSON_PATHS = listOf("/schauspieler/", "/regisseur/", "/produzent/", "/people/")
+
+    fun isPersonUrl(url: String): Boolean = PERSON_PATHS.any { url.contains(it) }
+
+    fun add(
+        out: LinkedHashMap<String, PersonHit>,
+        base: String,
+        href: String,
+        name: String,
+        role: String?,
+        source: SourceId,
+        kind: Kind
+    ) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return
+        val url = Net.absolute(base, href) ?: return
+        if (!isPersonUrl(url)) return
+        val cleanRole = role?.trim()?.trim('(', ')')?.takeIf { it.isNotBlank() }
+        val key = url + "|" + cleanRole.orEmpty().lowercase(java.util.Locale.ROOT)
+        out.putIfAbsent(key, PersonHit(cleanName, url, cleanRole, source, kind))
     }
 }
 

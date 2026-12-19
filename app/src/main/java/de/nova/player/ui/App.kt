@@ -42,6 +42,7 @@ import androidx.navigation.compose.rememberNavController
 import de.nova.player.NovaApp
 import de.nova.player.core.Details
 import de.nova.player.core.Episode
+import de.nova.player.core.PersonHit
 import de.nova.player.data.CheckInterval
 import de.nova.player.data.CheckMode
 import de.nova.player.data.LibraryStore
@@ -73,6 +74,11 @@ private fun detailRoute(
     source: String = ""
 ) = "detail?url=${Uri.encode(url)}&kind=$kind&poster=${Uri.encode(poster.orEmpty())}" +
     "&source=${Uri.encode(source)}"
+
+private fun personRoute(person: PersonHit): String =
+    "person?url=${Uri.encode(person.url)}&name=${Uri.encode(person.name)}" +
+        "&role=${Uri.encode(person.role.orEmpty())}&kind=${person.kind.name}" +
+        "&source=${person.source.name}"
 
 private fun playerRoute(
     url: String,
@@ -244,6 +250,7 @@ private fun AppNavHost(
                 onOpen = { card ->
                     nav.navigate(detailRoute(card.url, card.kind.name, card.poster, card.source.name))
                 },
+                onOpenPerson = { person -> nav.navigate(personRoute(person)) },
                 onPlayEpisode = { entry -> nav.navigate(continueRoute(entry)) }
             )
         }
@@ -277,6 +284,22 @@ private fun AppNavHost(
                 onSeen = onSeenTitle,
                 onBack = { nav.popBackStack() },
                 onPlay = { details, episode -> nav.navigate(playerRoute(details, episode)) }
+            )
+        }
+        composable(
+            "person?url={url}&name={name}&role={role}&kind={kind}&source={source}"
+        ) { entry ->
+            val args = entry.arguments
+            PersonScreen(
+                url = args?.getString("url").orEmpty(),
+                name = args?.getString("name").orEmpty(),
+                role = args?.getString("role")?.takeIf { it.isNotBlank() },
+                kindName = args?.getString("kind").orEmpty(),
+                sourceName = args?.getString("source").orEmpty(),
+                onOpen = { card ->
+                    nav.navigate(detailRoute(card.url, card.kind.name, card.poster, card.source.name))
+                },
+                onBack = { nav.popBackStack() }
             )
         }
         composable(

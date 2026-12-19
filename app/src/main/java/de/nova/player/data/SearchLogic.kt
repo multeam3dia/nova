@@ -2,6 +2,8 @@ package de.nova.player.data
 
 import de.nova.player.core.Card
 import de.nova.player.core.Kind
+import de.nova.player.core.PersonHit
+import de.nova.player.core.SearchHits
 import de.nova.player.source.SeriesAnimeFilter
 import de.nova.player.source.Sources
 import kotlinx.coroutines.async
@@ -11,7 +13,7 @@ import kotlinx.coroutines.coroutineScope
 /** Search across all three catalogs at once. */
 object SearchLogic {
 
-    private data class CachedResult(val query: String, val cards: List<Card>)
+    private data class CachedResult(val query: String, val hits: SearchHits)
 
     // Last result per scope (0 = all catalogs, 1 and up = the categories).
     // Kept until the app process ends, so the same search is shown at once.
@@ -22,9 +24,9 @@ object SearchLogic {
     private val SPACES = Regex("""\s+""")
 
     /** Searches movies, series and anime together and joins the results in that order. */
-    suspend fun all(query: String, trace: (String) -> Unit = {}): List<Card> = coroutineScope {
+    suspend fun all(query: String, trace: (String) -> Unit = {}): SearchHits = coroutineScope {
         val variants = queries(query)
-        if (variants.isEmpty()) return@coroutineScope emptyList()
+        if (variants.isEmpty()) return@coroutineScope SearchHits()
         val jobs = Kind.entries.map { kind ->
             async { searchKind(kind, variants, trace) }
         }
@@ -32,30 +34,34 @@ object SearchLogic {
         if (done.all { it.isFailure }) {
             throw done.first().exceptionOrNull() ?: IllegalStateException("Suche fehlgeschlagen")
         }
-        val lists = done.mapIndexedNotNull { index, result ->
+        val hits = done.mapIndexedNotNull { index, result ->
             val kind = Kind.entries[index]
+            val found = result.getOrNull() ?: return@mapIndexedNotNull null
             if (kind == Kind.ANIME) {
-                mergeAnime(query, result.getOrNull().orEmpty(), trace)
+                found.copy(cards = mergeAnime(query, found.cards, trace))
             } else {
-                result.getOrNull()
+                found
             }
         }
-        merge(lists, trace)
+        SearchHits(
+            cards = merge(hits.map { it.cards }, trace),
+            people = mergePeople(hits.map { it.people }, trace)
+        )
     }
 
     /** Keeps the result of a search until another text is searched in this scope. */
-    fun remember(scope: Int, query: String, cards: List<Card>) {
+    fun remember(scope: Int, query: String, hits: SearchHits) {
         val key = queryKey(query)
         if (key.isEmpty()) return
-        cache[scope] = CachedResult(key, cards)
+        cache[scope] = CachedResult(key, hits)
     }
 
     /** The kept result for this scope and text, or null when another text was searched. */
-    fun cached(scope: Int, query: String): List<Card>? {
+    fun cached(scope: Int, query: String): SearchHits? {
         val key = queryKey(query)
         if (key.isEmpty()) return null
         val hit = cache[scope] ?: return null
-        return if (hit.query == key) hit.cards else null
+        return if (hit.query == key) hit.hits else null
     }
 
     /** Test seam: drops all kept search results. */
@@ -67,13 +73,21 @@ object SearchLogic {
         query.trim().replace(SPACES, " ").lowercase()
 
     /** Searches one catalog with every spelling variant and joins the hits. */
-    suspend fun one(kind: Kind, query: String, trace: (String) -> Unit = {}): List<Card> {
+    suspend fun one(kind: Kind, query: String, trace: (String) -> Unit = {}): SearchHits {
         val variants = queries(query)
-        if (variants.isEmpty()) return emptyList()
+        if (variants.isEmpty()) return SearchHits()
         val found = searchKind(kind, variants, trace).getOrThrow()
-        if (kind != Kind.ANIME) return found
-        return merge(listOf(mergeAnime(query, found, trace)), trace)
+        val cards = if (kind != Kind.ANIME) {
+            found.cards
+        } else {
+            merge(listOf(mergeAnime(query, found.cards, trace)), trace)
+        }
+        return SearchHits(cards = cards, people = found.people)
     }
+
+    /** Filters and ranks the titles; people stay as they are. */
+    fun rank(hits: SearchHits, query: String): SearchHits =
+        hits.copy(cards = relevance(hits.cards, query))
 
     /** Adds SerienStream anime titles to the AniWorld hits, without duplicates. */
     private suspend fun mergeAnime(
@@ -94,7 +108,7 @@ object SearchLogic {
         kind: Kind,
         variants: List<String>,
         trace: (String) -> Unit
-    ): Result<List<Card>> =
+    ): Result<SearchHits> =
         coroutineScope {
             val source = Sources.of(kind)
             val jobs = variants.map { variant ->
@@ -105,12 +119,13 @@ object SearchLogic {
                             "Suchbegriff=${TitleDiagnose.quoted(variant)}: Start"
                     )
                     try {
-                        val cards = source.search(variant)
+                        val hits = source.searchWithPeople(variant)
                         trace(
-                            "Art=${kind.name}, Quelle=${source.id.name}: ${cards.size} Treffer in " +
+                            "Art=${kind.name}, Quelle=${source.id.name}: " +
+                                "${hits.cards.size} Treffer, ${hits.people.size} Personen in " +
                                 "${System.currentTimeMillis() - started} ms"
                         )
-                        Result.success(cards)
+                        Result.success(hits)
                     } catch (c: kotlinx.coroutines.CancellationException) {
                         throw c
                     } catch (t: Throwable) {
@@ -129,7 +144,13 @@ object SearchLogic {
                     done.first().exceptionOrNull() ?: IllegalStateException("Suche fehlgeschlagen")
                 )
             } else {
-                Result.success(merge(listOf(done.mapNotNull { it.getOrNull() }.flatten()), trace))
+                val found = done.mapNotNull { it.getOrNull() }
+                Result.success(
+                    SearchHits(
+                        cards = merge(found.map { it.cards }, trace),
+                        people = mergePeople(found.map { it.people }, trace)
+                    )
+                )
             }
         }
 
@@ -159,6 +180,35 @@ object SearchLogic {
             add(CONNECTOR_WORD.replace(base, "and"))
         }
         return out.toList()
+    }
+
+    /**
+     * Joins people from several lists in order. The same source, kind, URL and
+     * role stays once; the same person in another role stays twice.
+     */
+    fun mergePeople(
+        lists: List<List<PersonHit>>,
+        trace: (String) -> Unit = {}
+    ): List<PersonHit> {
+        val seen = HashSet<String>()
+        val out = ArrayList<PersonHit>()
+        for (list in lists) {
+            for (person in list) {
+                if (person.name.isBlank() || person.url.isBlank()) continue
+                val key = listOf(
+                    person.kind.name,
+                    person.source.name,
+                    person.url.trim(),
+                    person.role.orEmpty().trim().lowercase()
+                ).joinToString("|")
+                if (!seen.add(key)) {
+                    trace("Person-Dublette entfernt: ${TitleDiagnose.quoted(person.name)}")
+                    continue
+                }
+                out.add(person)
+            }
+        }
+        return out
     }
 
     /**

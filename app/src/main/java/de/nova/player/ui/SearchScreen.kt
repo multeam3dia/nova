@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.shape.CircleShape
@@ -28,13 +29,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.nova.player.core.Card
 import de.nova.player.core.Kind
+import de.nova.player.core.PersonHit
+import de.nova.player.core.SearchHits
 import kotlinx.coroutines.delay
 
 /**
@@ -46,11 +52,12 @@ fun SearchSection(
     kind: Kind,
     query: String,
     onQueryChange: (String) -> Unit,
-    results: Load<List<Card>>,
+    results: Load<SearchHits>,
     history: List<String>,
     onSearch: (String) -> Unit,
     onClearHistory: () -> Unit,
     onOpen: (Card) -> Unit,
+    onOpenPerson: (PersonHit) -> Unit,
     /** True when the search looks in all three catalogs together. */
     allCategories: Boolean,
     onToggleAll: () -> Unit
@@ -94,7 +101,7 @@ fun SearchSection(
             TvTextField(
                 value = query,
                 onValueChange = onQueryChange,
-                label = "Titel suchen",
+                label = "Titel oder Person suchen",
                 onDone = { onSearch(query) },
                 interactionSource = fieldInteraction,
                 modifier = Modifier
@@ -153,32 +160,106 @@ fun SearchSection(
         }
         Box(Modifier.weight(1f)) {
             when (results) {
-                Load.Idle -> EmptyBox("Tippe einen Titel ein.")
+                Load.Idle -> EmptyBox("Tippe einen Titel oder eine Person ein.")
                 is Load.Loading -> LoadingBox()
                 is Load.Fail -> ErrorBox(results.message) { onSearch(query) }
-                is Load.Ok -> if (results.value.isEmpty()) {
-                    EmptyBox(
-                        if (allCategories) "Kein Treffer für „$query“."
-                        else "Kein Treffer für „$query“ in ${kind.label}."
-                    )
-                } else {
-                    // On a TV the first hit takes the focus. The history chip
-                    // that started the search would leave the remote without
-                    // a target otherwise.
-                    // The kind label is only needed when all catalogs are in
-                    // the list. In one category every cover has the same kind.
-                    PosterGrid(
-                        results.value,
-                        onOpen = { card ->
-                            closeHistory()
-                            onOpen(card)
-                        },
-                        focusFirst = isTv,
-                        showKind = allCategories,
-                        onItemFocus = { closeHistory() }
-                    )
+                is Load.Ok -> {
+                    val hits = results.value
+                    if (hits.cards.isEmpty() && hits.people.isEmpty()) {
+                        EmptyBox(
+                            if (allCategories) "Kein Treffer für „$query“."
+                            else "Kein Treffer für „$query“ in ${kind.label}."
+                        )
+                    } else {
+                        Column(Modifier.fillMaxSize()) {
+                            if (hits.people.isNotEmpty()) {
+                                PersonChipRow(
+                                    people = hits.people,
+                                    showKind = allCategories,
+                                    showFocus = SearchSessionLogic.showsPersonFocus(
+                                        isTv, hits.cards.size, hits.people.size
+                                    ),
+                                    isTv = isTv,
+                                    onOpen = { person ->
+                                        closeHistory()
+                                        onOpenPerson(person)
+                                    }
+                                )
+                            }
+                            if (hits.cards.isNotEmpty()) {
+                                Box(Modifier.weight(1f)) {
+                                    // On a TV the first hit takes the focus. The
+                                    // history or person chip that started the
+                                    // search would leave the remote without a
+                                    // target otherwise. The kind label is only
+                                    // needed when all catalogs are in the list.
+                                    PosterGrid(
+                                        hits.cards,
+                                        onOpen = { card ->
+                                            closeHistory()
+                                            onOpen(card)
+                                        },
+                                        focusFirst = isTv,
+                                        showKind = allCategories,
+                                        onItemFocus = { closeHistory() }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PersonChipRow(
+    people: List<PersonHit>,
+    showKind: Boolean,
+    showFocus: Boolean,
+    isTv: Boolean,
+    onOpen: (PersonHit) -> Unit
+) {
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(showFocus, people.firstOrNull()?.url, people.firstOrNull()?.role) {
+        if (showFocus && people.isNotEmpty()) {
+            // One frame, so the first chip exists before it takes the focus.
+            withFrameNanos { }
+            runCatching { firstFocus.requestFocus() }
+        }
+    }
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        itemsIndexed(
+            items = people,
+            key = { _, person ->
+                "p_${person.source.name}_${person.url}_${person.role.orEmpty()}"
+            },
+            contentType = { _, _ -> "person" }
+        ) { index, person ->
+            FilterChip(
+                selected = false,
+                onClick = { onOpen(person) },
+                label = {
+                    Text(
+                        SearchSessionLogic.personLabel(person, showKind),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                modifier = Modifier
+                    .then(
+                        if (isTv && showFocus && index == 0) {
+                            Modifier.focusRequester(firstFocus)
+                        } else Modifier
+                    )
+                    .focusRing(CircleShape)
+            )
         }
     }
 }
