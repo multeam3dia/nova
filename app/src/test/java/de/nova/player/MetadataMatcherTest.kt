@@ -313,6 +313,38 @@ class MetadataMatcherTest {
     }
 
     @Test
+    fun candidateTitleBeforeSubtitleRescuesLaytonWithExactYearAndEpisodes() {
+        val query = MetadataQuery(
+            "https://aniworld.to/anime/detektei-layton",
+            "Detektei Layton", 2018, Kind.ANIME, SourceId.ANIWORLD, null
+        )
+        val candidate = MetadataCandidate(
+            "Detektei Layton: Katrielles rätselhafte Fälle", 2018, MediaType.SHOW,
+            ExternalIds(imdb = "tt8437406", tmdb = 78479), episodeCount = 50
+        )
+        val r = MetadataMatcher.decide(query, listOf(candidate), episodeCount = 50)
+        assertEquals(MetadataStatus.FILLED, r.status)
+        assertEquals("tt8437406", r.ids.imdb)
+        assertTrue(r.evidence.contains("title_candidate_base_match"))
+
+        val wrongYear = MetadataMatcher.decide(query, listOf(candidate.copy(year = 2019)), episodeCount = 50)
+        assertEquals(MetadataStatus.UNRESOLVED, wrongYear.status)
+        assertFalse(wrongYear.evidence.contains("title_candidate_base_match"))
+
+        val wrongEpisodes = MetadataMatcher.decide(query, listOf(candidate.copy(episodeCount = 49)), episodeCount = 50)
+        assertEquals(MetadataStatus.UNRESOLVED, wrongEpisodes.status)
+        assertFalse(wrongEpisodes.evidence.contains("title_candidate_base_match"))
+
+        val noEpisodes = MetadataMatcher.decide(query, listOf(candidate.copy(episodeCount = null)), episodeCount = 50)
+        assertEquals(MetadataStatus.UNRESOLVED, noEpisodes.status)
+        assertFalse(noEpisodes.evidence.contains("title_candidate_base_match"))
+
+        val oneWord = MetadataMatcher.decide(query.copy(title = "Layton"), listOf(candidate), episodeCount = 50)
+        assertEquals(MetadataStatus.UNRESOLVED, oneWord.status)
+        assertFalse(oneWord.evidence.contains("title_candidate_base_match"))
+    }
+
+    @Test
     fun tmdbOnlyCandidateIsFilledWithoutImdb() {
         val r = MetadataMatcher.decide(
             q(title = "Tenchi Muyo!", year = 1992, kind = Kind.SERIES, imdb = null),

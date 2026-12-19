@@ -221,6 +221,67 @@ class MetadataProvidersTest {
     }
 
     @Test
+    fun tmdbLoadsAlternativeTitlesWhenTitleDiffers() = runBlocking {
+        val urls = mutableListOf<String>()
+        Net.apiTransport = { url, _, _ ->
+            urls += url
+            when {
+                url.contains("/search/tv?") && url.contains("language=de-DE") ->
+                    """{"results":[{"id":78479,"name":"Detektei Layton: Katrielles rätselhafte Fälle","first_air_date":"2018-04-03"}]}"""
+                url.contains("/search/") -> """{"results":[]}"""
+                url.contains("/tv/78479/external_ids") -> """{"imdb_id":"tt8437406","tvdb_id":34562}"""
+                url.contains("/tv/78479/alternative_titles") ->
+                    """{"results":[{"title":"Detektei Layton","iso_3166_1":"DE"},{"title":"Layton Mystery Tanteisha","iso_3166_1":"JP"}]}"""
+                url.contains("/tv/78479?") -> """{"id":78479,"number_of_episodes":50}"""
+                else -> error("unerwartet: $url")
+            }
+        }
+        val c = TmdbClient("t").search("Detektei Layton", 2018, Kind.ANIME).single()
+        assertTrue(c.alternativeTitles.contains("Detektei Layton"))
+        assertTrue(c.alternativeTitles.contains("Layton Mystery Tanteisha"))
+        assertEquals(50, c.episodeCount)
+        assertTrue(urls.any { it.contains("/tv/78479/alternative_titles") })
+    }
+
+    @Test
+    fun tmdbSkipsAlternativeTitlesWhenTitleMatchesExactly() = runBlocking {
+        val urls = mutableListOf<String>()
+        Net.apiTransport = { url, _, _ ->
+            urls += url
+            when {
+                url.contains("/search/tv?") && url.contains("language=de-DE") ->
+                    """{"results":[{"id":2,"name":"Dark","first_air_date":"2017-12-01"}]}"""
+                url.contains("/search/") -> """{"results":[]}"""
+                url.contains("/tv/2/external_ids") -> """{"imdb_id":"tt5753856"}"""
+                url.contains("/tv/2?") -> """{"id":2,"number_of_episodes":26}"""
+                else -> error("unerwartet: $url")
+            }
+        }
+        val c = TmdbClient("t").search("Dark", 2017, Kind.SERIES).single()
+        assertEquals("Dark", c.title)
+        assertFalse(urls.any { it.contains("alternative_titles") })
+    }
+
+    @Test
+    fun tmdbAlternativeTitlesFailureIsHarmless() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            when {
+                url.contains("/search/tv?") && url.contains("language=de-DE") ->
+                    """{"results":[{"id":5,"name":"Detektei Layton: Katrielles rätselhafte Fälle","first_air_date":"2018-04-03"}]}"""
+                url.contains("/search/") -> """{"results":[]}"""
+                url.contains("/tv/5/external_ids") -> """{"imdb_id":"tt8437406","tvdb_id":34562}"""
+                url.contains("/tv/5/alternative_titles") -> throw HttpError(500, url)
+                url.contains("/tv/5?") -> """{"id":5,"number_of_episodes":50}"""
+                else -> error("unerwartet: $url")
+            }
+        }
+        val c = TmdbClient("t").search("Detektei Layton", 2018, Kind.ANIME).single()
+        assertEquals("tt8437406", c.ids.imdb)
+        assertEquals(34562, c.ids.tvdb)
+        assertEquals(50, c.episodeCount)
+    }
+
+    @Test
     fun tmdbKeepsCandidateWithoutImdb() = runBlocking {
         Net.apiTransport = { url, _, _ ->
             when {

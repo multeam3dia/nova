@@ -53,7 +53,7 @@ data class MetadataCandidate(
 enum class MetadataStatus { CONFIRMED, CORRECTED, FILLED, KEPT, UNRESOLVED, FAILED, CURATED }
 
 @Serializable
-enum class MetadataOrigin { SOURCE, IMDB, MDBLIST, TMDB, CORRECTION }
+enum class MetadataOrigin { SOURCE, IMDB, MDBLIST, TMDB, KITSU, CORRECTION }
 
 @Serializable
 enum class ConfidenceBand { HIGH, MEDIUM, LOW }

@@ -85,7 +85,7 @@ class TmdbClient(private val token: String) : MetadataProvider {
         val out = ArrayList<MetadataCandidate>()
         val ranked = found.values.sortedByDescending { MetadataMatcher.similarity(title, it.title) }
         for (c in ranked.take(5)) {
-            enrich(c)?.let { out.add(it) }
+            enrich(c, title)?.let { out.add(it) }
         }
         return out
     }
@@ -148,9 +148,15 @@ class TmdbClient(private val token: String) : MetadataProvider {
         return out
     }
 
-    private suspend fun enrich(candidate: MetadataCandidate): MetadataCandidate? {
+    private suspend fun enrich(candidate: MetadataCandidate, queryTitle: String? = null): MetadataCandidate? {
         val id = candidate.ids.tmdb ?: return null
         val type = if (candidate.type == MediaType.SHOW) "tv" else "movie"
+        val alternatives = ArrayList(candidate.alternativeTitles)
+        val bestTitle = (listOf(candidate.title) + candidate.alternativeTitles)
+            .maxOfOrNull { MetadataMatcher.similarity(queryTitle.orEmpty(), it) } ?: 0.0
+        if (queryTitle != null && bestTitle < 0.94) {
+            alternatives.addAll(alternativeTitles(type, id))
+        }
         val ext = try {
             get("/$type/$id/external_ids")
         } catch (e: HttpError) {
@@ -197,6 +203,7 @@ class TmdbClient(private val token: String) : MetadataProvider {
         }
         return candidate.copy(
             ids = candidate.ids.copy(imdb = imdb, tvdb = tvdb),
+            alternativeTitles = alternatives.map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
             episodeCount = episodes,
             genres = genres.ifEmpty { candidate.genres },
             runtimeMinutes = runtime ?: candidate.runtimeMinutes,
@@ -205,6 +212,23 @@ class TmdbClient(private val token: String) : MetadataProvider {
             actors = actors.ifEmpty { candidate.actors },
             countries = countries.ifEmpty { candidate.countries }
         )
+    }
+
+    /** Extra titles from TMDB, used when the main title differs from the site title. */
+    private suspend fun alternativeTitles(type: String, id: Int): List<String> {
+        val root = try {
+            get("/$type/$id/alternative_titles")
+        } catch (e: HttpError) {
+            if (e.code == 401 || e.code == 403) throw e
+            null
+        } catch (t: Throwable) {
+            null
+        }
+        val results = root?.get("results") as? JsonArray ?: return emptyList()
+        return results.mapNotNull { element ->
+            (element as? JsonObject)?.get("title")?.jsonPrimitive?.contentOrNull?.trim()
+                ?.takeIf { it.isNotBlank() }
+        }
     }
 
     private fun names(array: JsonArray?): List<String> =

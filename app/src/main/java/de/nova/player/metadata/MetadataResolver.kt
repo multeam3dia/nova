@@ -3,6 +3,7 @@ package de.nova.player.metadata
 import de.nova.player.core.Kind
 import de.nova.player.data.TitleDiagnose
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 
 class MetadataResolver(
     private val imdb: MetadataProvider,
@@ -242,15 +243,46 @@ class MetadataResolver(
         }
 
         val match = MetadataMatcher.decide(query, candidates, episodeCount(query.key))
-        trace(
-            "Entscheidung: Status=${match.status.name}, Notiz=${match.note ?: "-"}, " +
-                "Kandidaten=${candidates.size}, IDs ${TitleDiagnose.ids(match.ids)}"
-        )
-        val finalOrigin = when (match.status) {
+        var finalStatus = match.status
+        var finalOrigin = when (match.status) {
             MetadataStatus.KEPT -> MetadataOrigin.SOURCE
             MetadataStatus.FAILED -> MetadataOrigin.IMDB
             else -> origin
         }
+        var finalIds = match.ids
+        var finalEvidence = match.evidence
+        var finalNote = match.note
+        if (query.kind == Kind.ANIME &&
+            (finalIds.mal == null || finalStatus == MetadataStatus.UNRESOLVED)
+        ) {
+            val filled = try {
+                withTimeoutOrNull(KITSU_FALLBACK_TIMEOUT_MS) {
+                    kitsuMapping(query, finalIds, trace)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                trace("Kitsu-Fallback: Fehler ${t.javaClass.simpleName}: ${t.message.orEmpty()}")
+                onError(t)
+                null
+            }
+            if (filled != null) {
+                finalIds = filled.ids
+                val added = ArrayList(finalEvidence)
+                if (filled.malFilled) added.add("kitsu_mal")
+                if (filled.tvdbFilled) added.add("kitsu_tvdb")
+                finalEvidence = added.distinct()
+                if (finalStatus == MetadataStatus.UNRESOLVED) {
+                    finalStatus = MetadataStatus.FILLED
+                    finalOrigin = MetadataOrigin.KITSU
+                    finalNote = "kitsu_mapping"
+                }
+            }
+        }
+        trace(
+            "Entscheidung: Status=${finalStatus.name}, Notiz=${finalNote ?: "-"}, " +
+                "Kandidaten=${candidates.size}, IDs ${TitleDiagnose.ids(finalIds)}"
+        )
         val provisional = TitleMetadata(
             key = query.key,
             title = query.title,
@@ -258,25 +290,25 @@ class MetadataResolver(
             kind = query.kind,
             source = query.source,
             sourceImdb = query.sourceImdb,
-            ids = match.ids,
-            status = match.status,
+            ids = finalIds,
+            status = finalStatus,
             origin = finalOrigin,
             checkedAt = ts,
-            note = match.note,
+            note = finalNote,
             band = match.band,
             margin = match.margin,
-            evidence = match.evidence
+            evidence = finalEvidence
         )
-        val assigned = match.status == MetadataStatus.CONFIRMED ||
-            match.status == MetadataStatus.CORRECTED ||
-            match.status == MetadataStatus.FILLED ||
-            match.status == MetadataStatus.KEPT
-        val collisions = if (assigned && (match.ids.imdb != null || match.ids.tmdb != null)) {
+        val assigned = finalStatus == MetadataStatus.CONFIRMED ||
+            finalStatus == MetadataStatus.CORRECTED ||
+            finalStatus == MetadataStatus.FILLED ||
+            finalStatus == MetadataStatus.KEPT
+        val collisions = if (assigned && (finalIds.imdb != null || finalIds.tmdb != null)) {
             store.findCollisions(provisional)
         } else emptyList()
         val record = if (collisions.isNotEmpty()) {
             trace("Kollision: ${collisions.size} andere Titel mit gleicher ID")
-            val targetIds = match.ids
+            val targetIds = finalIds
             for (other in collisions) {
                 // A manual correction stays as it is. The new match takes the review flag.
                 if (other.status == MetadataStatus.CURATED) continue
@@ -297,7 +329,50 @@ class MetadataResolver(
         }
         return record
     }
+
+    private data class KitsuFill(
+        val ids: ExternalIds,
+        val malFilled: Boolean,
+        val tvdbFilled: Boolean
+    )
+
+    private suspend fun kitsuMapping(
+        query: MetadataQuery,
+        ids: ExternalIds,
+        trace: (String) -> Unit
+    ): KitsuFill? {
+        if (query.title.isBlank()) return null
+        val results = KitsuClient.search(query.title)
+        val hit = KitsuClient.resolveTitle(query.title, query.year, results) ?: run {
+            trace("Kitsu-Fallback: kein eindeutiger Titeltreffer (${results.size} Treffer)")
+            return null
+        }
+        val mapping = KitsuClient.mappings(hit.id)
+        trace(
+            "Kitsu-Fallback: Kitsu-ID=${hit.id}, MAL=${mapping.mal ?: "-"}, " +
+                "TVDB=${mapping.tvdb ?: "-"}"
+        )
+        if (mapping.mal == null && mapping.tvdb == null) return null
+        if (ids.mal != null && mapping.mal != null && ids.mal != mapping.mal) {
+            trace("Kitsu-Fallback: MAL-Konflikt (vorhanden ${ids.mal}, Kitsu ${mapping.mal}), verworfen")
+            return null
+        }
+        if (ids.tvdb != null && mapping.tvdb != null && ids.tvdb != mapping.tvdb) {
+            trace("Kitsu-Fallback: TVDB-Konflikt (vorhanden ${ids.tvdb}, Kitsu ${mapping.tvdb}), verworfen")
+            return null
+        }
+        val mal = ids.mal ?: mapping.mal
+        val tvdb = ids.tvdb ?: mapping.tvdb
+        if (mal == ids.mal && tvdb == ids.tvdb) return null
+        return KitsuFill(
+            ids = ids.copy(mal = mal, tvdb = tvdb),
+            malFilled = ids.mal == null && mal != null,
+            tvdbFilled = ids.tvdb == null && tvdb != null
+        )
+    }
 }
+
+private const val KITSU_FALLBACK_TIMEOUT_MS = 4_000L
 
 internal fun mergeCandidates(
     primary: List<MetadataCandidate>,

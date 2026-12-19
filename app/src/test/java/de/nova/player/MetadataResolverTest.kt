@@ -2,8 +2,10 @@ package de.nova.player
 
 import de.nova.player.core.HttpError
 import de.nova.player.core.Kind
+import de.nova.player.core.Net
 import de.nova.player.core.SourceId
 import de.nova.player.metadata.ExternalIds
+import de.nova.player.metadata.KitsuClient
 import de.nova.player.metadata.MediaType
 import de.nova.player.metadata.MetadataCandidate
 import de.nova.player.metadata.MetadataCorrections
@@ -16,10 +18,12 @@ import de.nova.player.metadata.MetadataStatus
 import de.nova.player.metadata.MetadataStore
 import de.nova.player.metadata.TitleMetadata
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 private class FakeProvider(
@@ -42,6 +46,20 @@ private fun query(imdb: String? = "tt21209876", year: Int? = 2024) =
     MetadataQuery("https://aniworld.to/anime/solo-leveling", "Solo Leveling", year, Kind.ANIME, SourceId.ANIWORLD, imdb)
 
 class MetadataResolverTest {
+
+    @Before
+    fun setUp() {
+        KitsuClient.clearCache()
+        Net.apiTransport = { url, _, _ ->
+            if (url.contains("kitsu.io")) """{"data":[]}""" else error("unerwartet: $url")
+        }
+    }
+
+    @After
+    fun tearDown() {
+        Net.apiTransport = null
+        KitsuClient.clearCache()
+    }
 
     @Test
     fun curatedCorrectionWinsWithoutNetwork() = runBlocking {
@@ -420,6 +438,147 @@ class MetadataResolverTest {
         assertEquals(MetadataStatus.CURATED, kept?.status)
         assertEquals(52299, kept?.ids?.mal)
         assertEquals("tt21209876", kept?.ids?.imdb)
+    }
+
+    @Test
+    fun kitsuFallbackFillsMissingMalForMatchedAnime() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            when {
+                url.contains("/kitsu.io/api/edge/anime?") ->
+                    """{"data":[{"id":"999","attributes":{"canonicalTitle":"Solo Leveling","titles":{"en_jp":"Solo Leveling"},"startDate":"2024-01-07","subtype":"TV"}}]}"""
+                url.contains("/kitsu.io/api/edge/anime/999/mappings") ->
+                    """{"data":[{"attributes":{"externalSite":"myanimelist/anime","externalId":"52299"}},{"attributes":{"externalSite":"thetvdb/series","externalId":"12345"}}]}"""
+                else -> error("unerwartet: $url")
+            }
+        }
+        val tmdb = FakeProvider(MetadataOrigin.TMDB, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW,
+            ExternalIds(imdb = "tt21209876", tmdb = 127532, tvdb = 12345), episodeCount = 12)))
+        val messages = ArrayList<String>()
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val result = MetadataResolver(
+            FakeProvider(MetadataOrigin.IMDB, error = IllegalStateException("darf nicht laufen")),
+            null, MetadataCorrections(), store, tmdb = tmdb, trace = { messages.add(it) }
+        ).resolve(query(imdb = null))
+        assertEquals(MetadataStatus.FILLED, result.status)
+        assertEquals(MetadataOrigin.TMDB, result.origin)
+        assertEquals(52299, result.ids.mal)
+        assertEquals(12345, result.ids.tvdb)
+        assertTrue(result.evidence.contains("kitsu_mal"))
+        assertFalse(result.evidence.contains("kitsu_tvdb"))
+        assertTrue(messages.any { it.contains("Kitsu-Fallback") })
+    }
+
+    @Test
+    fun kitsuFallbackResolvesUnresolvedAnime() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            when {
+                url.contains("/kitsu.io/api/edge/anime?") ->
+                    """{"data":[{"id":"207","attributes":{"canonicalTitle":"Cardcaptor Sakura","titles":{"en_jp":"Cardcaptor Sakura"},"abbreviatedTitles":["Cardcaptors"],"startDate":"1998-04-07","subtype":"TV"}}]}"""
+                url.contains("/kitsu.io/api/edge/anime/207/mappings") ->
+                    """{"data":[{"attributes":{"externalSite":"myanimelist/anime","externalId":"232"}},{"attributes":{"externalSite":"thetvdb/series","externalId":"70668"}}]}"""
+                else -> error("unerwartet: $url")
+            }
+        }
+        val mdb = FakeProvider(MetadataOrigin.MDBLIST, hits = emptyList())
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val q = MetadataQuery(
+            "https://aniworld.to/anime/cardcaptors", "Cardcaptors", 1998,
+            Kind.ANIME, SourceId.ANIWORLD, null
+        )
+        val result = MetadataResolver(FakeProvider(MetadataOrigin.IMDB), mdb, MetadataCorrections(), store)
+            .resolve(q)
+        assertEquals(MetadataStatus.FILLED, result.status)
+        assertEquals(MetadataOrigin.KITSU, result.origin)
+        assertEquals("kitsu_mapping", result.note)
+        assertEquals(232, result.ids.mal)
+        assertEquals(70668, result.ids.tvdb)
+        assertTrue(result.evidence.contains("kitsu_mal"))
+        assertTrue(result.evidence.contains("kitsu_tvdb"))
+        assertEquals(MetadataStatus.FILLED, store.reports().single().record.status)
+    }
+
+    @Test
+    fun kitsuTvdbConflictDiscardsMapping() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            when {
+                url.contains("/kitsu.io/api/edge/anime?") ->
+                    """{"data":[{"id":"999","attributes":{"canonicalTitle":"Solo Leveling","titles":{"en_jp":"Solo Leveling"},"startDate":"2024-01-07","subtype":"TV"}}]}"""
+                url.contains("/kitsu.io/api/edge/anime/999/mappings") ->
+                    """{"data":[{"attributes":{"externalSite":"myanimelist/anime","externalId":"52299"}},{"attributes":{"externalSite":"thetvdb/series","externalId":"222"}}]}"""
+                else -> error("unerwartet: $url")
+            }
+        }
+        val tmdb = FakeProvider(MetadataOrigin.TMDB, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW,
+            ExternalIds(imdb = "tt21209876", tmdb = 127532, tvdb = 111), episodeCount = 12)))
+        val messages = ArrayList<String>()
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val result = MetadataResolver(
+            FakeProvider(MetadataOrigin.IMDB, error = IllegalStateException("darf nicht laufen")),
+            null, MetadataCorrections(), store, tmdb = tmdb, trace = { messages.add(it) }
+        ).resolve(query(imdb = null))
+        assertEquals(MetadataStatus.FILLED, result.status)
+        assertEquals(MetadataOrigin.TMDB, result.origin)
+        assertNull(result.ids.mal)
+        assertEquals(111, result.ids.tvdb)
+        assertFalse(result.evidence.contains("kitsu_mal"))
+        assertFalse(result.evidence.contains("kitsu_tvdb"))
+        assertTrue(messages.any { it.contains("TVDB-Konflikt") })
+    }
+
+    @Test
+    fun kitsuAmbiguousOrMovieHitDoesNotFill() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            when {
+                url.contains("/kitsu.io/api/edge/anime?") && url.contains("Cardcaptors") ->
+                    """{"data":[{"id":"1","attributes":{"canonicalTitle":"Cardcaptors","startDate":"1998-01-01","subtype":"TV"}},{"id":"2","attributes":{"canonicalTitle":"Cardcaptors","startDate":"1998-01-01","subtype":"TV"}}]}"""
+                url.contains("/kitsu.io/api/edge/anime?") && url.contains("Detektei") ->
+                    """{"data":[{"id":"3","attributes":{"canonicalTitle":"Detektei Layton","startDate":"2018-04-03","subtype":"movie"}}]}"""
+                url.contains("/mappings") -> error("Mapping darf nicht geladen werden: $url")
+                else -> error("unerwartet: $url")
+            }
+        }
+        val mdb = FakeProvider(MetadataOrigin.MDBLIST, hits = emptyList())
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val resolver = MetadataResolver(FakeProvider(MetadataOrigin.IMDB), mdb, MetadataCorrections(), store)
+        val ambiguous = resolver.resolve(
+            MetadataQuery(
+                "https://aniworld.to/anime/cardcaptors", "Cardcaptors", 1998,
+                Kind.ANIME, SourceId.ANIWORLD, null
+            )
+        )
+        assertEquals(MetadataStatus.UNRESOLVED, ambiguous.status)
+        assertNull(ambiguous.ids.mal)
+        assertFalse(ambiguous.evidence.contains("kitsu_mal"))
+        val movie = resolver.resolve(
+            MetadataQuery(
+                "https://aniworld.to/anime/detektei-layton", "Detektei Layton", 2018,
+                Kind.ANIME, SourceId.ANIWORLD, null
+            )
+        )
+        assertEquals(MetadataStatus.UNRESOLVED, movie.status)
+        assertNull(movie.ids.mal)
+    }
+
+    @Test
+    fun kitsuFallbackErrorDoesNotBreakResolution() = runBlocking {
+        Net.apiTransport = { url, _, _ -> throw HttpError(500, url) }
+        val tmdb = FakeProvider(MetadataOrigin.TMDB, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW,
+            ExternalIds(imdb = "tt21209876", tmdb = 127532, tvdb = 12345), episodeCount = 12)))
+        var file: String? = null
+        val errors = mutableListOf<Throwable>()
+        val result = MetadataResolver(
+            FakeProvider(MetadataOrigin.IMDB, error = IllegalStateException("darf nicht laufen")),
+            null, MetadataCorrections(), MetadataStore({ file }, { file = it }),
+            tmdb = tmdb, onError = { errors += it }
+        ).resolve(query(imdb = null))
+        assertEquals(MetadataStatus.FILLED, result.status)
+        assertEquals(12345, result.ids.tvdb)
+        assertNull(result.ids.mal)
+        assertEquals(1, errors.size)
     }
 
     @Test

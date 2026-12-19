@@ -969,6 +969,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.49 (19.12.2026)
+
+- Metadaten: TMDB liefert zusätzlich alternative Titel (z. B. „Hiiro no Kakera“, „Arcana Famiglia“, „Goddess Café Terrace“), wenn der Haupttitel vom Seitentitel abweicht. Bei exakter Titelähnlichkeit bleibt der Abruf aus; Fehler stören die Zuordnung nicht.
+- Metadaten: Fehlt einem Anime die MAL-ID oder bleibt ein Titel ungelöst, fragt Nova den öffentlichen Kitsu-Katalog nach einer eindeutigen Zuordnung (gleicher Titel, gleiches Jahr, keine Filme) und übernimmt fehlende MAL-/TVDB-IDs aus den Kitsu-Mappings. Widersprechende IDs verwerfen das Mapping; Fehler und Zeitüberschreitung (4 s) sind nicht fatal. Gelöste Titel bekommen die Herkunft „KITSU“, vorhandene Zuordnungen behalten Status und Herkunft.
+- Metadaten: Ein Kandidatentitel mit Untertitel nach „:“ oder „ - “ passt exakt zum mehrwortigen Seitentitel, wenn Jahr und Folgenzahl genau übereinstimmen und kein Format-Mismatch vorliegt (z. B. „Detektei Layton“ → „Detektei Layton: Katrielles rätselhafte Fälle“). Falsches Jahr, andere oder fehlende Folgenzahl und Einwort-Titel bleiben ungelöst.
+- Bekannter Rest: „Escaflowne“ bekommt über TMDB-Zusatztitel IMDb, TMDB und TVDB, aber Kitsu löst den Kurztitel allein nicht eindeutig auf; die MAL-ID bleibt dort offen.
+
 ## Stand 0.9.48 (19.12.2026)
 
 - Anime-Suche: Fehlt auf der AniWorld-Seite die IMDb-ID, prüft Nova jetzt zusätzlich den öffentlichen Kitsu-Katalog. Serienstream- und AniWorld-Titel werden nur ersetzt, wenn beide Titel zum selben eindeutigen Kitsu-Eintrag passen und die bekannten Jahre übereinstimmen (z. B. „Card Captor Sakura“ → „Cardcaptors“). Mehrdeutige Titel, Filme und nicht auflösbare Fälle bleiben als Serienstream-Titel und stehen weiter als zweifelhaft im Protokoll; bei abweichender IMDb-ID oder abweichender Kitsu-ID wird nicht ersetzt (z. B. „.hack//Legend of the Twilight“ → „.hack//SIGN“, „Beyblade: Shogun Steel“ → „Beyblade: Metal Fusion“). Im Live-Audit der 160 Paare ohne vollständigen IMDb-Nachweis ergaben 112 denselben Kitsu-Treffer, 0 einen abweichenden Treffer und 48 blieben unklar.

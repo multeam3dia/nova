@@ -40,7 +40,6 @@ internal object SeriesAnimeFilter {
     private const val MAX_IMDB_FETCH = 8
     private const val MAX_METADATA_CANDIDATES = 3
     private const val MAX_POSTER_FETCH = 12
-    private const val MIN_KITSU_PREFIX = 8
     private const val POSTER_TTL_MS = 30 * 60 * 1000L
     private const val POSTER_MISS_TTL_MS = 60 * 1000L
     private const val POSTER_TIMEOUT_MS = 2_000L
@@ -1036,47 +1035,7 @@ internal object SeriesAnimeFilter {
         title: String,
         year: Int?,
         results: List<KitsuTitle>
-    ): KitsuTitle? {
-        val query = titleKey(title)
-        if (query.isEmpty()) return null
-        val series = results.filterNot { it.movie }
-        val exact = series.filter { entry ->
-            entry.names.any { name -> titleKey(name) == query }
-        }
-        val prefix = if (query.length >= MIN_KITSU_PREFIX) {
-            series.filter { entry ->
-                entry.names.any { name ->
-                    val key = titleKey(name)
-                    key.length >= MIN_KITSU_PREFIX &&
-                        (key.startsWith(query) || query.startsWith(key))
-                }
-            }
-        } else emptyList()
-        when (val first = chooseKitsu(exact, year)) {
-            is KitsuChoice.Found -> return first.title
-            KitsuChoice.Ambiguous -> return null
-            KitsuChoice.Retry -> Unit
-        }
-        return (chooseKitsu(prefix, year) as? KitsuChoice.Found)?.title
-    }
-
-    private sealed interface KitsuChoice {
-        data class Found(val title: KitsuTitle) : KitsuChoice
-        data object Ambiguous : KitsuChoice
-        data object Retry : KitsuChoice
-    }
-
-    private fun chooseKitsu(pool: List<KitsuTitle>, year: Int?): KitsuChoice {
-        if (pool.isEmpty()) return KitsuChoice.Retry
-        val distinct = pool.distinctBy { it.id }
-        if (year != null) {
-            val sameYear = distinct.filter { it.year == year }
-            if (sameYear.size == 1) return KitsuChoice.Found(sameYear[0])
-            if (sameYear.size > 1) return KitsuChoice.Ambiguous
-            return KitsuChoice.Retry
-        }
-        return if (distinct.size == 1) KitsuChoice.Found(distinct[0]) else KitsuChoice.Ambiguous
-    }
+    ): KitsuTitle? = KitsuClient.resolveTitle(title, year, results)
 
     private fun budgetReason(timeBudgetHit: AtomicBoolean, imdbBudget: AtomicInteger): String? =
         when {

@@ -147,12 +147,25 @@ object MetadataMatcher {
 
         val queryTitle = cleanTitle(query.title)
         val baseQueryTitle = baseTitle(queryTitle)
+        val queryKey = titleKey(queryTitle)
+        val queryWordCount = queryTitle.split(Regex("""\s+""")).count { it.isNotBlank() }
         val scored = filtered.map { candidate ->
             val rawTitleScore = titleSimilarityTo(queryTitle, candidate)
             val baseTitleScore = baseQueryTitle?.let { base ->
                 candidateTitles(candidate).maxOfOrNull { similarity(base, it) } ?: 0.0
             } ?: 0.0
             val formatMismatch = formatSuffixMismatch(queryTitle, candidate.title)
+            val candidateBaseExact = !formatMismatch &&
+                queryWordCount >= 2 && queryKey.length >= 6 &&
+                query.year != null && candidate.year == query.year &&
+                episodeCount != null && candidate.episodeCount == episodeCount &&
+                candidateTitles(candidate).any { title ->
+                    val cleaned = cleanTitle(title)
+                    listOf(COLON, DASH).any { separator ->
+                        separator.containsMatchIn(cleaned) &&
+                            titleKey(separator.split(cleaned, limit = 2).first()) == queryKey
+                    }
+                }
             val yearBonus = yearBonus(query.year, candidate.year)
             val nearYear = query.year != null && candidate.year != null && abs(query.year - candidate.year) <= 2
             var structureMatch = false
@@ -187,6 +200,7 @@ object MetadataMatcher {
             // confirmation. Keep it below the assign thresholds.
             val titleScore = when {
                 formatMismatch -> min(rawTitleScore, 0.60)
+                candidateBaseExact -> 1.0
                 baseRescue -> min(1.0, max(rawTitleScore, baseTitleScore))
                 else -> rawTitleScore
             }
@@ -199,7 +213,8 @@ object MetadataMatcher {
             }
             Scored(
                 candidate, titleScore, yearBonus, nearYear, structureMatch, structureMismatch,
-                formatMismatch, baseRescue, yearOutOfTolerance, metadata.signals, raw, score
+                formatMismatch, baseRescue, candidateBaseExact, yearOutOfTolerance,
+                metadata.signals, raw, score
             )
         }.sortedByDescending { it.raw }
 
@@ -212,7 +227,10 @@ object MetadataMatcher {
         } else rawDecision
         val evidence = ArrayList<String>()
         if (best.formatMismatch) evidence.add("format_suffix_mismatch")
-        if (best.baseRescue) {
+        if (best.candidateBaseExact) {
+            evidence.add("title_candidate_base_match")
+            evidence.add("title_base_exact")
+        } else if (best.baseRescue) {
             evidence.add("title_base_match")
             evidence.add(if (best.titleScore >= 0.999) "title_base_exact" else "title_similar")
         } else if (best.titleScore >= 0.999) {
@@ -345,6 +363,7 @@ object MetadataMatcher {
         val structureMismatch: Boolean,
         val formatMismatch: Boolean,
         val baseRescue: Boolean,
+        val candidateBaseExact: Boolean,
         val yearOutOfTolerance: Boolean,
         val metadataSignals: List<String>,
         val raw: Double,
