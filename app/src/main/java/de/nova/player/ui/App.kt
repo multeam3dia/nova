@@ -56,6 +56,8 @@ import kotlinx.coroutines.delay
 private const val HOME = "home"
 private const val LIBRARY = "library"
 private const val SETTINGS = "settings"
+private const val RESUME_ROUTE =
+    "resume?url={url}&kind={kind}&source={source}&poster={poster}&season={season}"
 
 private val mainRoutes = setOf(HOME, LIBRARY, SETTINGS)
 
@@ -286,6 +288,35 @@ private fun AppNavHost(
                 onPlay = { details, episode -> nav.navigate(playerRoute(details, episode)) }
             )
         }
+        composable(RESUME_ROUTE) { entry ->
+            val args = entry.arguments
+            val url = args?.getString("url").orEmpty()
+            val kindName = args?.getString("kind").orEmpty()
+            val sourceName = args?.getString("source").orEmpty()
+            val poster = args?.getString("poster")?.takeIf { it.isNotBlank() }
+            val season = args?.getString("season")?.toIntOrNull() ?: 0
+            ContinueScreen(
+                url = url,
+                kindName = kindName,
+                sourceName = sourceName,
+                startSeason = season,
+                library = library,
+                cache = app.cache,
+                onPlay = { details, episode ->
+                    nav.navigate(playerRoute(details, episode)) {
+                        popUpTo(entry.destination.id) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                },
+                onOpenTitle = {
+                    nav.navigate(detailRoute(url, kindName, poster, sourceName)) {
+                        popUpTo(entry.destination.id) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                },
+                onBack = { nav.popBackStack() }
+            )
+        }
         composable(
             "person?url={url}&name={name}&role={role}&kind={kind}&source={source}"
         ) { entry ->
@@ -363,18 +394,17 @@ private suspend fun checkQuietly(block: suspend () -> Unit) {
 }
 
 /**
- * A finished episode has nothing to resume in the player. Its "Weiterschauen"
- * card opens the title page, where the next episode can be picked.
+ * A finished entry continues like the "Weiterspielen" button on the title
+ * page: resume an unfinished episode or start the next unwatched one.
  */
 private fun continueRoute(entry: ProgressEntry): String =
     if (entry.finished) {
         val source = Sources.byId(LibraryStore.sourceOf(entry.source))
-        detailRoute(
-            url = source.titleUrl(entry.url),
-            kind = LibraryStore.kindOf(entry.kind).name,
-            poster = entry.poster,
-            source = entry.source
-        )
+        "resume?url=${Uri.encode(source.titleUrl(entry.url))}" +
+            "&kind=${LibraryStore.kindOf(entry.kind).name}" +
+            "&source=${Uri.encode(entry.source)}" +
+            "&poster=${Uri.encode(entry.poster.orEmpty())}" +
+            "&season=${entry.season}"
     } else {
         playerRouteFrom(entry)
     }
