@@ -98,21 +98,29 @@ class MetadataService(
         val currentCorrections = corrections()
         val old = store.get(titleUrl)
         val slug = TitleDiagnose.slug(titleUrl)
+        val nowMs = now()
+        fun ageText(at: Long): String {
+            val seconds = ((nowMs - at).coerceAtLeast(0L)) / 1000L
+            return if (seconds >= 60L) "${seconds / 60L} min" else "$seconds s"
+        }
         if (currentCorrections.get(titleUrl) == null && old != null &&
-            !MetadataPolicy.isDue(old, now(), hasMdbList = auth != null)
+            !MetadataPolicy.isDue(old, nowMs, hasMdbList = auth != null)
         ) {
             trace(
                 "Prüfung Titel-Slug=$slug, Art=$kind, Quelle=$source: Cache aktuell " +
                     "(Status=${old.status.name}, Herkunft=${old.origin.name}, " +
-                    "IDs ${TitleDiagnose.ids(old.ids)})"
+                    "Alter=${ageText(old.checkedAt)}, IDs ${TitleDiagnose.ids(old.ids)})"
             )
             return old
         }
         trace(
             "Prüfung Titel-Slug=$slug, Art=$kind, Quelle=$source: auflösen " +
                 "(MDBList=${if (auth != null) "ja" else "nein"}, " +
-                "vorhanden=${if (old != null) old.status.name else "nein"})"
+                "vorhanden=${if (old != null) old.status.name else "nein"}" +
+                (if (old != null) ", Alter=${ageText(old.checkedAt)}" else "") + ")"
         )
+        val detailsStarted = System.currentTimeMillis()
+        trace("Details-Schritt Titel-Slug=$slug, Quelle=$source: Start")
         val details = try {
             loadDetails(kind, source, titleUrl)
         } catch (c: CancellationException) {
@@ -121,6 +129,13 @@ class MetadataService(
             onError(t)
             null
         }
+        trace(
+            "Details-Schritt Titel-Slug=$slug, Quelle=$source: fertig in " +
+                "${System.currentTimeMillis() - detailsStarted} ms, " +
+                "Ergebnis=${if (details != null) "ja" else "nein"}, " +
+                "Titel=${TitleDiagnose.quoted(details?.title.orEmpty())}, " +
+                "Quell-IMDb=${details?.imdbId ?: "keine"}"
+        )
         val query = MetadataQuery(
             key = titleUrl,
             title = details?.title?.takeIf { it.isNotBlank() } ?: title,
@@ -137,6 +152,14 @@ class MetadataService(
         )
         val tmdb = token.trim().takeIf { it.isNotBlank() }?.let(::TmdbClient)
         val mdb = auth?.let(::MdbListClient)
-        return newResolver(tmdb, mdb, currentCorrections).resolve(query)
+        val resolverStarted = System.currentTimeMillis()
+        trace("Resolver Titel-Slug=$slug: Start")
+        val result = newResolver(tmdb, mdb, currentCorrections).resolve(query)
+        trace(
+            "Resolver Titel-Slug=$slug: fertig in ${System.currentTimeMillis() - resolverStarted} ms, " +
+                "Status=${result.status.name}, " +
+                "IDs ${TitleDiagnose.ids(result.ids)}"
+        )
+        return result
     }
 }

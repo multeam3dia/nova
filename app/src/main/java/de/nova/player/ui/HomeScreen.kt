@@ -98,6 +98,7 @@ fun HomeScreen(
     var searchJob by remember { mutableStateOf<Job?>(null) }
     // Every new search gets a number. A late answer of an older search is dropped.
     var searchSeq by remember { mutableStateOf(0) }
+    var searchStartedAt by remember { mutableStateOf(0L) }
 
     // On a phone the keyboard covers the lower part of the results. It closes
     // when a search starts, so the whole grid is visible. The focus stays
@@ -107,18 +108,32 @@ fun HomeScreen(
     // A new view starts with an empty search field. The text and the results
     // belong to the view they were made in, not to the other categories or
     // sections.
-    fun clearSearch() {
+    fun clearSearch(reason: String) {
+        val job = searchJob
+        if (job?.isActive == true) {
+            val elapsed = if (searchStartedAt > 0L) {
+                System.currentTimeMillis() - searchStartedAt
+            } else 0L
+            val area = if (searchAll) "ALLE" else kind.name
+            Diagnose.log(
+                "Suche",
+                "Abbruch Suchbegriff=${TitleDiagnose.quoted(query.trim())}, Bereich=$area, " +
+                    "Grund=$reason, Dauer=$elapsed ms"
+            )
+        }
+        // Bump the number first, so the cancelled job sees that it is old and
+        // does not log a second abort.
+        searchSeq += 1
         searchJob?.cancel()
         searchJob = null
-        // Bump the number, so a late answer of the old search is dropped.
-        searchSeq += 1
+        searchStartedAt = 0L
         query = ""
         results = Load.Idle
         searchedKey = null
         keyboard?.hide()
     }
 
-    fun runSearch(text: String) {
+    fun runSearch(text: String, reason: String = "Eingabe") {
         // The field keeps exactly what the user typed. Only the request uses
         // the trimmed text.
         val clean = text.trim()
@@ -134,12 +149,25 @@ fun HomeScreen(
         Diagnose.log(
             "Suche",
             "Start Suchbegriff=${TitleDiagnose.quoted(clean)}, Bereich=$area, " +
-                "Varianten=[${variants.joinToString(" | ") { TitleDiagnose.quoted(it) }}]"
+                "Varianten=[${variants.joinToString(" | ") { TitleDiagnose.quoted(it) }}], Grund=$reason"
         )
         // A new search cancels the old one, so a late answer cannot replace the
         // results of the new request.
-        searchJob?.cancel()
         val seq = ++searchSeq
+        val oldJob = searchJob
+        if (oldJob?.isActive == true) {
+            val elapsed = if (searchStartedAt > 0L) {
+                System.currentTimeMillis() - searchStartedAt
+            } else 0L
+            Diagnose.log(
+                "Suche",
+                "Abbruch vorherige Suche Suchbegriff=${TitleDiagnose.quoted(query.trim())}, " +
+                    "Bereich=$area, Grund=neue Suche, Dauer=$elapsed ms"
+            )
+        }
+        oldJob?.cancel()
+        val started = System.currentTimeMillis()
+        searchStartedAt = started
         searchJob = scope.launch {
             val trace: (String) -> Unit = { message ->
                 Diagnose.log(
@@ -172,18 +200,27 @@ fun HomeScreen(
                 Diagnose.log(
                     "Suche",
                     "Ergebnis Suchbegriff=${TitleDiagnose.quoted(clean)}, Bereich=$area, " +
-                        "Treffer=${ranked.size}, Liste=[${TitleDiagnose.cardList(ranked)}]"
+                        "Treffer=${ranked.size}, Dauer=${System.currentTimeMillis() - started} ms, " +
+                        "Liste=[${TitleDiagnose.cardList(ranked)}]"
                 )
                 results = Load.Ok(ranked)
                 settings.addSearch(historyScope, clean)
             } catch (c: CancellationException) {
+                if (seq == searchSeq) {
+                    Diagnose.log(
+                        "Suche",
+                        "Abbruch Suchbegriff=${TitleDiagnose.quoted(clean)}, Bereich=$area, " +
+                            "Grund=Ansicht verlassen, Dauer=${System.currentTimeMillis() - started} ms"
+                    )
+                }
                 throw c
             } catch (t: Throwable) {
                 if (seq != searchSeq) return@launch
                 Diagnose.record(
                     "Suche",
                     "Suchbegriff=${TitleDiagnose.quoted(clean)}, Bereich=$area, " +
-                        "Varianten=[${variants.joinToString(" | ") { TitleDiagnose.quoted(it) }}]",
+                        "Varianten=[${variants.joinToString(" | ") { TitleDiagnose.quoted(it) }}], " +
+                        "Dauer=${System.currentTimeMillis() - started} ms",
                     t
                 )
                 results = Load.Fail(Errors.message(t))
@@ -192,10 +229,12 @@ fun HomeScreen(
     }
 
     // A new search scope ("Alle Kategorien") needs a new search, otherwise the
-    // old results stay.
+    // old results stay. Coming back from the details screen also starts again,
+    // because the result list itself is not kept across the navigation.
     LaunchedEffect(scopeIndex, section) {
         if (section == SEARCH && query.isNotBlank() && searchedKey != scopeIndex) {
-            runSearch(query)
+            val reason = if (results is Load.Idle) "Wiederherstellung nach Rückkehr" else "Bereichswechsel"
+            runSearch(query, reason)
         }
     }
 
@@ -206,7 +245,7 @@ fun HomeScreen(
     fun pickKind(index: Int) {
         val next = Kind.entries.getOrNull(index) ?: return
         // A category switch is a view change: drop the old search.
-        clearSearch()
+        clearSearch("Kategoriewechsel")
         kindName = next.name
         searchAll = false
         // The "Weiterschauen" row lives in "Beliebt", so a new category
@@ -244,7 +283,7 @@ fun HomeScreen(
             onSelect = { next ->
                 if (next != section) {
                     // Leaving the search section is a view change too.
-                    clearSearch()
+                    clearSearch("Bereichswechsel")
                     section = next
                 }
             }
@@ -264,7 +303,7 @@ fun HomeScreen(
                 onQueryChange = { query = it },
                 results = results,
                 history = prefs.searches[scopeIndex].orEmpty(),
-                onSearch = { runSearch(it) },
+                onSearch = { runSearch(it, "Eingabe") },
                 onClearHistory = { scope.launch { settings.clearSearches(scopeIndex) } },
                 onOpen = onOpen,
                 allCategories = searchAll,

@@ -100,27 +100,33 @@ class MetadataResolver(
             var mdbHits: List<MetadataCandidate>? = null
 
             if (tmdb != null) {
+                val started = System.currentTimeMillis()
+                trace("Anbieter TMDB: Suche Start (Titel=${TitleDiagnose.quoted(query.title)}, Jahr=${query.year ?: "-"})")
                 try {
                     tmdbHits = tmdb.search(query.title, query.year, query.kind)
                     tmdbOk = true
-                    trace("Anbieter TMDB: ${tmdbHits.size} Treffer")
+                    trace("Anbieter TMDB: ${tmdbHits.size} Treffer in ${System.currentTimeMillis() - started} ms")
                 } catch (e: CancellationException) {
+                    trace("Anbieter TMDB: abgebrochen nach ${System.currentTimeMillis() - started} ms")
                     throw e
                 } catch (t: Throwable) {
-                    trace("Anbieter TMDB: Fehler ${t.javaClass.simpleName}: ${t.message.orEmpty()}")
+                    trace("Anbieter TMDB: Fehler ${t.javaClass.simpleName}: ${t.message.orEmpty()} nach ${System.currentTimeMillis() - started} ms")
                     onError(t)
                 }
             }
             if (mdb != null) {
+                val started = System.currentTimeMillis()
+                trace("Anbieter MDBList: Suche Start (Titel=${TitleDiagnose.quoted(query.title)}, Jahr=${query.year ?: "-"})")
                 try {
                     mdbHits = mdb.search(query.title, query.year, query.kind)
                     mdbOk = true
                     mdbSearchOk = true
-                    trace("Anbieter MDBList: ${mdbHits.size} Treffer")
+                    trace("Anbieter MDBList: ${mdbHits.size} Treffer in ${System.currentTimeMillis() - started} ms")
                 } catch (e: CancellationException) {
+                    trace("Anbieter MDBList: abgebrochen nach ${System.currentTimeMillis() - started} ms")
                     throw e
                 } catch (t: Throwable) {
-                    trace("Anbieter MDBList: Fehler ${t.javaClass.simpleName}: ${t.message.orEmpty()}")
+                    trace("Anbieter MDBList: Fehler ${t.javaClass.simpleName}: ${t.message.orEmpty()} nach ${System.currentTimeMillis() - started} ms")
                     onError(t)
                 }
             }
@@ -134,27 +140,33 @@ class MetadataResolver(
                     else -> MetadataOrigin.MDBLIST
                 }
             } else {
+                val started = System.currentTimeMillis()
+                trace("Anbieter IMDb: Suche Start (Titel=${TitleDiagnose.quoted(query.title)}, Jahr=${query.year ?: "-"})")
                 try {
                     candidates = imdb.search(query.title, query.year, query.kind)
                     origin = MetadataOrigin.IMDB
-                    trace("Anbieter IMDb: ${candidates.size} Treffer")
+                    trace("Anbieter IMDb: ${candidates.size} Treffer in ${System.currentTimeMillis() - started} ms")
                 } catch (e: CancellationException) {
+                    trace("Anbieter IMDb: abgebrochen nach ${System.currentTimeMillis() - started} ms")
                     throw e
                 } catch (t: Throwable) {
-                    trace("Anbieter IMDb: Fehler ${t.javaClass.simpleName}: ${t.message.orEmpty()}")
+                    trace("Anbieter IMDb: Fehler ${t.javaClass.simpleName}: ${t.message.orEmpty()} nach ${System.currentTimeMillis() - started} ms")
                     onError(t)
                     failed = true
                 }
             }
         } else {
+            val started = System.currentTimeMillis()
+            trace("Anbieter IMDb: Suche Start (Titel=${TitleDiagnose.quoted(query.title)}, Jahr=${query.year ?: "-"})")
             try {
                 candidates = imdb.search(query.title, query.year, query.kind)
                 origin = MetadataOrigin.IMDB
-                trace("Anbieter IMDb: ${candidates.size} Treffer")
+                trace("Anbieter IMDb: ${candidates.size} Treffer in ${System.currentTimeMillis() - started} ms")
             } catch (e: CancellationException) {
+                trace("Anbieter IMDb: abgebrochen nach ${System.currentTimeMillis() - started} ms")
                 throw e
             } catch (t: Throwable) {
-                trace("Anbieter IMDb: Fehler ${t.javaClass.simpleName}: ${t.message.orEmpty()}")
+                trace("Anbieter IMDb: Fehler ${t.javaClass.simpleName}: ${t.message.orEmpty()} nach ${System.currentTimeMillis() - started} ms")
                 onError(t)
                 failed = true
             }

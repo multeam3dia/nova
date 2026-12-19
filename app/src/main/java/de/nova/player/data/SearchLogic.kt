@@ -67,13 +67,29 @@ object SearchLogic {
         trace: (String) -> Unit
     ): Result<List<Card>> =
         coroutineScope {
+            val source = Sources.of(kind)
             val jobs = variants.map { variant ->
                 async {
+                    val started = System.currentTimeMillis()
+                    trace(
+                        "Art=${kind.name}, Quelle=${source.id.name}, " +
+                            "Suchbegriff=${TitleDiagnose.quoted(variant)}: Start"
+                    )
                     try {
-                        Result.success(Sources.of(kind).search(variant))
+                        val cards = source.search(variant)
+                        trace(
+                            "Art=${kind.name}, Quelle=${source.id.name}: ${cards.size} Treffer in " +
+                                "${System.currentTimeMillis() - started} ms"
+                        )
+                        Result.success(cards)
                     } catch (c: kotlinx.coroutines.CancellationException) {
                         throw c
                     } catch (t: Throwable) {
+                        trace(
+                            "Art=${kind.name}, Quelle=${source.id.name}: Fehler nach " +
+                                "${System.currentTimeMillis() - started} ms: " +
+                                "${t.javaClass.simpleName}: ${t.message.orEmpty()}"
+                        )
                         Result.failure(t)
                     }
                 }

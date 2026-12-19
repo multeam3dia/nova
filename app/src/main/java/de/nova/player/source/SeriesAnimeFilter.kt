@@ -11,13 +11,17 @@ import de.nova.player.metadata.ExternalIds
 import de.nova.player.metadata.MetadataMatcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -37,6 +41,10 @@ internal object SeriesAnimeFilter {
     private const val MAX_POSTER_FETCH = 12
     private const val POSTER_TTL_MS = 30 * 60 * 1000L
     private const val POSTER_MISS_TTL_MS = 60 * 1000L
+    private const val POSTER_TIMEOUT_MS = 2_000L
+    private const val IMDB_CALL_TIMEOUT_MS = 2_500L
+    private const val RESOLVER_CALL_TIMEOUT_MS = 3_000L
+    private const val RESOLVER_TOTAL_TIMEOUT_MS = 4_000L
 
     private data class CatalogEntry(
         val url: String,
@@ -82,6 +90,11 @@ internal object SeriesAnimeFilter {
     /** Extra log lines for the filter decisions and duplicates. */
     @Volatile var onTrace: ((String) -> Unit)? = null
 
+    /** Test seam: shorter limits keep a hanging lookup from blocking a test. */
+    @Volatile var posterTimeoutMs: Long = POSTER_TIMEOUT_MS
+    @Volatile var resolverCallTimeoutMs: Long = RESOLVER_CALL_TIMEOUT_MS
+    @Volatile var resolverTotalTimeoutMs: Long = RESOLVER_TOTAL_TIMEOUT_MS
+
     private fun note(message: String, trace: ((String) -> Unit)? = null) {
         if (trace != null) trace(message) else onTrace?.invoke(message)
     }
@@ -100,7 +113,13 @@ internal object SeriesAnimeFilter {
     private suspend fun stIndex(): CatalogIndex {
         val now = System.currentTimeMillis()
         stCatalog?.let { current ->
-            if (now - stLoadedAt <= TTL_MS) return current
+            if (now - stLoadedAt <= TTL_MS) {
+                note(
+                    "Serienstream-Index: aus Cache (${current.urls.size} Anime-Titel, " +
+                        "Alter=${(now - stLoadedAt) / 1000} s)"
+                )
+                return current
+            }
             if (now - stFailedAt <= FAIL_TTL_MS) return current
         }
         if (stCatalog == null && now - stFailedAt <= FAIL_TTL_MS) return emptyIndex()
@@ -140,7 +159,13 @@ internal object SeriesAnimeFilter {
     private suspend fun awIndex(): CatalogIndex {
         val now = System.currentTimeMillis()
         awCatalog?.let { current ->
-            if (now - awLoadedAt <= TTL_MS) return current
+            if (now - awLoadedAt <= TTL_MS) {
+                note(
+                    "AniWorld-Index: aus Cache (${current.urls.size} Titel, " +
+                        "Alter=${(now - awLoadedAt) / 1000} s)"
+                )
+                return current
+            }
             if (now - awFailedAt <= FAIL_TTL_MS) return current
         }
         if (awCatalog == null && now - awFailedAt <= FAIL_TTL_MS) return emptyIndex()
@@ -244,6 +269,7 @@ internal object SeriesAnimeFilter {
         aniworld: List<Card>,
         trace: ((String) -> Unit)? = null
     ): List<Card> {
+        val searchStarted = System.currentTimeMillis()
         val st = stIndex()
         val aw = if (aniworld.isEmpty()) null else awIndex()
         val annotated = if (aw == null) aniworld else withContext(Dispatchers.Default) {
@@ -253,7 +279,15 @@ internal object SeriesAnimeFilter {
             }
         }
         val needle = titleKey(query)
-        if (needle.isEmpty() || st.entries.isEmpty()) return annotated
+        if (needle.isEmpty() || st.entries.isEmpty()) {
+            note(
+                "Anime-Suche ${TitleDiagnose.quoted(query)}: übersprungen " +
+                    "(Grund=${if (needle.isEmpty()) "leerer Suchbegriff" else "Serienstream-Index leer"}, " +
+                    "Dauer=${System.currentTimeMillis() - searchStarted} ms)",
+                trace
+            )
+            return annotated
+        }
         val stMatches = withContext(Dispatchers.Default) {
             st.entries
                 .filter { entry -> entry.keys.any { it.contains(needle) } }
@@ -262,17 +296,30 @@ internal object SeriesAnimeFilter {
         }
         note(
             "Anime-Suche ${TitleDiagnose.quoted(query)}: AniWorld=${aniworld.size}, " +
-                "Serienstream-Treffer=${stMatches.size}",
+                "Serienstream-Treffer=${stMatches.size}, Serienstream-Index=${st.urls.size}, " +
+                "IDs-Budget=$MAX_RESOLVER_CALLS, Zeitbudget=${resolverTotalTimeoutMs} ms",
             trace
         )
-        if (stMatches.isEmpty()) return annotated
+        if (stMatches.isEmpty()) {
+            note(
+                "Anime-Suche ${TitleDiagnose.quoted(query)}: fertig in " +
+                    "${System.currentTimeMillis() - searchStarted} ms, keine Serienstream-Treffer",
+                trace
+            )
+            return annotated
+        }
         val imdbBudget = AtomicInteger(MAX_IMDB_FETCH)
         val resolverBudget = AtomicInteger(MAX_RESOLVER_CALLS)
+        val metadataDeadline = System.currentTimeMillis() + resolverTotalTimeoutMs
+        val timeBudgetHit = AtomicBoolean(false)
         val out = ArrayList<Card>(annotated)
         val stOnly = ArrayList<CatalogEntry>()
         for (entry in stMatches) {
             val reason = if (aniworld.isNotEmpty()) {
-                duplicateReason(entry, aniworld, imdbBudget, resolverBudget, trace)
+                duplicateReason(
+                    entry, aniworld, imdbBudget, resolverBudget,
+                    metadataDeadline, timeBudgetHit, trace
+                )
             } else null
             if (reason != null) {
                 note(
@@ -290,10 +337,25 @@ internal object SeriesAnimeFilter {
             }
         }
         val posterBudget = AtomicInteger(MAX_POSTER_FETCH)
+        val posterStarted = System.currentTimeMillis()
+        if (stOnly.isNotEmpty()) {
+            note(
+                "Anime-Suche ${TitleDiagnose.quoted(query)}: Cover laden für " +
+                    "${stOnly.size} Serienstream-Titel Start (Zeitlimit=$posterTimeoutMs ms)",
+                trace
+            )
+        }
         val posters = coroutineScope {
             stOnly.map { entry ->
                 async { posterFor(entry.url, posterBudget) }
             }.awaitAll()
+        }
+        if (stOnly.isNotEmpty()) {
+            note(
+                "Anime-Suche ${TitleDiagnose.quoted(query)}: Cover fertig in " +
+                    "${System.currentTimeMillis() - posterStarted} ms",
+                trace
+            )
         }
         for ((index, entry) in stOnly.withIndex()) {
             out.add(
@@ -307,6 +369,12 @@ internal object SeriesAnimeFilter {
                 )
             )
         }
+        note(
+            "Anime-Suche ${TitleDiagnose.quoted(query)}: fertig in " +
+                "${System.currentTimeMillis() - searchStarted} ms, AniWorld=${aniworld.size}, " +
+                "Serienstream ergänzt=${stOnly.size}, entfernt=${stMatches.size - stOnly.size}",
+            trace
+        )
         return out
     }
 
@@ -319,7 +387,13 @@ internal object SeriesAnimeFilter {
         }
         if (budget.decrementAndGet() < 0) return null
         return try {
-            val details = Sources.byId(SourceId.SERIENSTREAM).details(url)
+            val details = withTimeoutOrNull(posterTimeoutMs.coerceAtLeast(1L)) {
+                Sources.byId(SourceId.SERIENSTREAM).details(url)
+            }
+            if (details == null) {
+                posterCache[url] = CachedPoster(null, System.currentTimeMillis())
+                return null
+            }
             saveDetails?.invoke(details)
             val poster = details.poster?.takeIf { it.isNotBlank() }
             posterCache[url] = CachedPoster(poster, System.currentTimeMillis())
@@ -344,6 +418,8 @@ internal object SeriesAnimeFilter {
         aniworld: List<Card>,
         imdbBudget: AtomicInteger,
         resolverBudget: AtomicInteger,
+        metadataDeadline: Long,
+        timeBudgetHit: AtomicBoolean,
         trace: ((String) -> Unit)?
     ): String? {
         for (card in aniworld) {
@@ -355,24 +431,56 @@ internal object SeriesAnimeFilter {
                 return "gleicher Alias wie AniWorld ${TitleDiagnose.quoted(card.title)}"
             }
         }
-        val stImdb = imdbFor(SourceId.SERIENSTREAM, stEntry.url, imdbBudget)
+        val stImdb = imdbFor(
+            SourceId.SERIENSTREAM, stEntry.url, "Serienstream", stEntry.title,
+            imdbBudget, metadataDeadline, timeBudgetHit, trace
+        )
         note("Prüfung ${TitleDiagnose.quoted(stEntry.title)}: Serienstream-IMDb=${stImdb ?: "keine"}", trace)
         if (stImdb != null) {
             var allCompared = true
+            var withImdb = 0
+            var withoutImdb = 0
             for (card in aniworld) {
-                val awImdb = imdbFor(SourceId.ANIWORLD, card.url, imdbBudget)
+                val awImdb = imdbFor(
+                    SourceId.ANIWORLD, card.url, "AniWorld", card.title,
+                    imdbBudget, metadataDeadline, timeBudgetHit, trace
+                )
                 if (awImdb == null) {
                     allCompared = false
+                    withoutImdb += 1
                     continue
                 }
+                withImdb += 1
                 if (awImdb == stImdb) {
                     return "gleiche IMDb-ID $stImdb wie AniWorld ${TitleDiagnose.quoted(card.title)}"
                 }
             }
-            if (allCompared) return null
+            if (allCompared) {
+                note(
+                    "Prüfung ${TitleDiagnose.quoted(stEntry.title)}: keine Übereinstimmung " +
+                        "(Name/Alias und IMDb gegen ${aniworld.size} AniWorld-Titel geprüft) -> behalten",
+                    trace
+                )
+                return null
+            }
+            note(
+                "Prüfung ${TitleDiagnose.quoted(stEntry.title)}: IMDb nicht entscheidend " +
+                    "(AniWorld mit IMDb=$withImdb, ohne IMDb=$withoutImdb) -> Metadaten-IDs prüfen",
+                trace
+            )
+        } else {
+            note(
+                "Prüfung ${TitleDiagnose.quoted(stEntry.title)}: " +
+                    "keine Serienstream-IMDb -> Metadaten-IDs prüfen",
+                trace
+            )
         }
-        // Names and IMDb did not decide: ask the full metadata resolver.
-        val stIds = resolveFor(SourceId.SERIENSTREAM, stEntry.url, stEntry.title, resolverBudget)
+        // Names and IMDb did not decide: ask the full metadata resolver, but only
+        // for a short, bounded time so the search can finish.
+        val stIds = resolveFor(
+            SourceId.SERIENSTREAM, stEntry.url, stEntry.title, "Serienstream", stEntry.title,
+            resolverBudget, metadataDeadline, timeBudgetHit, trace
+        )
         note(
             "Prüfung ${TitleDiagnose.quoted(stEntry.title)}: " +
                 "Serienstream-IDs=${TitleDiagnose.ids(stIds)}",
@@ -381,7 +489,10 @@ internal object SeriesAnimeFilter {
         if (stIds != null) {
             var allCompared = true
             for (card in aniworld) {
-                val awIds = resolveFor(SourceId.ANIWORLD, card.url, card.title, resolverBudget)
+                val awIds = resolveFor(
+                    SourceId.ANIWORLD, card.url, card.title, "AniWorld", stEntry.title,
+                    resolverBudget, metadataDeadline, timeBudgetHit, trace
+                )
                 if (awIds == null) {
                     allCompared = false
                     continue
@@ -390,8 +501,25 @@ internal object SeriesAnimeFilter {
                     return "gleiche Identität ($id) wie AniWorld ${TitleDiagnose.quoted(card.title)}"
                 }
             }
-            if (allCompared) return null
+            if (allCompared) {
+                note(
+                    "Prüfung ${TitleDiagnose.quoted(stEntry.title)}: keine Übereinstimmung " +
+                        "(Name/Alias, IMDb und IDs gegen ${aniworld.size} AniWorld-Titel geprüft) -> behalten",
+                    trace
+                )
+                return null
+            }
         }
+        val incomplete = when {
+            timeBudgetHit.get() -> "Zeitbudget erreicht"
+            resolverBudget.get() <= 0 -> "Aufrufbudget erschöpft"
+            else -> "nicht alle Titel hatten IDs"
+        }
+        note(
+            "Prüfung ${TitleDiagnose.quoted(stEntry.title)}: Metadaten-Prüfung unvollständig " +
+                "($incomplete) -> behalten",
+            trace
+        )
         return null
     }
 
@@ -414,7 +542,16 @@ internal object SeriesAnimeFilter {
         return null
     }
 
-    private suspend fun imdbFor(source: SourceId, url: String, budget: AtomicInteger): String? {
+    private suspend fun imdbFor(
+        source: SourceId,
+        url: String,
+        label: String,
+        title: String,
+        budget: AtomicInteger,
+        deadline: Long,
+        timeBudgetHit: AtomicBoolean,
+        trace: ((String) -> Unit)?
+    ): String? {
         val key = source.name + "|" + url
         val now = System.currentTimeMillis()
         imdbCache[key]?.let { cached ->
@@ -425,16 +562,45 @@ internal object SeriesAnimeFilter {
             imdbCache[key] = CachedImdb(id, now)
             return id
         }
+        val remaining = deadline - System.currentTimeMillis()
+        if (remaining <= 0L) {
+            timeBudgetHit.set(true)
+            return null
+        }
         if (budget.decrementAndGet() < 0) return null
+        val limit = minOf(IMDB_CALL_TIMEOUT_MS.coerceAtLeast(1L), remaining)
+        note(
+            "IMDb laden $label ${TitleDiagnose.quoted(title)}: Start (Zeitlimit=$limit ms)",
+            trace
+        )
         return try {
-            val details = Sources.byId(source).details(url)
+            val details = withTimeout(limit) { Sources.byId(source).details(url) }
             saveDetails?.invoke(details)
             val id = details.imdbId?.takeIf { MetadataMatcher.isValidImdb(it) }
             imdbCache[key] = CachedImdb(id, System.currentTimeMillis())
+            note(
+                "IMDb laden $label ${TitleDiagnose.quoted(title)}: " +
+                    "${id ?: "keine"} in ${System.currentTimeMillis() - now} ms",
+                trace
+            )
             id
+        } catch (t: TimeoutCancellationException) {
+            if (remaining <= limit) timeBudgetHit.set(true)
+            note(
+                "IMDb laden $label ${TitleDiagnose.quoted(title)}: nach " +
+                    "${System.currentTimeMillis() - now} ms abgebrochen (Zeitlimit=$limit ms)",
+                trace
+            )
+            imdbCache[key] = CachedImdb(null, System.currentTimeMillis())
+            null
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
+            note(
+                "IMDb laden $label ${TitleDiagnose.quoted(title)}: Fehler nach " +
+                    "${System.currentTimeMillis() - now} ms: ${t.javaClass.simpleName}: ${t.message.orEmpty()}",
+                trace
+            )
             imdbCache[key] = CachedImdb(null, System.currentTimeMillis())
             null
         }
@@ -444,7 +610,12 @@ internal object SeriesAnimeFilter {
         source: SourceId,
         url: String,
         title: String,
-        budget: AtomicInteger
+        label: String,
+        contextTitle: String,
+        budget: AtomicInteger,
+        deadline: Long,
+        timeBudgetHit: AtomicBoolean,
+        trace: ((String) -> Unit)?
     ): ExternalIds? {
         val key = source.name + "|" + url
         val now = System.currentTimeMillis()
@@ -453,14 +624,47 @@ internal object SeriesAnimeFilter {
             if (now - cached.at <= ttl) return cached.ids
         }
         val resolver = resolveIds ?: return null
+        val remaining = deadline - System.currentTimeMillis()
+        if (remaining <= 0L) {
+            timeBudgetHit.set(true)
+            return null
+        }
         if (budget.decrementAndGet() < 0) return null
+        val limit = minOf(resolverCallTimeoutMs.coerceAtLeast(1L), remaining)
+        note(
+            "Prüfung ${TitleDiagnose.quoted(contextTitle)}: $label ${TitleDiagnose.quoted(title)} -> " +
+                "Metadaten-IDs Start (Zeitlimit=$limit ms)",
+            trace
+        )
         return try {
-            val ids = resolver(Kind.ANIME, source, url, title)
+            val ids = withTimeout(limit) { resolver(Kind.ANIME, source, url, title) }
+            val elapsed = System.currentTimeMillis() - now
+            note(
+                "Prüfung ${TitleDiagnose.quoted(contextTitle)}: $label ${TitleDiagnose.quoted(title)} -> " +
+                    "IDs ${TitleDiagnose.ids(ids)} in $elapsed ms",
+                trace
+            )
             resolvedCache[key] = CachedIds(ids, System.currentTimeMillis())
             ids
+        } catch (t: TimeoutCancellationException) {
+            val elapsed = System.currentTimeMillis() - now
+            if (remaining <= limit) timeBudgetHit.set(true)
+            note(
+                "Prüfung ${TitleDiagnose.quoted(contextTitle)}: $label ${TitleDiagnose.quoted(title)} -> " +
+                    "nach $elapsed ms abgebrochen (Zeitlimit=$limit ms)",
+                trace
+            )
+            resolvedCache[key] = CachedIds(null, System.currentTimeMillis())
+            null
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
+            val elapsed = System.currentTimeMillis() - now
+            note(
+                "Prüfung ${TitleDiagnose.quoted(contextTitle)}: $label ${TitleDiagnose.quoted(title)} -> " +
+                    "Fehler nach $elapsed ms: ${t.javaClass.simpleName}: ${t.message.orEmpty()}",
+                trace
+            )
             resolvedCache[key] = CachedIds(null, System.currentTimeMillis())
             null
         }
@@ -474,6 +678,9 @@ internal object SeriesAnimeFilter {
         awCatalog = null
         awLoadedAt = 0L
         awFailedAt = 0L
+        posterTimeoutMs = POSTER_TIMEOUT_MS
+        resolverCallTimeoutMs = RESOLVER_CALL_TIMEOUT_MS
+        resolverTotalTimeoutMs = RESOLVER_TOTAL_TIMEOUT_MS
         imdbCache.clear()
         resolvedCache.clear()
         posterCache.clear()

@@ -8,7 +8,8 @@ import kotlinx.serialization.json.Json
 
 class MetadataStore(
     private val read: () -> String?,
-    private val write: (String) -> Unit
+    private val write: (String) -> Unit,
+    private val trace: (String) -> Unit = {}
 ) {
     @Serializable
     private data class StoreFile(
@@ -30,6 +31,7 @@ class MetadataStore(
         val file = runCatching { json.decodeFromString<StoreFile>(raw) }.getOrNull() ?: return
         for (r in file.records) records[r.key] = r
         for (r in file.reports) reportMap[r.record.key] = r
+        trace("Speicher: ${records.size} Datensätze geladen (Grenze $MAX_RECORDS)")
     }
 
     private fun save() {
@@ -75,9 +77,14 @@ class MetadataStore(
     fun put(record: TitleMetadata) {
         load()
         records[record.key] = record
+        var removed = 0
         while (records.size > MAX_RECORDS) {
             val oldest = records.entries.minByOrNull { it.value.checkedAt }?.key ?: break
             records.remove(oldest)
+            removed += 1
+        }
+        if (removed > 0) {
+            trace("Speicher: $removed alte Datensätze entfernt (Grenze $MAX_RECORDS)")
         }
         save()
     }

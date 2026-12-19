@@ -969,6 +969,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.45 (19.12.2026)
+
+- Suche: Der Anime-Abgleich mit Serienstream bleibt nicht mehr im Laden hängen. Metadaten- und IMDb-Abfragen für die Dublettenprüfung teilen sich jetzt ein Zeitbudget von 4 s (höchstens 3 s je Metadaten-Aufruf, 2,5 s je IMDb-Seite). Cover lädt die Suche höchstens 2 s. Läuft das Budget ab, behält die Suche den Serienstream-Titel vorerst und schreibt den Grund ins Protokoll.
+- Diagnose-Protokoll: Neue Zeilen „Netz“ zeigen Start, Ende, Dauer und Fehler jeder Anfrage (ohne Zugangsdaten; Tokens und fremde Stream-Pfade bleiben verborgen). Die Suche protokolliert Grund und Dauer des Starts, Abbrüche durch neue Suche oder Bereichswechsel, Quellabfragen und die Wiederherstellung nach Rückkehr aus Details. Der Anime-Filter zeigt Index-Cache, Budget, Zeitlimits, geprüfte IMDb- und Metadaten-IDs sowie den Grund für „behalten“. Metadaten- und Speicherprotokoll nennen Cache-Alter, Detailschritte, Anbieterdauer und entfernte alte Datensätze.
+
 ## Stand 0.9.44 (19.12.2026)
 
 - Diagnose-Protokoll weiter ausgebaut: Jede Zeile hat jetzt eine laufende Nummer für die genaue Reihenfolge. Beim Start werden Version, Gerät, Android und Bildschirm protokolliert. Die Zeilen „Details“ und „Folgen“ zeigen die ausgelesene IMDb-ID der Seite und die Metadaten-IDs.

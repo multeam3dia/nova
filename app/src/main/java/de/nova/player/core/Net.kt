@@ -59,12 +59,43 @@ object Net {
 
     private data class HttpResult(val url: String, val body: String)
 
+    /** Extra log lines for network requests: Start, Ende, Dauer und Fehler. */
+    @Volatile var onTrace: ((String) -> Unit)? = null
+
+    private fun trace(message: String) {
+        onTrace?.let { handler -> runCatching { handler(message) } }
+    }
+
+    private val safeTraceHosts = setOf(
+        "aniworld.to", "serienstream.to", "filmo.to",
+        "api.themoviedb.org", "api.mdblist.com",
+        "v3.sg.media-imdb.com", "api.graphql.imdb.com",
+        "raw.githubusercontent.com", "api.github.com"
+    )
+
+    /** Host and path for known data sites; other hosts only by name, so no stream token leaks. */
+    private fun traceLabel(request: Request): String {
+        val host = request.url.host
+        val path = if (host in safeTraceHosts || host.endsWith(".aniworld.to") ||
+            host.endsWith(".serienstream.to") || host.endsWith(".filmo.to")
+        ) request.url.encodedPath else ""
+        return "${request.method} $host$path"
+    }
+
     /** Runs one OkHttp call and cancels it when the coroutine is cancelled. */
     private suspend fun execute(request: Request): HttpResult = suspendCancellableCoroutine { cont ->
+        val label = traceLabel(request)
+        val startedNs = System.nanoTime()
+        fun elapsedMs(): Long = (System.nanoTime() - startedNs) / 1_000_000L
+        trace("$label: Start")
         val call = client.newCall(request)
-        cont.invokeOnCancellation { runCatching { call.cancel() } }
+        cont.invokeOnCancellation {
+            trace("$label: abgebrochen nach ${elapsedMs()} ms")
+            runCatching { call.cancel() }
+        }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
+                trace("$label: Fehler ${e.javaClass.simpleName}: ${e.message.orEmpty()} nach ${elapsedMs()} ms")
                 if (cont.isActive) cont.resumeWithException(e)
             }
 
@@ -72,13 +103,16 @@ object Net {
                 try {
                     response.use { resp ->
                         if (!resp.isSuccessful) {
+                            trace("$label: HTTP ${resp.code} nach ${elapsedMs()} ms")
                             if (cont.isActive) cont.resumeWithException(HttpError(resp.code, request.url.toString()))
                             return
                         }
                         val body = resp.body?.string().orEmpty()
+                        trace("$label: HTTP ${resp.code} nach ${elapsedMs()} ms")
                         if (cont.isActive) cont.resume(HttpResult(resp.request.url.toString(), body))
                     }
                 } catch (t: Throwable) {
+                    trace("$label: Fehler ${t.javaClass.simpleName}: ${t.message.orEmpty()} nach ${elapsedMs()} ms")
                     if (cont.isActive) cont.resumeWithException(t)
                 }
             }

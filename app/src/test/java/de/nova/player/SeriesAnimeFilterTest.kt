@@ -9,7 +9,9 @@ import de.nova.player.data.SearchLogic
 import de.nova.player.metadata.ExternalIds
 import de.nova.player.source.SerienstreamSource
 import de.nova.player.source.SeriesAnimeFilter
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -290,6 +292,8 @@ class SeriesAnimeFilterTest {
                 kind = Kind.ANIME
             )
         )
+        val messages = ArrayList<String>()
+        SeriesAnimeFilter.onTrace = { messages.add(it) }
         var resolverCalls = 0
         SeriesAnimeFilter.resolveIds = { _, _, url, _ ->
             resolverCalls += 1
@@ -302,6 +306,12 @@ class SeriesAnimeFilterTest {
         val same = SeriesAnimeFilter.mergeAnimeSearch("sorcery", aw)
         assertEquals(listOf("Jujutsu Kaisen"), same.map { it.title })
         assertTrue(resolverCalls >= 2)
+        assertTrue(
+            messages.any {
+                it.contains("Serienstream \"Sorcery Fight\" -> Metadaten-IDs Start")
+            }
+        )
+        assertTrue(messages.any { it.contains("AniWorld \"Jujutsu Kaisen\" -> IDs TVDB=12345") })
 
         SeriesAnimeFilter.clear()
         SeriesAnimeFilter.resolveIds = { _, _, url, _ ->
@@ -318,5 +328,82 @@ class SeriesAnimeFilterTest {
         )
         assertEquals(SourceId.SERIENSTREAM, different[1].source)
         assertEquals(Kind.ANIME, different[1].kind)
+    }
+
+    @Test
+    fun hangingMetadataLookupDoesNotBlockTheSearch() = runBlocking {
+        SeriesAnimeFilter.resolverCallTimeoutMs = 1_000L
+        SeriesAnimeFilter.resolverTotalTimeoutMs = 120L
+        val messages = ArrayList<String>()
+        SeriesAnimeFilter.onTrace = { messages.add(it) }
+        val aw = listOf(
+            Card(
+                title = "Jujutsu Kaisen",
+                url = "https://aniworld.to/anime/jujutsu-kaisen",
+                source = SourceId.ANIWORLD,
+                kind = Kind.ANIME
+            )
+        )
+        var calls = 0
+        SeriesAnimeFilter.resolveIds = { _, _, _, _ ->
+            calls += 1
+            delay(5_000)
+            null
+        }
+        val started = System.currentTimeMillis()
+        val hits = withTimeout(2_000) {
+            SeriesAnimeFilter.mergeAnimeSearch("sorcery", aw)
+        }
+        val elapsed = System.currentTimeMillis() - started
+        assertEquals(listOf("Jujutsu Kaisen", "Sorcery Fight"), hits.map { it.title })
+        assertEquals(1, calls)
+        assertTrue("Suche wartete ${elapsed} ms", elapsed < 1_000)
+        assertTrue(
+            messages.any {
+                it.contains("Metadaten-IDs Start") && it.contains("Zeitlimit=") &&
+                    !it.contains("Zeitlimit=1000 ms")
+            }
+        )
+        assertTrue(messages.any { it.contains("abgebrochen (Zeitlimit") })
+        assertTrue(messages.any { it.contains("Zeitbudget erreicht") })
+    }
+
+    @Test
+    fun hangingImdbDetailFetchDoesNotBlockTheSearch() = runBlocking {
+        SeriesAnimeFilter.posterTimeoutMs = 80L
+        SeriesAnimeFilter.resolverCallTimeoutMs = 1_000L
+        SeriesAnimeFilter.resolverTotalTimeoutMs = 120L
+        SeriesAnimeFilter.resolveIds = { _, _, _, _ -> null }
+        Net.transport = { url ->
+            if (url.contains("serienstream.to/serie/sorcery-fight")) {
+                delay(5_000)
+                detail(null)
+            } else page(url)
+        }
+        val messages = ArrayList<String>()
+        SeriesAnimeFilter.onTrace = { messages.add(it) }
+        val aw = listOf(
+            Card(
+                title = "Jujutsu Kaisen",
+                url = "https://aniworld.to/anime/jujutsu-kaisen",
+                source = SourceId.ANIWORLD,
+                kind = Kind.ANIME
+            )
+        )
+        val started = System.currentTimeMillis()
+        val hits = withTimeout(2_000) {
+            SeriesAnimeFilter.mergeAnimeSearch("sorcery", aw)
+        }
+        val elapsed = System.currentTimeMillis() - started
+        assertEquals(listOf("Jujutsu Kaisen", "Sorcery Fight"), hits.map { it.title })
+        assertTrue("Suche wartete ${elapsed} ms", elapsed < 1_000)
+        assertTrue(
+            messages.any {
+                it.contains("IMDb laden Serienstream \"Sorcery Fight\": Start") &&
+                    it.contains("Zeitlimit=")
+            }
+        )
+        assertTrue(messages.any { it.contains("IMDb laden Serienstream") && it.contains("abgebrochen (Zeitlimit") })
+        assertTrue(messages.any { it.contains("Zeitbudget erreicht") })
     }
 }

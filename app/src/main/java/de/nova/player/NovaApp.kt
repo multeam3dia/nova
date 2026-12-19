@@ -14,6 +14,7 @@ import de.nova.player.data.NewEpisodesChecker
 import de.nova.player.data.NewEpisodesStore
 import de.nova.player.data.SettingsStore
 import de.nova.player.data.StorageInfo
+import de.nova.player.data.TitleDiagnose
 import de.nova.player.data.isTelevision
 import de.nova.player.metadata.AnimeEpisodeMapStore
 import de.nova.player.metadata.AnimeEpisodeMapper
@@ -127,6 +128,7 @@ class NovaApp : Application() {
         super.onCreate()
         Diagnose.init(this)
         logStartInfo()
+        Net.onTrace = { Diagnose.log("Netz", it) }
         settings = SettingsStore(this)
         scope.launch {
             _lastUpdateResult.value = quietly { settings.updateLastResult() }.orEmpty()
@@ -228,7 +230,8 @@ class NovaApp : Application() {
                 cacheWriter.execute {
                     runCatching { metadataFile.writeText(text) }
                 }
-            }
+            },
+            trace = { Diagnose.log("Metadaten", it) }
         )
         // Saved IMDb IDs help the anime comparison without extra requests.
         SeriesAnimeFilter.cachedImdb = { url ->
@@ -268,17 +271,30 @@ class NovaApp : Application() {
             loadDetails = { kind, source, titleUrl ->
                 val cached = cache.savedDetails(titleUrl)
                 if (cached == null || (kind != Kind.MOVIE && cached.imdbId == null)) {
+                    val slug = TitleDiagnose.slug(titleUrl)
+                    val started = System.currentTimeMillis()
+                    Diagnose.log(
+                        "Metadaten",
+                        "Details laden (Netz) Titel-Slug=$slug, Quelle=$source: Start"
+                    )
                     try {
                         val fetched = Sources.byId(source).details(titleUrl)
                         val fresh = if (fetched.kind == kind) fetched else fetched.copy(kind = kind)
                         cache.putDetails(titleUrl, fresh)
+                        Diagnose.log(
+                            "Metadaten",
+                            "Details laden (Netz) Titel-Slug=$slug, Quelle=$source: fertig in " +
+                                "${System.currentTimeMillis() - started} ms, " +
+                                "Quell-IMDb=${fresh.imdbId ?: "keine"}"
+                        )
                         fresh
                     } catch (c: CancellationException) {
                         throw c
                     } catch (t: Throwable) {
                         Diagnose.record(
                             "Metadaten",
-                            "Details laden: Art=$kind, Quelle=$source",
+                            "Details laden (Netz) Titel-Slug=$slug, Art=$kind, Quelle=$source " +
+                                "nach ${System.currentTimeMillis() - started} ms",
                             t
                         )
                         cached
