@@ -247,6 +247,10 @@ fun LibraryScreen(
                                     ?: continueList.getOrNull(index - 1)?.key
                                 // Remove every episode of the title, so an older
                                 // episode does not come back as a new entry.
+                                // Finished episodes stay as watched history.
+                                library.hideProgress(
+                                    LibraryLogic.sameShowFinishedKeys(progress, entry)
+                                )
                                 library.removeProgress(LibraryLogic.sameShowKeys(progress, entry))
                             }
                         )

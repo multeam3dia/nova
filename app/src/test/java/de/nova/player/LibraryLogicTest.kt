@@ -25,13 +25,55 @@ class LibraryLogicTest {
         )
 
     @Test
-    fun skipsShortAndFinishedEntries() {
+    fun skipsShortEntriesWithoutEarlierProgress() {
         val map = mapOf(
             "a" to progress("a", 60_000, 1_440_000, 300),
-            "b" to progress("b", 5_000, 1_440_000, 200),
-            "c" to progress("c", 1_400_000, 1_440_000, 100)
+            "b" to progress("b", 5_000, 1_440_000, 200)
         )
         assertEquals(listOf("a"), LibraryLogic.started(map).map { it.key })
+    }
+
+    @Test
+    fun finishedSeriesStaysInContinue() {
+        val map = mapOf(
+            "a" to progress("a", 1_400_000, 1_440_000, 300),
+            "b" to progress("b", 5_000, 1_440_000, 200)
+        )
+        assertEquals(listOf("a"), LibraryLogic.started(map).map { it.key })
+    }
+
+    @Test
+    fun finishedMovieLeavesContinue() {
+        val movie = progress("m", 1_400_000, 1_440_000, 300).copy(kind = Kind.MOVIE.name)
+        assertTrue(LibraryLogic.started(mapOf("m" to movie)).isEmpty())
+    }
+
+    @Test
+    fun freshNextEpisodeAfterFinishedKeepsTheShow() {
+        fun episode(key: String, updatedAt: Long, positionMs: Long) = ProgressEntry(
+            key = key,
+            title = key,
+            showTitle = "Solo Leveling",
+            url = key,
+            source = "ANIWORLD",
+            kind = "ANIME",
+            positionMs = positionMs,
+            durationMs = 1_440_000,
+            updatedAt = updatedAt
+        )
+        val map = mapOf(
+            "e1" to episode("e1", 100, 1_400_000),
+            "e2" to episode("e2", 200, 3_000)
+        )
+        assertEquals(listOf("e2"), LibraryLogic.started(map).map { it.key })
+    }
+
+    @Test
+    fun manualAndHiddenEntriesDoNotShow() {
+        val manual = progress("manual", 1, 1, 300)
+        val hidden = progress("hidden", 600_000, 1_440_000, 200).copy(hidden = true)
+        assertTrue(LibraryLogic.started(mapOf("manual" to manual)).isEmpty())
+        assertTrue(LibraryLogic.started(mapOf("hidden" to hidden)).isEmpty())
     }
 
     @Test
@@ -90,7 +132,7 @@ class LibraryLogicTest {
     }
 
     @Test
-    fun finishedNewestEntryHidesOlderUnfinishedEpisode() {
+    fun finishedNewestEntryKeepsSeriesWithLastEpisode() {
         fun episode(key: String, updatedAt: Long, finished: Boolean) = ProgressEntry(
             key = key,
             title = key,
@@ -106,7 +148,12 @@ class LibraryLogicTest {
             "e1" to episode("e1", 100, false),
             "e2" to episode("e2", 200, true)
         )
-        assertTrue(LibraryLogic.started(map).isEmpty())
+        assertEquals(listOf("e2"), LibraryLogic.started(map).map { it.key })
+        assertEquals(
+            listOf("e2"),
+            LibraryLogic.sameShowFinishedKeys(map, map.getValue("e2"))
+        )
+        assertEquals(listOf("e1"), LibraryLogic.sameShowKeys(map, map.getValue("e2")))
     }
 
     @Test

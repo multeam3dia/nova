@@ -63,16 +63,21 @@ object WatchLogic {
     }
 
     /**
-     * The episode to continue: the newest unfinished entry with enough
-     * progress. An episode marked watched by hand never hides a real resume.
+     * The episode to continue: the newest unfinished entry. A fresh next
+     * episode counts when the title has enough progress somewhere, so a short
+     * start after a finished episode still offers "Weiterspielen". An episode
+     * marked watched by hand never hides a real resume.
      */
-    fun resumeEntry(details: Details, progress: Map<String, ProgressEntry>): ProgressEntry? =
-        entriesFor(details, progress)
-            .filter {
-                it.positionMs >= LibraryLogic.MIN_PROGRESS_MS && !it.finished &&
-                    !isManualWatch(it)
-            }
+    fun resumeEntry(details: Details, progress: Map<String, ProgressEntry>): ProgressEntry? {
+        val entries = entriesFor(details, progress).filter { !isManualWatch(it) }
+        val enoughProgress = entries.any {
+            it.positionMs >= LibraryLogic.MIN_PROGRESS_MS || it.finished
+        }
+        if (!enoughProgress) return null
+        return entries
+            .filter { it.positionMs > 0 && !it.finished }
             .maxByOrNull { it.updatedAt }
+    }
 
     /**
      * The season of the last played episode. A hand-marked episode counts only

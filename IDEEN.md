@@ -969,6 +969,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.51 (19.12.2026)
+
+- Suche: Der Suchverlauf zeigt zum Löschen jetzt eine Mülltonne wie in der Favoritenliste statt des Textes „Verlauf löschen“.
+- Weiterschauen: Serien und Anime bleiben auch nach einer fast fertigen oder fertigen Folge in der Liste. Eine frisch gestartete nächste Folge zählt ebenfalls. Fertige Filme bleiben draußen.
+- Weiterschauen: Ein fertiger Eintrag öffnet die Titelseite, statt die Folge neu zu starten. Entfernen blendet fertige Einträge aus und lässt die gesehene Historie stehen. Die Detailseite bietet „Weiterspielen“ auch für eine frisch gestartete Folge an.
+
 ## Stand 0.9.50 (19.12.2026)
 
 - Suche: Ein Antippen des Suchfelds öffnet den Suchverlauf wieder, auch wenn das Feld den Fokus behalten hat (z. B. auf dem Handy beim Öffnen der Tastatur).

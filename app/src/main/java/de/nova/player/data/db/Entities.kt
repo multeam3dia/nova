@@ -21,7 +21,8 @@ data class ProgressEntity(
     val number: Int,
     val positionMs: Long,
     val durationMs: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    @ColumnInfo(defaultValue = "0") val hidden: Boolean = false
 )
 
 @Entity(tableName = "watchlist", primaryKeys = ["profile", "url"])

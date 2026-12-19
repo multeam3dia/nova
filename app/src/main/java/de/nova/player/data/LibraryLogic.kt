@@ -25,15 +25,29 @@ object LibraryLogic {
     const val EPISODE_BLOCK_THRESHOLD = 30
 
     /**
-     * Every started title, newest first. A series or film appears only once,
-     * with its newest episode or progress entry.
+     * Every started title, newest first. A series or anime stays in the list
+     * when its newest episode is finished or when the next episode was only
+     * started briefly: the user will likely continue it soon. Finished films
+     * leave the list. A manual "watched" mark and an entry hidden in
+     * "Weiterschauen" do not count. A title appears only once, with its newest
+     * played episode.
      */
     fun started(progress: Map<String, ProgressEntry>): List<ProgressEntry> =
         progress.values
-            .filter { it.positionMs >= MIN_PROGRESS_MS }
+            .filter { !WatchLogic.isManualWatch(it) && !it.hidden }
+            .groupBy { showKey(it) }
+            .values
+            .mapNotNull { entries -> continueEntry(entries) }
             .sortedByDescending { it.updatedAt }
-            .distinctBy { showKey(it) }
-            .filter { !it.finished }
+
+    private fun continueEntry(entries: List<ProgressEntry>): ProgressEntry? {
+        val newest = entries.maxByOrNull { it.updatedAt } ?: return null
+        if (newest.positionMs <= 0) return null
+        val enoughProgress = entries.any { it.positionMs >= MIN_PROGRESS_MS || it.finished }
+        if (!enoughProgress) return null
+        if (newest.finished && LibraryStore.kindOf(newest.kind) == Kind.MOVIE) return null
+        return newest
+    }
 
     /**
      * Unfinished progress keys of the same title as [entry]. Removing them
@@ -43,6 +57,21 @@ object LibraryLogic {
         val key = showKey(entry)
         return progress.values
             .filter { !it.finished && showKey(it) == key }
+            .map { it.key }
+    }
+
+    /**
+     * Finished progress keys of the same title as [entry]. They are hidden when
+     * the user removes the title from "Weiterschauen", so the watched history
+     * stays.
+     */
+    fun sameShowFinishedKeys(
+        progress: Map<String, ProgressEntry>,
+        entry: ProgressEntry
+    ): List<String> {
+        val key = showKey(entry)
+        return progress.values
+            .filter { it.finished && !WatchLogic.isManualWatch(it) && showKey(it) == key }
             .map { it.key }
     }
 

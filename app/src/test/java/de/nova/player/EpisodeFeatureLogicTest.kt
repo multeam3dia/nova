@@ -179,6 +179,15 @@ class EpisodeFeatureLogicTest {
     }
 
     @Test
+    fun freshNextEpisodeAfterFinishedIsResumed() {
+        val d = details()
+        val finished = progress("ep1", 100, positionMs = 1_440_000)
+        val fresh = progress("ep2", 200, positionMs = 3_000).copy(number = 2)
+        val map = mapOf("ep1" to finished, "ep2" to fresh)
+        assertEquals("ep2", WatchLogic.resumeEntry(d, map)?.key)
+    }
+
+    @Test
     fun manualWatchedOldEpisodeDoesNotHideResume() {
         val d = details()
         val watching = progress("ep25", 100, season = 2)

@@ -35,7 +35,9 @@ data class ProgressEntry(
     val number: Int = 0,
     val positionMs: Long = 0,
     val durationMs: Long = 0,
-    val updatedAt: Long = 0
+    val updatedAt: Long = 0,
+    /** True when the user removed the title from "Weiterschauen". */
+    val hidden: Boolean = false
 ) {
     val finished: Boolean get() = durationMs > 0 && positionMs > durationMs * 0.94
     val percent: Float
@@ -83,7 +85,8 @@ private fun ProgressEntry.toEntity(profile: String) = ProgressEntity(
     number = number,
     positionMs = positionMs,
     durationMs = durationMs,
-    updatedAt = updatedAt
+    updatedAt = updatedAt,
+    hidden = hidden
 )
 
 private fun ProgressEntity.toDomain() = ProgressEntry(
@@ -98,7 +101,8 @@ private fun ProgressEntity.toDomain() = ProgressEntry(
     number = number,
     positionMs = positionMs,
     durationMs = durationMs,
-    updatedAt = updatedAt
+    updatedAt = updatedAt,
+    hidden = hidden
 )
 
 private fun WatchEntry.toEntity(profile: String) = WatchEntity(
@@ -260,6 +264,20 @@ class LibraryStore(
         if (unique.isEmpty()) return
         _progress.value = _progress.value - unique.toSet()
         scope.launch { progressLock.withLock { dao.deleteProgress(profile, unique) } }
+    }
+
+    /**
+     * Hides finished entries from "Weiterschauen" and keeps the watched
+     * history. Playing an entry again writes a new, visible progress entry.
+     */
+    fun hideProgress(keys: Collection<String>) {
+        val unique = keys.distinct().filter { _progress.value[it]?.hidden == false }
+        if (unique.isEmpty()) return
+        val wanted = unique.toSet()
+        _progress.value = _progress.value.mapValues { (key, entry) ->
+            if (key in wanted) entry.copy(hidden = true) else entry
+        }
+        scope.launch { progressLock.withLock { dao.hideProgress(profile, unique) } }
     }
 
     fun isWatched(url: String): Boolean = _watchlist.value.containsKey(url)

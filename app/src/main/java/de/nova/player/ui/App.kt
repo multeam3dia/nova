@@ -48,6 +48,7 @@ import de.nova.player.data.LibraryStore
 import de.nova.player.data.NewEpisodeInfo
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.Settings
+import de.nova.player.source.Sources
 import de.nova.player.update.UpdatePolicy
 import kotlinx.coroutines.delay
 
@@ -243,7 +244,7 @@ private fun AppNavHost(
                 onOpen = { card ->
                     nav.navigate(detailRoute(card.url, card.kind.name, card.poster, card.source.name))
                 },
-                onPlayEpisode = { entry -> nav.navigate(playerRouteFrom(entry)) }
+                onPlayEpisode = { entry -> nav.navigate(continueRoute(entry)) }
             )
         }
         composable(LIBRARY) {
@@ -253,7 +254,7 @@ private fun AppNavHost(
                 onOpenTitle = { url, kind, source ->
                     nav.navigate(detailRoute(url, kind.name, source = source.name))
                 },
-                onPlayEpisode = { entry -> nav.navigate(playerRouteFrom(entry)) }
+                onPlayEpisode = { entry -> nav.navigate(continueRoute(entry)) }
             )
         }
         composable(SETTINGS) {
@@ -337,6 +338,23 @@ private suspend fun checkQuietly(block: suspend () -> Unit) {
     } catch (_: Throwable) {
     }
 }
+
+/**
+ * A finished episode has nothing to resume in the player. Its "Weiterschauen"
+ * card opens the title page, where the next episode can be picked.
+ */
+private fun continueRoute(entry: ProgressEntry): String =
+    if (entry.finished) {
+        val source = Sources.byId(LibraryStore.sourceOf(entry.source))
+        detailRoute(
+            url = source.titleUrl(entry.url),
+            kind = LibraryStore.kindOf(entry.kind).name,
+            poster = entry.poster,
+            source = entry.source
+        )
+    } else {
+        playerRouteFrom(entry)
+    }
 
 private fun playerRouteFrom(entry: ProgressEntry): String = playerRoute(
     url = entry.url,
