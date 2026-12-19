@@ -596,9 +596,10 @@ internal object SeriesAnimeFilter {
     }
 
     /**
-     * Checks the AniWorld search hits. A single match with the same year (or
-     * both without a year) removes the SerienStream title at once. Several
-     * hits or a different/missing year must pass the IMDb comparison.
+     * Checks the AniWorld search hits. A single match with an identical main
+     * title and the same year (or both without a year) removes the
+     * SerienStream title at once. Several hits, a different/missing year or a
+     * match through an alias with another main title must pass IMDb.
      */
     private fun searchCardPlan(
         stEntry: CatalogEntry,
@@ -616,12 +617,18 @@ internal object SeriesAnimeFilter {
             val card = matched[0]
             val stYear = titleYear(stEntry.title)
             val awYear = titleYear(card.title)
-            if (stYear == awYear) {
+            val sameMainTitle = titleKey(card.title) == titleKey(stEntry.title)
+            if (sameMainTitle && stYear == awYear) {
                 return IndexPlan.Final(MatchOutcome.Duplicate(searchCardReason(stEntry, card)))
             }
-            val label = "gleicher Name/Alias wie AniWorld-Suchergebnis " +
-                "(AniWorld ${TitleDiagnose.quoted(card.title)}, " +
-                "Jahr Serienstream=${stYear ?: "ohne"}, AniWorld=${awYear ?: "ohne"})"
+            val label = if (sameMainTitle) {
+                "gleicher Name/Alias wie AniWorld-Suchergebnis " +
+                    "(AniWorld ${TitleDiagnose.quoted(card.title)}, " +
+                    "Jahr Serienstream=${stYear ?: "ohne"}, AniWorld=${awYear ?: "ohne"})"
+            } else {
+                "gleicher Name/Alias wie AniWorld-Suchergebnis " +
+                    "(AniWorld ${TitleDiagnose.quoted(card.title)}, Haupttitel unterschiedlich)"
+            }
             return IndexPlan.Confirm(candidates, label, false)
         }
         return IndexPlan.Confirm(
@@ -653,9 +660,10 @@ internal object SeriesAnimeFilter {
     }
 
     /**
-     * First look at the AniWorld index. A single clear name match is enough to
-     * replace. Several hits, or a year that differs between the two titles,
-     * need the IMDb comparison so remakes are not swapped by mistake.
+     * First look at the AniWorld index. Only an identical main title is enough
+     * to replace without further checks. Several hits, a year that differs or
+     * an alias match with another main title need the IMDb comparison, so
+     * remakes and other parts of a franchise are not swapped by mistake.
      */
     private fun exactPlan(stEntry: CatalogEntry, aw: CatalogIndex, awUrls: Set<String>): IndexPlan {
         val exact = exactCandidates(stEntry, aw)
@@ -680,6 +688,13 @@ internal object SeriesAnimeFilter {
             val label = "gleicher Name/Alias im AniWorld-Index " +
                 "(AniWorld ${TitleDiagnose.quoted(chosen.title)}, " +
                 "Jahr Serienstream=${stYear ?: "ohne"}, AniWorld=${awYear ?: "ohne"})"
+            return IndexPlan.Confirm(ranked, label, false)
+        }
+        if (titleKey(chosen.title) != titleKey(stEntry.title)) {
+            // Aliases can list other parts of a franchise or a remake. Only an
+            // identical main title replaces without an IMDb check.
+            val label = "gleicher Name/Alias im AniWorld-Index " +
+                "(AniWorld ${TitleDiagnose.quoted(chosen.title)}, Haupttitel unterschiedlich)"
             return IndexPlan.Confirm(ranked, label, false)
         }
         val reason = exactReason(stEntry, chosen)

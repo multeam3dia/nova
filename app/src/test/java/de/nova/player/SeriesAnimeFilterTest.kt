@@ -74,6 +74,9 @@ class SeriesAnimeFilterTest {
               <li class="series-item" data-search="garouden: the way of the lone wolf garouden the way of the lone wolf | garouden: wie hungrige wölfe"><a href="/serie/garouden-the-way-of-the-lone-wolf">Garouden: The Way of the Lone Wolf</a></li>
               <li class="series-item" data-search="cat's eye - ein supertrio cat's eye ein supertrio | kyattsu ai"><a href="/serie/cats-eye-ein-supertrio">Cat's Eye - Ein Supertrio</a></li>
               <li class="series-item" data-search="ein supertrio cat's eye, ein supertrio"><a href="/serie/ein-supertrio">Ein Supertrio</a></li>
+              <li class="series-item" data-search=".hack//legend of the twilight .hack//tasogare no udewa densetsu, hack legend of the twilight"><a href="/serie/hack-legend-of-the-twilight">.hack//Legend of the Twilight</a></li>
+              <li class="series-item" data-search="owarimonogatari monogatari"><a href="/serie/owarimonogatari">Owarimonogatari</a></li>
+              <li class="series-item" data-search="beyblade: shogun steel beyblade shogun steel"><a href="/serie/beyblade-shogun-steel">Beyblade: Shogun Steel</a></li>
               <li class="series-item" data-search="some title some title"><a href="/serie/some-title">Some Title</a></li>
               <li class="series-item" data-search="some other some other"><a href="/serie/some-other">Some Other</a></li>
             </ul>
@@ -106,6 +109,18 @@ class SeriesAnimeFilterTest {
           </li>
           <li class="series-item" data-search="cat's eye (2025) kyattsu ai, cat's eye remake, cat s eye 2025">
             <a href="/anime/cats-eye-2025">Cat's Eye (2025)</a>
+          </li>
+          <li class="series-item" data-search=".hack//sign dot hack, .hack//tasogare no udewa densetsu, .hack//legend of the twilight">
+            <a href="/anime/hacksign">.hack//SIGN</a>
+          </li>
+          <li class="series-item" data-search="monogatari owarimonogatari">
+            <a href="/anime/monogatari">Monogatari</a>
+          </li>
+          <li class="series-item" data-search="beyblade: metal fusion beyblade: shogun steel">
+            <a href="/anime/beyblade-metal-fusion">Beyblade: Metal Fusion</a>
+          </li>
+          <li class="series-item" data-search="ayaka ayaka">
+            <a href="/anime/ayaka">AYAKA</a>
           </li>
         </ul>
     """.trimIndent()
@@ -168,6 +183,13 @@ class SeriesAnimeFilterTest {
         url.contains("serienstream.to/serie/garouden-the-way-of-the-lone-wolf") -> detail("tt3333333")
         url.contains("serienstream.to/serie/cats-eye-ein-supertrio") -> detail("tt34710525")
         url.contains("serienstream.to/serie/ein-supertrio") -> detail("tt0131160")
+        url.contains("serienstream.to/serie/hack-legend-of-the-twilight") -> detail("tt0419299")
+        url.contains("serienstream.to/serie/owarimonogatari") -> detail("tt5274556")
+        url.contains("serienstream.to/serie/beyblade-shogun-steel") -> detail("tt3021606")
+        url.contains("aniworld.to/anime/hacksign") -> detail("tt0361140")
+        url.contains("aniworld.to/anime/monogatari") -> detail("tt1480925")
+        url.contains("aniworld.to/anime/beyblade-metal-fusion") -> detail("tt1674928")
+        url.contains("aniworld.to/anime/ayaka") -> "<html><body><h1>AYAKA</h1></body></html>"
         url.contains("serienstream.to/serie/30-sai-made-doutei") ->
             """<html><body><h1>30-sai made Doutei</h1>
                <img data-src="https://x/media/images/channel/st-cover.jpg"></body></html>"""
@@ -425,7 +447,7 @@ class SeriesAnimeFilterTest {
     }
 
     @Test
-    fun exactAliasIndexMatchReplacesWithoutImdbFetch() = runBlocking {
+    fun aliasIndexMatchWithSameImdbReplacesSerienstreamTitle() = runBlocking {
         val messages = ArrayList<String>()
         val hits = SearchLogic.one(Kind.ANIME, "aishang", messages::add)
         val ranked = SearchLogic.relevance(hits, "aishang")
@@ -434,10 +456,83 @@ class SeriesAnimeFilterTest {
         assertTrue(
             messages.any {
                 it.contains("durch AniWorld-Titel") && it.contains("The Girl Downstairs") &&
-                    it.contains("gleicher Name/Alias im AniWorld-Index")
+                    it.contains("Haupttitel unterschiedlich") && it.contains("IMDb-ID tt9999999")
+            }
+        )
+    }
+
+    @Test
+    fun sameMainTitleReplacesWithoutImdbFetch() = runBlocking {
+        val messages = ArrayList<String>()
+        val hits = SearchLogic.one(Kind.ANIME, "ayaka", messages::add)
+        val ranked = SearchLogic.relevance(hits, "ayaka")
+        val card = ranked.single { it.title == "AYAKA" }
+        assertEquals(SourceId.ANIWORLD, card.source)
+        assertTrue(
+            messages.any {
+                it.contains("durch AniWorld-Titel") && it.contains("AYAKA") &&
+                    it.contains("gleicher Name wie AniWorld-Index")
             }
         )
         assertTrue(messages.none { it.contains("IMDb laden") })
+    }
+
+    @Test
+    fun franchiseAliasFromAnotherWorkKeepsSerienstreamTitle() = runBlocking {
+        Net.transport = { url ->
+            if (url.contains("aniworld.to/suche") && url.contains("term=hack")) {
+                "<a href=\"/anime/hacksign\"><img alt=\".hack//SIGN\" src=\"https://x/hack.jpg\"></a>"
+            } else {
+                page(url)
+            }
+        }
+        val messages = ArrayList<String>()
+        val hits = SearchLogic.one(Kind.ANIME, "hack legend", messages::add)
+        val ranked = SearchLogic.relevance(hits, "hack legend")
+        assertTrue(
+            ranked.any {
+                it.title == ".hack//Legend of the Twilight" && it.source == SourceId.SERIENSTREAM
+            }
+        )
+        assertTrue(
+            messages.any {
+                it.contains("Prüfung \".hack//Legend of the Twilight\"") &&
+                    it.contains("andere IMDb") && it.contains("tt0361140")
+            }
+        )
+        assertTrue(
+            messages.none {
+                it.contains(".hack//Legend of the Twilight") && it.contains("zu AniWorld entfernt")
+            }
+        )
+    }
+
+    @Test
+    fun sequelAliasesDoNotReplaceSerienstreamTitle() = runBlocking {
+        val monoMessages = ArrayList<String>()
+        val mono = SearchLogic.one(Kind.ANIME, "owari", monoMessages::add)
+        assertTrue(
+            mono.any { it.title == "Owarimonogatari" && it.source == SourceId.SERIENSTREAM }
+        )
+        assertFalse(mono.any { it.title == "Monogatari" })
+        assertTrue(
+            monoMessages.any {
+                it.contains("Prüfung \"Owarimonogatari\"") && it.contains("andere IMDb")
+            }
+        )
+        val beyMessages = ArrayList<String>()
+        val bey = SearchLogic.one(Kind.ANIME, "shogun", beyMessages::add)
+        assertTrue(
+            bey.any {
+                it.title == "Beyblade: Shogun Steel" && it.source == SourceId.SERIENSTREAM
+            }
+        )
+        assertFalse(bey.any { it.title == "Beyblade: Metal Fusion" })
+        assertTrue(
+            beyMessages.any {
+                it.contains("Prüfung \"Beyblade: Shogun Steel\"") && it.contains("andere IMDb")
+            }
+        )
     }
 
     @Test

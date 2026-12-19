@@ -969,6 +969,10 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.47 (19.12.2026)
+
+- Anime-Suche: Alias-Treffer, bei denen der AniWorld-Haupttitel anders heißt als der Serienstream-Titel, werden jetzt nur bei gleicher IMDb-ID ersetzt. Die Prüfung der echten Kataloge fand 38 Paare mit abweichender IMDb-ID (z. B. „.hack//Legend of the Twilight“ → „.hack//SIGN“, „Beyblade: Shogun Steel“ → „Beyblade: Metal Fusion“, „Owarimonogatari“ → „Monogatari“) und 160 Paare ohne IMDb auf der AniWorld-Seite. Solche Titel bleiben als Serienstream-Titel; bei fehlender IMDb stehen sie als zweifelhaft im Protokoll. Nur gleiche Haupttitel ersetzen weiter ohne IMDb-Abfrage.
+
 ## Stand 0.9.46 (19.12.2026)
 
 - Anime-Suche: Serienstream-Titel, die im AniWorld-Index unter gleichem Namen oder Alias stehen, werden jetzt durch den AniWorld-Titel ersetzt. Das gilt auch, wenn die AniWorld-Suche den Titel nicht findet (z. B. „Shangri-La Frontier“ bei „ige“). Der Suchbegriff-Alias des Serienstream-Titels wandert mit, damit der Treffer sichtbar bleibt. Titel mit gleichem Haupttitel vor „:“ oder „ - “, mehrere Index-Treffer oder abweichende/fehlende Jahresangaben (z. B. Remakes) werden nur bei gleicher IMDb-ID ersetzt; sonst bleibt der Serienstream-Titel. Index-Treffer werden vor dem breiten IMDb-Abgleich geprüft, damit dieser das Zeitbudget nicht vorher aufbraucht.
