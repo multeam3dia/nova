@@ -10,8 +10,8 @@ class SkipRepository(
 ) {
     suspend fun load(query: SkipQuery): SkipResult {
         val key = SkipStore.key(query)
-        val cached = store.get(key, now())
-        if (cached != null) return SkipResult(cached, null, true)
+        val cached = store.getCached(key, now())
+        if (cached != null) return SkipResult(cached.stamps, cached.source, true)
 
         var hadError = false
         for (provider in providers) {
@@ -27,7 +27,7 @@ class SkipRepository(
             }
             if (stamps.isNotEmpty()) {
                 val sorted = stamps.sortedBy { it.startMs }
-                store.put(key, sorted, now())
+                store.put(key, sorted, now(), provider.name)
                 return SkipResult(sorted, provider.name, false)
             }
         }

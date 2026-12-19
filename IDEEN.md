@@ -957,6 +957,10 @@ Umschalten des Layouts an.
 
 - Anime: Folgen von AniWorld und von Serienstream-Anime werden jetzt auf die MAL-Folgenstruktur abgebildet. Die App zählt die Folgen der früheren Staffeln zusammen und nutzt die MAL-Zuordnungsregeln für Anime, deren spätere Staffeln einen eigenen MAL-Eintrag haben. Die Zuordnung wird gespeichert und beim Skip-Feature für AniSkip verwendet. Alte Skip-Cache-Einträge werden einmal verworfen.
 
+## Stand 0.9.38 (18.12.2026)
+
+- Diagnose: Unter „Diagnose“ steht jetzt pro Folge eine Zeile „Skip“ mit der aufgelösten MAL-ID, dem zugeordneten MAL-Eintrag und der Folge sowie dem Dienst, der die Skip-Zeiten geliefert hat (auch aus dem Cache oder „keine“).
+
 ## Weitere eigene Ideen (17.12.2026)
 
 72. **Update im Hintergrund vorladen**

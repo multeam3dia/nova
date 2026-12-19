@@ -107,6 +107,7 @@ import de.nova.player.player.SkipController
 import de.nova.player.player.SkipSeek
 import de.nova.player.player.SkipSettings
 import de.nova.player.player.SkipUiState
+import de.nova.player.skip.SkipDiagnose
 import de.nova.player.skip.SkipQuery
 import de.nova.player.skip.SkipStamp
 import de.nova.player.skip.SkipType
@@ -353,9 +354,12 @@ fun PlayerScreen(
     LaunchedEffect(now.url, playbackStarted, durationMs > 0) {
         if (!playbackStarted || durationMs <= 0L) return@LaunchedEffect
         val knownDuration = durationMs
+        var diagMalId: Int? = null
+        var diagMapped: de.nova.player.metadata.MappedMalEpisode? = null
         skipStamps = try {
             withTimeoutOrNull(20_000) {
                 val meta = app.resolveMetadata(kind, now.url, showTitle, source.id)
+                diagMalId = meta?.ids?.mal
                 val titleUrl = source.titleUrl(now.url)
                 val mapped = app.mapMalEpisode(
                     kind = kind,
@@ -366,6 +370,7 @@ fun PlayerScreen(
                     malId = meta?.ids?.mal,
                     titleUrl = titleUrl
                 )
+                diagMapped = mapped
                 val query = SkipQuery(
                     titleKey = titleUrl,
                     title = meta?.title ?: showTitle,
@@ -381,8 +386,13 @@ fun PlayerScreen(
                     malId = mapped?.malId ?: meta?.ids?.mal,
                     malEpisode = mapped?.episode
                 )
-                app.skipRepository.load(query).stamps
-            } ?: emptyList()
+                val result = app.skipRepository.load(query)
+                Diagnose.log("Skip", SkipDiagnose.line(meta?.ids?.mal, mapped, result))
+                result.stamps
+            } ?: run {
+                Diagnose.log("Skip", SkipDiagnose.timeoutLine(diagMalId, diagMapped))
+                emptyList()
+            }
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {

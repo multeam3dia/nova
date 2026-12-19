@@ -11,8 +11,11 @@ class SkipStore(
     private data class Entry(
         val key: String,
         val stamps: List<SkipStamp>,
-        val fetchedAt: Long
+        val fetchedAt: Long,
+        val source: String? = null
     )
+
+    data class Cached(val stamps: List<SkipStamp>, val source: String?)
 
     @Serializable
     private data class StorageFile(
@@ -37,17 +40,19 @@ class SkipStore(
         write(json.encodeToString(StorageFile.serializer(), StorageFile(entries = entries.values.toList())))
     }
 
-    fun get(key: String, now: Long): List<SkipStamp>? {
+    fun get(key: String, now: Long): List<SkipStamp>? = getCached(key, now)?.stamps
+
+    fun getCached(key: String, now: Long): Cached? {
         load()
         val entry = entries[key] ?: return null
         val ttl = if (entry.stamps.isEmpty()) EMPTY_TTL_MS else NON_EMPTY_TTL_MS
         val age = now - entry.fetchedAt
-        return if (age in 0..ttl) entry.stamps else null
+        return if (age in 0..ttl) Cached(entry.stamps, entry.source) else null
     }
 
-    fun put(key: String, stamps: List<SkipStamp>, now: Long) {
+    fun put(key: String, stamps: List<SkipStamp>, now: Long, source: String? = null) {
         load()
-        entries[key] = Entry(key, stamps, now)
+        entries[key] = Entry(key, stamps, now, source)
         while (entries.size > MAX_RECORDS) {
             val oldest = entries.entries.minByOrNull { it.value.fetchedAt }?.key ?: break
             entries.remove(oldest)
@@ -56,7 +61,7 @@ class SkipStore(
     }
 
     companion object {
-        private const val FORMAT = 2
+        private const val FORMAT = 3
         const val NON_EMPTY_TTL_MS = 7L * 24 * 60 * 60 * 1000
         const val EMPTY_TTL_MS = 6L * 60 * 60 * 1000
         const val MAX_RECORDS = 500
