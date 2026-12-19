@@ -271,6 +271,7 @@ private fun AppNavHost(
                 library = library,
                 settingsStore = app.settings,
                 cache = app.cache,
+                metadata = app.metadata,
                 posterFallback = entry.arguments?.getString("poster")?.takeIf { it.isNotBlank() },
                 onSeen = onSeenTitle,
                 onBack = { nav.popBackStack() },

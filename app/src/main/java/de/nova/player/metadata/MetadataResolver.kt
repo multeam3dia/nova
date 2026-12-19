@@ -1,6 +1,7 @@
 package de.nova.player.metadata
 
 import de.nova.player.core.Kind
+import de.nova.player.data.TitleDiagnose
 import kotlinx.coroutines.CancellationException
 
 class MetadataResolver(
@@ -11,11 +12,16 @@ class MetadataResolver(
     private val tmdb: MetadataProvider? = null,
     private val now: () -> Long = System::currentTimeMillis,
     private val onError: (Throwable) -> Unit = {},
-    private val episodeCount: (String) -> Int? = { null }
+    private val episodeCount: (String) -> Int? = { null },
+    private val trace: (String) -> Unit = {}
 ) {
     suspend fun resolve(query: MetadataQuery, force: Boolean = false): TitleMetadata {
         val ts = now()
         corrections.get(query.key)?.let { correction ->
+            trace(
+                "Korrektur: IDs ${TitleDiagnose.ids(correction.ids)}, " +
+                    "Notiz=${correction.note ?: "-"}"
+            )
             val record = TitleMetadata(
                 key = query.key,
                 title = query.title,
@@ -36,6 +42,10 @@ class MetadataResolver(
         val existing = store.get(query.key)
         if (!force && !MetadataPolicy.isDue(existing, ts, mdb != null)) {
             val cached = existing!!
+            trace(
+                "Cache: Status=${cached.status.name}, Herkunft=${cached.origin.name}, " +
+                    "IDs ${TitleDiagnose.ids(cached.ids)}"
+            )
             // A saved anime record can miss the MAL ID or TVDB ID until the
             // daily retry. One cheap ID lookup fills them in right now for the
             // skip mapping.
@@ -53,6 +63,12 @@ class MetadataResolver(
                         onError(t)
                         null
                     }
+                    trace(
+                        "Anime-IDs ergänzen per IMDb=$imdbId: " +
+                            (if (hit != null) "Treffer ${TitleDiagnose.ids(hit.ids)}" else "kein Treffer") +
+                            " (MAL=${cached.ids.mal ?: "fehlt"}, TMDB=${cached.ids.tmdb ?: "fehlt"}, " +
+                            "TVDB=${cached.ids.tvdb ?: "fehlt"})"
+                    )
                     if (hit != null) {
                         val updated = cached.copy(
                             ids = cached.ids.copy(
@@ -87,9 +103,11 @@ class MetadataResolver(
                 try {
                     tmdbHits = tmdb.search(query.title, query.year, query.kind)
                     tmdbOk = true
+                    trace("Anbieter TMDB: ${tmdbHits.size} Treffer")
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
+                    trace("Anbieter TMDB: Fehler ${t.javaClass.simpleName}: ${t.message.orEmpty()}")
                     onError(t)
                 }
             }
@@ -98,9 +116,11 @@ class MetadataResolver(
                     mdbHits = mdb.search(query.title, query.year, query.kind)
                     mdbOk = true
                     mdbSearchOk = true
+                    trace("Anbieter MDBList: ${mdbHits.size} Treffer")
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
+                    trace("Anbieter MDBList: Fehler ${t.javaClass.simpleName}: ${t.message.orEmpty()}")
                     onError(t)
                 }
             }
@@ -117,9 +137,11 @@ class MetadataResolver(
                 try {
                     candidates = imdb.search(query.title, query.year, query.kind)
                     origin = MetadataOrigin.IMDB
+                    trace("Anbieter IMDb: ${candidates.size} Treffer")
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
+                    trace("Anbieter IMDb: Fehler ${t.javaClass.simpleName}: ${t.message.orEmpty()}")
                     onError(t)
                     failed = true
                 }
@@ -128,9 +150,11 @@ class MetadataResolver(
             try {
                 candidates = imdb.search(query.title, query.year, query.kind)
                 origin = MetadataOrigin.IMDB
+                trace("Anbieter IMDb: ${candidates.size} Treffer")
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
+                trace("Anbieter IMDb: Fehler ${t.javaClass.simpleName}: ${t.message.orEmpty()}")
                 onError(t)
                 failed = true
             }
@@ -206,6 +230,10 @@ class MetadataResolver(
         }
 
         val match = MetadataMatcher.decide(query, candidates, episodeCount(query.key))
+        trace(
+            "Entscheidung: Status=${match.status.name}, Notiz=${match.note ?: "-"}, " +
+                "Kandidaten=${candidates.size}, IDs ${TitleDiagnose.ids(match.ids)}"
+        )
         val finalOrigin = when (match.status) {
             MetadataStatus.KEPT -> MetadataOrigin.SOURCE
             MetadataStatus.FAILED -> MetadataOrigin.IMDB
@@ -235,6 +263,7 @@ class MetadataResolver(
             store.findCollisions(provisional)
         } else emptyList()
         val record = if (collisions.isNotEmpty()) {
+            trace("Kollision: ${collisions.size} andere Titel mit gleicher ID")
             val targetIds = match.ids
             for (other in collisions) {
                 // A manual correction stays as it is. The new match takes the review flag.

@@ -26,6 +26,7 @@ class SeriesAnimeFilterTest {
         SeriesAnimeFilter.cachedImdb = null
         SeriesAnimeFilter.saveDetails = null
         SeriesAnimeFilter.resolveIds = null
+        SeriesAnimeFilter.onTrace = null
         stGenreRequests = 0
         Net.transport = { url -> page(url) }
     }
@@ -36,6 +37,7 @@ class SeriesAnimeFilterTest {
         SeriesAnimeFilter.cachedImdb = null
         SeriesAnimeFilter.saveDetails = null
         SeriesAnimeFilter.resolveIds = null
+        SeriesAnimeFilter.onTrace = null
         SeriesAnimeFilter.clear()
     }
 
@@ -248,6 +250,34 @@ class SeriesAnimeFilterTest {
         val st = hits.single { it.source == SourceId.SERIENSTREAM }
         assertEquals("Some Other", st.title)
         assertEquals(Kind.ANIME, st.kind)
+    }
+
+    @Test
+    fun traceShowsWhySerienstreamTitleWasRemoved() = runBlocking {
+        val messages = ArrayList<String>()
+        SeriesAnimeFilter.onTrace = { messages.add(it) }
+        val aw = listOf(
+            Card(
+                title = "Jujutsu Kaisen",
+                url = "https://aniworld.to/anime/jujutsu-kaisen",
+                source = SourceId.ANIWORLD,
+                kind = Kind.ANIME
+            )
+        )
+        SeriesAnimeFilter.resolveIds = { _, _, url, _ ->
+            when {
+                url.contains("/serie/sorcery-fight") || url.contains("/anime/jujutsu-kaisen") ->
+                    ExternalIds(tvdb = 12345)
+                else -> null
+            }
+        }
+        val hits = SeriesAnimeFilter.mergeAnimeSearch("sorcery", aw)
+        assertEquals(listOf("Jujutsu Kaisen"), hits.map { it.title })
+        assertTrue(
+            messages.any {
+                it.contains("zu AniWorld entfernt") && it.contains("TVDB=12345")
+            }
+        )
     }
 
     @Test

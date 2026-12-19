@@ -126,18 +126,54 @@ fun HomeScreen(
         val all = searchAll
         val chosen = kind
         val historyScope = scopeIndex
+        val area = if (all) "ALLE" else chosen.name
+        val variants = SearchLogic.queries(clean)
         searchedKey = scopeIndex
         results = Load.Loading
         keyboard?.hide()
+        Diagnose.log(
+            "Suche",
+            "Start Suchbegriff=${TitleDiagnose.quoted(clean)}, Bereich=$area, " +
+                "Varianten=[${variants.joinToString(" | ") { TitleDiagnose.quoted(it) }}]"
+        )
         // A new search cancels the old one, so a late answer cannot replace the
         // results of the new request.
         searchJob?.cancel()
         val seq = ++searchSeq
         searchJob = scope.launch {
+            val trace: (String) -> Unit = { message ->
+                Diagnose.log(
+                    "Suche",
+                    "Suchbegriff=${TitleDiagnose.quoted(clean)}, Bereich=$area: $message"
+                )
+            }
             try {
-                val found = if (all) SearchLogic.all(clean) else SearchLogic.one(chosen, clean)
-                if (seq != searchSeq) return@launch
+                val found = if (all) {
+                    SearchLogic.all(clean, trace)
+                } else {
+                    SearchLogic.one(chosen, clean, trace)
+                }
+                if (seq != searchSeq) {
+                    Diagnose.log(
+                        "Suche",
+                        "Abgebrochen Suchbegriff=${TitleDiagnose.quoted(clean)}, " +
+                            "Bereich=$area (neuere Suche)"
+                    )
+                    return@launch
+                }
                 val ranked = SearchLogic.relevance(found, clean)
+                if (ranked.size != found.size) {
+                    Diagnose.log(
+                        "Suche",
+                        "Relevanz Suchbegriff=${TitleDiagnose.quoted(clean)}, Bereich=$area: " +
+                            "${found.size - ranked.size} von ${found.size} ohne Titelbezug verworfen"
+                    )
+                }
+                Diagnose.log(
+                    "Suche",
+                    "Ergebnis Suchbegriff=${TitleDiagnose.quoted(clean)}, Bereich=$area, " +
+                        "Treffer=${ranked.size}, Liste=[${TitleDiagnose.cardList(ranked)}]"
+                )
                 results = Load.Ok(ranked)
                 settings.addSearch(historyScope, clean)
             } catch (c: CancellationException) {
@@ -146,8 +182,8 @@ fun HomeScreen(
                 if (seq != searchSeq) return@launch
                 Diagnose.record(
                     "Suche",
-                    "Suchbegriff=${TitleDiagnose.quoted(clean)}, " +
-                        "Bereich=${if (all) "ALLE" else chosen.name}",
+                    "Suchbegriff=${TitleDiagnose.quoted(clean)}, Bereich=$area, " +
+                        "Varianten=[${variants.joinToString(" | ") { TitleDiagnose.quoted(it) }}]",
                     t
                 )
                 results = Load.Fail(Errors.message(t))
@@ -367,12 +403,22 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
     LaunchedEffect(kind, attempt) {
         rows = Load.Loading
         selected = 0
+        Diagnose.log(
+            "Beliebt",
+            "Start Art=${kind.name}, Quelle=${source.id.name}, Versuch=${attempt + 1}"
+        )
         rows = try {
             val found = source.popularRows()
             // Without groups the whole page is one list.
             val loaded = if (found.isEmpty()) {
                 listOf(PopularRow("Beliebt", source.popular()))
             } else found
+            Diagnose.log(
+                "Beliebt",
+                "Ergebnis Art=${kind.name}, Gruppen=${loaded.size}: " + loaded.joinToString(" | ") {
+                    "${TitleDiagnose.quoted(it.name)} (${it.cards.size}, mehr=${if (it.moreUrl != null) "ja" else "nein"})"
+                }
+            )
             // Series and anime open on the current most watched group. Only
             // the covers of one group load at once. The group is active, but
             // the focus stays where it is (on the category chip).
@@ -382,6 +428,14 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
                     it.name.contains("Meistgesehen", ignoreCase = true)
                 }
                 if (preferred >= 0) selected = preferred
+            }
+            val active = loaded.filter { it.cards.isNotEmpty() }.getOrNull(selected)
+            if (active != null) {
+                Diagnose.log(
+                    "Beliebt",
+                    "Titel Art=${kind.name}, Gruppe=${TitleDiagnose.quoted(active.name)}, " +
+                        "Anzahl=${active.cards.size}, Liste=[${TitleDiagnose.cardList(active.cards)}]"
+                )
             }
             Load.Ok(loaded)
         } catch (c: CancellationException) {
@@ -424,6 +478,16 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
                                     moreJob = null
                                     runId++
                                     selected = next
+                                    val picked = groups.getOrNull(next)
+                                    if (picked != null) {
+                                        Diagnose.log(
+                                            "Beliebt",
+                                            "Gruppe gewählt Art=${kind.name}, " +
+                                                "Gruppe=${TitleDiagnose.quoted(picked.name)}, " +
+                                                "Anzahl=${picked.cards.size}, " +
+                                                "Liste=[${TitleDiagnose.cardList(picked.cards)}]"
+                                        )
+                                    }
                                 }
                             },
                             expanded = groupsExpanded,
@@ -483,6 +547,11 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
                                                     }
                                                     if (run != runId) return@launch
                                                     if (fetched.isEmpty()) {
+                                                        Diagnose.log(
+                                                            "Beliebt",
+                                                            "Art=${kind.name}, Gruppe=${TitleDiagnose.quoted(group.name)}, " +
+                                                                "Seite=$next: leer"
+                                                        )
                                                         emptyPage = true
                                                         break
                                                     }
@@ -490,6 +559,12 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
                                                     added = Cards.newOnly(
                                                         group.cards + extra,
                                                         fetched
+                                                    )
+                                                    Diagnose.log(
+                                                        "Beliebt",
+                                                        "Art=${kind.name}, Gruppe=${TitleDiagnose.quoted(group.name)}, " +
+                                                            "Seite=$next, Geladen=${fetched.size}, Neu=${added.size}, " +
+                                                            "Liste=[${TitleDiagnose.cardList(added)}]"
                                                     )
                                                 }
                                                 if (run != runId) return@launch
@@ -551,9 +626,15 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
     suspend fun loadFirst(run: Int) {
         if (run != runId) return
         state = Load.Loading
+        Diagnose.log("A-Z", "Start Art=${kind.name}, Buchstabe=$letter, Seite=1")
         try {
             val next = source.byLetter(letter, 1)
             if (run != runId) return
+            Diagnose.log(
+                "A-Z",
+                "Ergebnis Art=${kind.name}, Buchstabe=$letter, Seite=1, " +
+                    "Titel=${next.size}, Liste=[${TitleDiagnose.cardList(next)}]"
+            )
             items = next
             allLoaded = next.isEmpty()
             page = 1
@@ -586,9 +667,18 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
                 }
                 if (run != runId) return
                 if (got.isEmpty()) {
+                    Diagnose.log(
+                        "A-Z",
+                        "Art=${kind.name}, Buchstabe=$letter, Seite=$next: leer"
+                    )
                     allLoaded = true
                     break
                 }
+                Diagnose.log(
+                    "A-Z",
+                    "Art=${kind.name}, Buchstabe=$letter, Seite=$next, " +
+                        "Titel=${got.size}, Liste=[${TitleDiagnose.cardList(got)}]"
+                )
                 items = (items + got).distinctBy { it.url }
                 page = next
                 next += 1
@@ -635,9 +725,18 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
                 }
                 if (run != runId) return@LaunchedEffect
                 if (got.isEmpty()) {
+                    Diagnose.log(
+                        "A-Z",
+                        "Art=${kind.name}, Buchstabe=$letter, Seite=$next (Filter lädt Rest): leer"
+                    )
                     allLoaded = true
                     break
                 }
+                Diagnose.log(
+                    "A-Z",
+                    "Art=${kind.name}, Buchstabe=$letter, Seite=$next (Filter lädt Rest), " +
+                        "Titel=${got.size}, Liste=[${TitleDiagnose.cardList(got)}]"
+                )
                 items = (items + got).distinctBy { it.url }
                 page = next
                 next += 1
@@ -705,6 +804,15 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
         val shown = remember(items, needle) {
             if (needle.isEmpty()) items
             else items.filter { SearchLogic.matches(it.title, needle) }
+        }
+        LaunchedEffect(needle, shown.size, items.size) {
+            if (needle.isNotEmpty()) {
+                Diagnose.log(
+                    "A-Z",
+                    "Filter Art=${kind.name}, Buchstabe=$letter, Filter=${TitleDiagnose.quoted(needle)}, " +
+                        "Treffer=${shown.size} von ${items.size}, Liste=[${TitleDiagnose.cardList(shown)}]"
+                )
+            }
         }
         Box(Modifier.weight(1f)) {
             when (val s = state) {
@@ -791,8 +899,13 @@ private fun GenreSection(
         genres = try {
             val counts = runCatching { store.genreCounts(profile, kind.name) }
                 .getOrDefault(emptyMap())
-            val data = GenreUiCache.get(kind) ?: run {
+            val fromCache = GenreUiCache.get(kind)
+            val data = fromCache ?: run {
                 val loaded = source.genres()
+                Diagnose.log(
+                    "Genre",
+                    "Art=${kind.name}, Genre-Liste=${loaded.size}: " + loaded.joinToString(", ") { it.name }
+                )
                 // Count the titles on the first page of each genre. A failed
                 // page keeps its genre in the bar and is loaded when selected.
                 val pages = loadGenreFirstPages(source, loaded)
@@ -810,6 +923,13 @@ private fun GenreSection(
             // Frequent genres come first. The order stays fixed for this view,
             // so the bar does not reshuffle while the user browses.
             val ordered = GenreUsage.ordered(data.genres, counts)
+            Diagnose.log(
+                "Genre",
+                "Art=${kind.name}, Genres=${ordered.size}, Quelle=${if (fromCache != null) "Cache" else "geladen"}, " +
+                    "Seite-1-Titel: " + ordered.joinToString(", ") {
+                        "${it.slug}=${data.pages[it.slug]?.size ?: "?"}"
+                    }
+            )
             // There is no "Alle Genres" entry: the first genre is active at
             // once, so the grid has content as soon as the bar is there.
             if (selected == null || ordered.none { it.slug == selected?.slug }) {
@@ -843,6 +963,11 @@ private fun GenreSection(
         val data = genreData
         if (genre.slug == GenreGrouping.OTHER_SLUG && data != null && data.otherSlugs.isNotEmpty()) {
             cards = Load.Ok(data.otherCards)
+            Diagnose.log(
+                "Genre",
+                "Art=${kind.name}, Genre=${genre.slug} (Sonstige), Seite=1, " +
+                    "Titel=${data.otherCards.size}, Liste=[${TitleDiagnose.cardList(data.otherCards)}]"
+            )
             moreDone = true
             return@LaunchedEffect
         }
@@ -857,6 +982,14 @@ private fun GenreSection(
         }
         // An old run must not write into the shared cards state of a new genre.
         if (run != moreRun) return@LaunchedEffect
+        if (result is Load.Ok) {
+            Diagnose.log(
+                "Genre",
+                "Art=${kind.name}, Genre=${genre.slug}, Seite=1, " +
+                    "Quelle=${if (data?.pages?.get(genre.slug) != null) "Seite-1-Cache" else "geladen"}, " +
+                    "Titel=${result.value.size}, Liste=[${TitleDiagnose.cardList(result.value)}]"
+            )
+        }
         cards = result
     }
 
@@ -951,12 +1084,23 @@ private fun GenreSection(
                                                     // without a write.
                                                     if (run != moreRun) return@launch
                                                     if (got.isEmpty()) {
+                                                        Diagnose.log(
+                                                            "Genre",
+                                                            "Art=${kind.name}, Genre=${genre.slug}, Seite=${next + 1}: leer"
+                                                        )
                                                         moreDone = true
                                                         break
                                                     }
+                                                    val added = Cards.newOnly(first + more, got)
+                                                    Diagnose.log(
+                                                        "Genre",
+                                                        "Art=${kind.name}, Genre=${genre.slug}, Seite=${next + 1}, " +
+                                                            "Geladen=${got.size}, Neu=${added.size}, " +
+                                                            "Liste=[${TitleDiagnose.cardList(added)}]"
+                                                    )
                                                     next += 1
                                                     page = next
-                                                    more = more + Cards.newOnly(first + more, got)
+                                                    more = more + added
                                                     loaded += 1
                                                 }
                                             } finally {

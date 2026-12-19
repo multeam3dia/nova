@@ -1,6 +1,7 @@
 package de.nova.player
 
 import android.app.Application
+import android.os.Build
 import android.os.SystemClock
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
@@ -125,6 +126,7 @@ class NovaApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Diagnose.init(this)
+        logStartInfo()
         settings = SettingsStore(this)
         scope.launch {
             _lastUpdateResult.value = quietly { settings.updateLastResult() }.orEmpty()
@@ -234,6 +236,7 @@ class NovaApp : Application() {
                 ?: metadata.imdbId(url)?.takeIf { MetadataMatcher.isValidImdb(it) }
         }
         SeriesAnimeFilter.saveDetails = { details -> cache.putDetails(details.url, details) }
+        SeriesAnimeFilter.onTrace = { Diagnose.log("Anime-Filter", it) }
         val assetText = runCatching {
             assets.open("metadata/corrections.json").bufferedReader().use { it.readText() }
         }.getOrNull()
@@ -286,6 +289,7 @@ class NovaApp : Application() {
                 settings.flow.first().tmdbToken.ifBlank { EmbeddedSecrets.tmdbToken }
             },
             mdbAuth = { mdbListAuth() },
+            trace = { Diagnose.log("Metadaten", it) },
             newResolver = { tmdb, mdb, corrections ->
                 MetadataResolver(
                     imdb = ImdbSuggestionClient(),
@@ -294,6 +298,7 @@ class NovaApp : Application() {
                     store = metadata,
                     tmdb = tmdb,
                     onError = { Diagnose.record("Metadaten", it) },
+                    trace = { Diagnose.log("Metadaten", it) },
                     episodeCount = { key ->
                         completeEpisodeCount(cache.savedDetails(key)) { cache.savedEpisodes(it) }
                     }
@@ -709,6 +714,22 @@ class NovaApp : Application() {
         newEpisodes.setLastCheckAt(profile, System.currentTimeMillis())
         changed
     }
+
+    private fun logStartInfo() {
+        Diagnose.log("Start", startLine())
+    }
+
+    private fun startLine(): String = runCatching {
+        val version = Updater.currentVersion(this)
+        val device = listOf(Build.MANUFACTURER, Build.MODEL)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+        val metrics = resources.displayMetrics
+        "Version=$version, Gerät=$device, Android=${Build.VERSION.RELEASE} " +
+            "(API ${Build.VERSION.SDK_INT}), TV=${if (isTelevision()) "ja" else "nein"}, " +
+            "Bildschirm=${metrics.widthPixels}x${metrics.heightPixels} " +
+            "@${String.format(Locale.US, "%.2f", metrics.density)}x"
+    }.getOrDefault("Version unbekannt")
 
     companion object {
         const val DAY_MS = 24L * 60L * 60L * 1000L

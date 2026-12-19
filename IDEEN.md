@@ -969,6 +969,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.44 (19.12.2026)
+
+- Diagnose-Protokoll weiter ausgebaut: Jede Zeile hat jetzt eine laufende Nummer für die genaue Reihenfolge. Beim Start werden Version, Gerät, Android und Bildschirm protokolliert. Die Zeilen „Details“ und „Folgen“ zeigen die ausgelesene IMDb-ID der Seite und die Metadaten-IDs.
+- Suche, A–Z, Beliebt und Genre protokollieren chronologisch Start, Suchbegriff bzw. Buchstabe/Gruppe/Genre, Seiten, Trefferliste und Fehler. Verworfene Dubletten und die Anime-Zusammenführung von Serienstream und AniWorld stehen mit Grund im Protokoll (Name, Alias, IMDb-ID oder Metadaten-ID).
+- Metadaten-Auflösung protokolliert Prüfung, Cache, Anbieter-Versuche und Entscheidung. Der Player protokolliert Wiedergabestart, Ende, Autoplay-Entscheidung, Skip-Einstellungen und jeden ausgeführten Sprung zur nächsten Folge oder an eine neue Position.
+
 ## Stand 0.9.43 (19.12.2026)
 
 - Diagnose-Protokoll erweitert und auf 1.000 Zeilen erhöht. Es zeigt Titel, Art, Quelle, alle IDs, Metadaten-Herkunft und Status, Anime-Herkunft inklusive Serien-Migration, Provider-Versuche, MAL/TMDB/TVDB-Zuordnung, Folgen- und Staffelzahlen, Player-Auswahl und Fehlergründe sowie Fehlerkontext. URLs und Zugangsdaten bleiben ausgeblendet.

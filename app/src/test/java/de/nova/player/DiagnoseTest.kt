@@ -28,6 +28,17 @@ class DiagnoseTest {
     }
 
     @Test
+    fun scrubKeepsLongPageSlugsButHidesTokens() {
+        val slug = "shangri-la-frontier-kusogee-hunter-kamige-ni-idoman-to-su"
+        val clean = Diagnose.scrub("Titel-Slug=$slug")
+        assertTrue(clean.contains(slug))
+        assertFalse(Diagnose.scrub("a".repeat(40)).contains("a".repeat(40)))
+        assertFalse(
+            Diagnose.scrub("550e8400-e29b-41d4-a716-446655440000").contains("550e8400")
+        )
+    }
+
+    @Test
     fun scrubKeepsNormalText() {
         assertEquals("Kein Netz", Diagnose.scrub("Kein Netz"))
         assertEquals("Seite antwortet mit Fehler 503.", Diagnose.scrub("Seite antwortet mit Fehler 503."))
@@ -57,6 +68,19 @@ class DiagnoseTest {
         assertTrue(dump.contains("Player: Titel=\"Test\", Art=ANIME, Quelle=SERIENSTREAM:"))
         assertTrue(dump.contains("IllegalStateException:"))
         assertFalse(dump.contains("geheim.example"))
+    }
+
+    @Test
+    fun linesCarryARunningNumberForTheOrder() {
+        Diagnose.log("Test", "Eins")
+        Diagnose.log("Test", "Zwei")
+        val lines = Diagnose.dump().lines()
+        assertEquals(2, lines.size)
+        assertTrue(lines[0].contains(" Test: Eins"))
+        assertTrue(lines[1].contains(" Test: Zwei"))
+        val first = lines[0].substringAfterLast('#').substringBefore(' ').toLong()
+        val second = lines[1].substringAfterLast('#').substringBefore(' ').toLong()
+        assertEquals(first + 1, second)
     }
 
     @Test

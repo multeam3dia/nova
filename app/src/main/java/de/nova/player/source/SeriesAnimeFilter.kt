@@ -5,6 +5,7 @@ import de.nova.player.core.Details
 import de.nova.player.core.Kind
 import de.nova.player.core.SourceId
 import de.nova.player.data.ProgressEntry
+import de.nova.player.data.TitleDiagnose
 import de.nova.player.data.TitleText
 import de.nova.player.metadata.ExternalIds
 import de.nova.player.metadata.MetadataMatcher
@@ -78,6 +79,13 @@ internal object SeriesAnimeFilter {
      */
     @Volatile var resolveIds: (suspend (Kind, SourceId, String, String) -> ExternalIds?)? = null
 
+    /** Extra log lines for the filter decisions and duplicates. */
+    @Volatile var onTrace: ((String) -> Unit)? = null
+
+    private fun note(message: String, trace: ((String) -> Unit)? = null) {
+        if (trace != null) trace(message) else onTrace?.invoke(message)
+    }
+
     fun titleKey(title: String): String =
         TitleText.key(TitleText.cleanTitle(title))
 
@@ -109,9 +117,11 @@ internal object SeriesAnimeFilter {
                 val catalog = SerienstreamSource().animeCatalogTitles()
                 val built = withContext(Dispatchers.Default) { buildIndex(catalog) }
                 if (built.urls.isEmpty()) {
+                    note("Serienstream-Index: leer (${catalog.entries.size} Einträge)")
                     stFailedAt = time
                     current ?: emptyIndex()
                 } else {
+                    note("Serienstream-Index: ${built.urls.size} Anime-Titel von ${catalog.entries.size} Einträgen")
                     stCatalog = built
                     stLoadedAt = time
                     stFailedAt = 0L
@@ -120,6 +130,7 @@ internal object SeriesAnimeFilter {
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
+                note("Serienstream-Index fehlgeschlagen: ${t.javaClass.simpleName}: ${t.message.orEmpty()}")
                 stFailedAt = time
                 current ?: emptyIndex()
             }
@@ -146,9 +157,11 @@ internal object SeriesAnimeFilter {
                 val catalog = AniworldSource().catalogTitles()
                 val built = withContext(Dispatchers.Default) { buildIndex(catalog) }
                 if (built.urls.isEmpty()) {
+                    note("AniWorld-Index: leer (${catalog.entries.size} Einträge)")
                     awFailedAt = time
                     current ?: emptyIndex()
                 } else {
+                    note("AniWorld-Index: ${built.urls.size} Titel von ${catalog.entries.size} Einträgen")
                     awCatalog = built
                     awLoadedAt = time
                     awFailedAt = 0L
@@ -157,6 +170,7 @@ internal object SeriesAnimeFilter {
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
+                note("AniWorld-Index fehlgeschlagen: ${t.javaClass.simpleName}: ${t.message.orEmpty()}")
                 awFailedAt = time
                 current ?: emptyIndex()
             }
@@ -190,6 +204,13 @@ internal object SeriesAnimeFilter {
         if (cards.isEmpty()) return cards
         val urls = stIndex().urls
         if (urls.isEmpty()) return cards
+        val removed = cards.filter { it.url in urls }
+        if (removed.isNotEmpty()) {
+            note(
+                "Serien-Filter: ${removed.size} von ${cards.size} entfernt: " +
+                    TitleDiagnose.cardList(removed)
+            )
+        }
         return cards.filterNot { it.url in urls }
     }
 
@@ -198,6 +219,13 @@ internal object SeriesAnimeFilter {
         if (entries.isEmpty()) return entries
         val urls = stIndex().urls
         if (urls.isEmpty()) return entries
+        val removed = entries.filter { progressTitleUrl(it.url) in urls }
+        if (removed.isNotEmpty()) {
+            note(
+                "Weiterschauen-Filter: ${removed.size} von ${entries.size} entfernt: " +
+                    removed.joinToString("; ") { TitleDiagnose.quoted(it.showTitle) }
+            )
+        }
         return entries.filterNot { progressTitleUrl(it.url) in urls }
     }
 
@@ -211,7 +239,11 @@ internal object SeriesAnimeFilter {
      * result: same name or alias, same IMDb ID, or (in doubt) the same
      * identity from the full metadata resolver.
      */
-    suspend fun mergeAnimeSearch(query: String, aniworld: List<Card>): List<Card> {
+    suspend fun mergeAnimeSearch(
+        query: String,
+        aniworld: List<Card>,
+        trace: ((String) -> Unit)? = null
+    ): List<Card> {
         val st = stIndex()
         val aw = if (aniworld.isEmpty()) null else awIndex()
         val annotated = if (aw == null) aniworld else withContext(Dispatchers.Default) {
@@ -228,15 +260,34 @@ internal object SeriesAnimeFilter {
                 .sortedWith(compareBy({ searchRank(it.keys, needle) }, { it.title.lowercase() }))
                 .take(MAX_ST_ANIME_RESULTS)
         }
+        note(
+            "Anime-Suche ${TitleDiagnose.quoted(query)}: AniWorld=${aniworld.size}, " +
+                "Serienstream-Treffer=${stMatches.size}",
+            trace
+        )
         if (stMatches.isEmpty()) return annotated
         val imdbBudget = AtomicInteger(MAX_IMDB_FETCH)
         val resolverBudget = AtomicInteger(MAX_RESOLVER_CALLS)
         val out = ArrayList<Card>(annotated)
         val stOnly = ArrayList<CatalogEntry>()
         for (entry in stMatches) {
-            val duplicate = aniworld.isNotEmpty() &&
-                isDuplicate(entry, aniworld, imdbBudget, resolverBudget)
-            if (!duplicate) stOnly.add(entry)
+            val reason = if (aniworld.isNotEmpty()) {
+                duplicateReason(entry, aniworld, imdbBudget, resolverBudget, trace)
+            } else null
+            if (reason != null) {
+                note(
+                    "Anime-Suche ${TitleDiagnose.quoted(query)}: Serienstream " +
+                        "${TitleDiagnose.quoted(entry.title)} zu AniWorld entfernt: $reason",
+                    trace
+                )
+            } else {
+                note(
+                    "Anime-Suche ${TitleDiagnose.quoted(query)}: Serienstream " +
+                        "${TitleDiagnose.quoted(entry.title)} behalten",
+                    trace
+                )
+                stOnly.add(entry)
+            }
         }
         val posterBudget = AtomicInteger(MAX_POSTER_FETCH)
         val posters = coroutineScope {
@@ -287,18 +338,25 @@ internal object SeriesAnimeFilter {
         else -> 2
     }
 
-    private suspend fun isDuplicate(
+    /** Says why a SerienStream title is the same work as an AniWorld hit, or null. */
+    private suspend fun duplicateReason(
         stEntry: CatalogEntry,
         aniworld: List<Card>,
         imdbBudget: AtomicInteger,
-        resolverBudget: AtomicInteger
-    ): Boolean {
+        resolverBudget: AtomicInteger,
+        trace: ((String) -> Unit)?
+    ): String? {
         for (card in aniworld) {
             val awTitleKey = titleKey(card.title)
-            if (awTitleKey.isNotEmpty() && awTitleKey in stEntry.keys) return true
-            if (card.aliases.any { titleKey(it) in stEntry.keys }) return true
+            if (awTitleKey.isNotEmpty() && awTitleKey in stEntry.keys) {
+                return "gleicher Name wie AniWorld ${TitleDiagnose.quoted(card.title)}"
+            }
+            if (card.aliases.any { titleKey(it) in stEntry.keys }) {
+                return "gleicher Alias wie AniWorld ${TitleDiagnose.quoted(card.title)}"
+            }
         }
         val stImdb = imdbFor(SourceId.SERIENSTREAM, stEntry.url, imdbBudget)
+        note("Prüfung ${TitleDiagnose.quoted(stEntry.title)}: Serienstream-IMDb=${stImdb ?: "keine"}", trace)
         if (stImdb != null) {
             var allCompared = true
             for (card in aniworld) {
@@ -307,12 +365,19 @@ internal object SeriesAnimeFilter {
                     allCompared = false
                     continue
                 }
-                if (awImdb == stImdb) return true
+                if (awImdb == stImdb) {
+                    return "gleiche IMDb-ID $stImdb wie AniWorld ${TitleDiagnose.quoted(card.title)}"
+                }
             }
-            if (allCompared) return false
+            if (allCompared) return null
         }
         // Names and IMDb did not decide: ask the full metadata resolver.
         val stIds = resolveFor(SourceId.SERIENSTREAM, stEntry.url, stEntry.title, resolverBudget)
+        note(
+            "Prüfung ${TitleDiagnose.quoted(stEntry.title)}: " +
+                "Serienstream-IDs=${TitleDiagnose.ids(stIds)}",
+            trace
+        )
         if (stIds != null) {
             var allCompared = true
             for (card in aniworld) {
@@ -321,22 +386,32 @@ internal object SeriesAnimeFilter {
                     allCompared = false
                     continue
                 }
-                if (sameIdentity(stIds, awIds)) return true
+                matchingIdentity(stIds, awIds)?.let { id ->
+                    return "gleiche Identität ($id) wie AniWorld ${TitleDiagnose.quoted(card.title)}"
+                }
             }
-            if (allCompared) return false
+            if (allCompared) return null
         }
-        return false
+        return null
     }
 
     private fun hasIdentity(ids: ExternalIds?): Boolean =
         ids != null && (ids.imdb != null || ids.tmdb != null || ids.mal != null || ids.tvdb != null)
 
-    private fun sameIdentity(a: ExternalIds, b: ExternalIds): Boolean {
-        if (a.imdb != null && b.imdb != null) return a.imdb == b.imdb
-        if (a.tmdb != null && b.tmdb != null) return a.tmdb == b.tmdb
-        if (a.mal != null && b.mal != null) return a.mal == b.mal
-        if (a.tvdb != null && b.tvdb != null) return a.tvdb == b.tvdb
-        return false
+    private fun matchingIdentity(a: ExternalIds, b: ExternalIds): String? {
+        if (a.imdb != null && b.imdb != null) {
+            return if (a.imdb == b.imdb) "IMDb=${a.imdb}" else null
+        }
+        if (a.tmdb != null && b.tmdb != null) {
+            return if (a.tmdb == b.tmdb) "TMDB=${a.tmdb}" else null
+        }
+        if (a.mal != null && b.mal != null) {
+            return if (a.mal == b.mal) "MAL=${a.mal}" else null
+        }
+        if (a.tvdb != null && b.tvdb != null) {
+            return if (a.tvdb == b.tvdb) "TVDB=${a.tvdb}" else null
+        }
+        return null
     }
 
     private suspend fun imdbFor(source: SourceId, url: String, budget: AtomicInteger): String? {

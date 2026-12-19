@@ -34,6 +34,21 @@ class SearchLogicTest {
     )
 
     @Test
+    fun mergeLogsWhyADuplicateWasRemoved() {
+        val trace = ArrayList<String>()
+        val series = listOf(card("Naruto", "https://aniworld.to/anime/serie-naruto", Kind.SERIES))
+        val anime = listOf(card("naruto", "https://aniworld.to/anime/naruto", Kind.ANIME))
+        SearchLogic.merge(listOf(series, anime), trace::add)
+        assertTrue(
+            trace.any {
+                it.contains("Serie mit Anime-Titel") &&
+                    it.contains("\"Naruto\"") &&
+                    it.contains("serie-naruto")
+            }
+        )
+    }
+
+    @Test
     fun mergeKeepsOrderAndDropsDoubles() {
         val movies = listOf(card("A", "m1", Kind.MOVIE), card("B", "m2", Kind.MOVIE))
         val series = listOf(card("C", "s1", Kind.SERIES), card("B neu", "m2", Kind.SERIES))

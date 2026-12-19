@@ -59,6 +59,32 @@ class MetadataResolverTest {
     }
 
     @Test
+    fun traceShowsProviderAttemptsAndDecision() = runBlocking {
+        val messages = ArrayList<String>()
+        val imdb = FakeProvider(MetadataOrigin.IMDB, error = IllegalStateException("darf nicht laufen"))
+        val mdb = FakeProvider(
+            MetadataOrigin.MDBLIST,
+            hits = listOf(
+                MetadataCandidate(
+                    "Solo Leveling", 2024, MediaType.SHOW,
+                    ExternalIds(imdb = "tt21209876", mal = 52299)
+                )
+            )
+        )
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        MetadataResolver(
+            imdb, mdb, MetadataCorrections(), store, trace = { messages.add(it) }
+        ).resolve(query())
+        assertTrue(messages.any { it.contains("Anbieter MDBList: 1 Treffer") })
+        assertTrue(
+            messages.any {
+                it.contains("Entscheidung: Status=CONFIRMED") && it.contains("MAL=52299")
+            }
+        )
+    }
+
+    @Test
     fun sourceImdbIsConfirmedByMdbAndGetsMal() = runBlocking {
         val imdb = FakeProvider(MetadataOrigin.IMDB, error = IllegalStateException("darf nicht laufen"))
         val mdb = FakeProvider(MetadataOrigin.MDBLIST, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW, ExternalIds(imdb = "tt21209876", mal = 52299))))

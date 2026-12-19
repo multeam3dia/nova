@@ -266,7 +266,9 @@ fun PlayerScreen(
                             throw c
                         } catch (t: Throwable) {
                             last = t
-                            failures.add("${hoster.name}: ${t.javaClass.simpleName}")
+                            failures.add(
+                                "${hoster.name}: ${t.javaClass.simpleName}: ${t.message.orEmpty()}"
+                            )
                         }
                     }
                     return null
@@ -358,10 +360,20 @@ fun PlayerScreen(
                     source, current.url, current.season, current.number
                 )
                 if (next != null) {
+                    Diagnose.log(
+                        "Skip",
+                        "${titleContext(current)}; Wechsel zur nächsten Folge: " +
+                            "${TitleDiagnose.quoted(next.title)} (S${next.season}/E${next.number})"
+                    )
                     now = NowPlaying(next.url, next.title, next.season, next.number)
                     nextUp = null
                     remaining = 0
                     chrome = true
+                } else {
+                    Diagnose.log(
+                        "Skip",
+                        "${titleContext(current)}; keine nächste Folge gefunden"
+                    )
                 }
             } catch (c: CancellationException) {
                 throw c
@@ -373,14 +385,24 @@ fun PlayerScreen(
         }
     }
 
-    fun performSkip(action: SkipAction) {
+    fun performSkip(action: SkipAction, reason: String) {
         when (action) {
             SkipAction.None -> Unit
             is SkipAction.SeekTo -> {
+                Diagnose.log(
+                    "Skip",
+                    "${titleContext()}; Aktion=Sprung auf ${action.positionMs} ms, Grund=$reason"
+                )
                 seekId += 1
                 skipSeek = SkipSeek(seekId, action.positionMs)
             }
-            SkipAction.NextEpisode -> startNextEpisode()
+            SkipAction.NextEpisode -> {
+                Diagnose.log(
+                    "Skip",
+                    "${titleContext()}; Aktion=Nächste Folge, Grund=$reason"
+                )
+                startNextEpisode()
+            }
         }
     }
 
@@ -427,6 +449,12 @@ fun PlayerScreen(
             mapped = diagMapped,
             tmdb = diagTmdb,
             tvdb = diagTvdb
+        )
+        Diagnose.log(
+            "Skip",
+            "${titleContext()}; Einstellungen: Auto=${if (skipSettings.autoEnabled) "ja" else "nein"}, " +
+                "Countdown=${skipSettings.countdownSeconds} s, " +
+                "Typen=[${skipSettings.autoTypes.joinToString(",") { it.name }.ifEmpty { "keine" }}]"
         )
         skipStamps = try {
             withTimeoutOrNull(20_000) {
@@ -511,6 +539,7 @@ fun PlayerScreen(
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
+            Diagnose.record("Autoplay", "${titleContext()}; nächste Folge prüfen", t)
             hasNextButtonEpisode = false
             hasNextEpisode = false
         }
@@ -567,6 +596,12 @@ fun PlayerScreen(
                         },
                         onPlaybackStarted = {
                             app.ensureMetadata(kind, active.url, showTitle, source.id)
+                            Diagnose.log(
+                                "Player",
+                                "${titleContext(active)}; Wiedergabe gestartet, " +
+                                    "Start=${resumeMs} ms, Hoster=${playerHoster.ifBlank { "unbekannt" }}, " +
+                                    "Spur=${TitleDiagnose.quoted(playerTrack.ifBlank { "Standard" })}"
+                            )
                             playbackStarted = true
                         },
                         onPlayerError = { error ->
@@ -586,7 +621,7 @@ fun PlayerScreen(
                         onPosition = { position, duration ->
                             durationMs = duration
                             skipUi = skipController.onPosition(position, duration, hasNextEpisode)
-                            skipController.consumeAutoAction()?.let { performSkip(it) }
+                            skipController.consumeAutoAction()?.let { performSkip(it, "automatisch") }
                         },
                         onSeek = { position -> skipController.onSeek(position) },
                         skipSeek = skipSeek,
@@ -613,15 +648,22 @@ fun PlayerScreen(
                         skipVisible = tvSkipActive,
                         skipLabel = skipUi.label +
                             (skipUi.countdownSeconds?.let { " ($it)" } ?: ""),
-                        onSkip = { performSkip(skipController.onSkipPressed()) },
+                        onSkip = { performSkip(skipController.onSkipPressed(), "Knopf") },
                         onEnded = { position, duration ->
                             saveProgress(active, position, duration, true)
+                            Diagnose.log(
+                                "Player",
+                                "${titleContext(active)}; Wiedergabe beendet, " +
+                                    "Position=${position} ms, Dauer=${duration} ms"
+                            )
                             // Autoplay offers the next episode of the same season.
                             if (!advancing) {
                                 advancing = true
                                 scope.launch {
+                                    var autoplayOn = false
                                     val next = try {
                                         val settings = app.settings.flow.first()
+                                        autoplayOn = settings.autoplayNext
                                         if (settings.autoplayNext) {
                                             nextEpisode(source, active.url, active.number)
                                                 ?: if (settings.autoplayNextSeason) {
@@ -636,10 +678,24 @@ fun PlayerScreen(
                                         null
                                     }
                                     if (next != null) {
+                                        Diagnose.log(
+                                            "Autoplay",
+                                            "${titleContext(active)}; nächste Folge: " +
+                                                "${TitleDiagnose.quoted(next.title)} " +
+                                                "(S${next.season}/E${next.number}), " +
+                                                "Countdown=${AUTOPLAY_COUNTDOWN_SECONDS} s"
+                                        )
                                         nextUp = NowPlaying(
                                             next.url, next.title, next.season, next.number
                                         )
                                         remaining = AUTOPLAY_COUNTDOWN_SECONDS
+                                    } else {
+                                        Diagnose.log(
+                                            "Autoplay",
+                                            "${titleContext(active)}; " +
+                                                (if (autoplayOn) "Autoplay an, keine nächste Folge"
+                                                else "Autoplay aus")
+                                        )
                                     }
                                     advancing = false
                                 }
@@ -687,7 +743,7 @@ fun PlayerScreen(
         // Streamflix and Cloudstream. Compose does not draw over the player.
         if (skipUi.visible && !isTv) {
             FilledTonalButton(
-                onClick = { performSkip(skipController.onSkipPressed()) },
+                onClick = { performSkip(skipController.onSkipPressed(), "Knopf") },
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(16.dp)

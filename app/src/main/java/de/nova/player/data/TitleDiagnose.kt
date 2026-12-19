@@ -1,6 +1,10 @@
 package de.nova.player.data
 
+import de.nova.player.core.Card
+import de.nova.player.core.Details
+import de.nova.player.core.Episode
 import de.nova.player.core.Kind
+import de.nova.player.core.Season
 import de.nova.player.core.SourceId
 import de.nova.player.metadata.ExternalIds
 import de.nova.player.metadata.TitleMetadata
@@ -35,6 +39,59 @@ object TitleDiagnose {
         }
         return "Titel=${quoted(title)}$yearPart, Art=${kind.name}, " +
             "Quelle=${source.name}, $episodePart"
+    }
+
+    /** Short page name for lists. Links stay out of the log. */
+    fun slug(url: String): String = url.substringAfterLast('/').substringBefore('?').ifBlank { "-" }
+
+    fun card(card: Card): String =
+        "${quoted(card.title)} [${card.kind.name}/${card.source.name}] ${slug(card.url)}"
+
+    /** Up to [max] search or catalog results in one line. */
+    fun cardList(cards: List<Card>, max: Int = 20): String {
+        if (cards.isEmpty()) return "keine"
+        val head = cards.take(max).joinToString("; ") { card(it) }
+        return if (cards.size > max) "$head; … und ${cards.size - max} weitere" else head
+    }
+
+    fun detailsLine(
+        d: Details,
+        kind: Kind,
+        source: SourceId,
+        cached: Boolean,
+        meta: TitleMetadata? = null
+    ): String {
+        val sourceImdb = d.imdbId?.takeIf { it.isNotBlank() } ?: "keine"
+        val metaText = if (meta == null) {
+            "fehlt"
+        } else {
+            "Status=${meta.status.name}, Herkunft=${meta.origin.name}, " +
+                "Notiz=${meta.note ?: "-"}, IDs: ${ids(meta.ids)}"
+        }
+        return "Titel=${quoted(d.title)}, Art=${kind.name}, Quelle=${source.name}, " +
+            "Jahr=${d.year ?: "-"}, Quell-IMDb=$sourceImdb, " +
+            "Staffeln=[${d.seasons.mapNotNull { it.number }.joinToString(",")}], " +
+            "Anime-Herkunft: ${animeOrigin(kind, source)}, " +
+            "Metadaten: $metaText, Cache=${if (cached) "ja" else "nein"}"
+    }
+
+    fun episodesLine(
+        d: Details,
+        kind: Kind,
+        source: SourceId,
+        season: Season,
+        list: List<Episode>,
+        cached: Boolean,
+        meta: TitleMetadata? = null
+    ): String {
+        val sourceImdb = d.imdbId?.takeIf { it.isNotBlank() } ?: "keine"
+        val range = if (list.isEmpty()) "" else {
+            ", Erste=${list.minOf { it.number }}, Letzte=${list.maxOf { it.number }}"
+        }
+        return "Titel=${quoted(d.title)}, Art=${kind.name}, Quelle=${source.name}, " +
+            "Quell-IMDb=$sourceImdb, Metadaten-IDs: ${ids(meta?.ids)}, " +
+            "Staffel=${season.label}, Folgen=${list.size}$range, " +
+            "Cache=${if (cached) "ja" else "nein"}"
     }
 
     fun ids(ids: ExternalIds?): String {

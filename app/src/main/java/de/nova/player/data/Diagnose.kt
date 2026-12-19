@@ -17,6 +17,7 @@ object Diagnose {
 
     private val lines = ArrayDeque<String>()
     private val time = SimpleDateFormat("dd.MM. HH:mm:ss", Locale.GERMANY)
+    private var seq = 0L
     private var crashFile: File? = null
     private var installed = false
 
@@ -30,7 +31,7 @@ object Diagnose {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             runCatching {
-                val text = "${now()} Absturz in ${thread.name}\n" + scrub(
+                val text = "${stamp()} Absturz in ${thread.name}\n" + scrub(
                     error.javaClass.simpleName + ": " + error.stackTraceToString()
                 )
                 logRaw("Absturz gespeichert")
@@ -42,7 +43,7 @@ object Diagnose {
 
     fun log(tag: String, message: String) {
         synchronized(this) {
-            lines.addLast("${now()} $tag: ${scrub(message)}")
+            lines.addLast("${stampLocked()} $tag: ${scrub(message)}")
             while (lines.size > MAX_LINES) lines.removeFirst()
         }
     }
@@ -76,12 +77,20 @@ object Diagnose {
 
     private fun logRaw(message: String) {
         synchronized(this) {
-            lines.addLast("${now()} $message")
+            lines.addLast("${stampLocked()} $message")
             while (lines.size > MAX_LINES) lines.removeFirst()
         }
     }
 
     private fun now(): String = synchronized(this) { time.format(Date()) }
+
+    // Time and a running number show the exact order of events in one second.
+    private fun stamp(): String = synchronized(this) { stampLocked() }
+
+    private fun stampLocked(): String {
+        seq += 1
+        return "${time.format(Date())} #$seq"
+    }
 
     /**
      * Removes links, common secret fields and long token-like strings from a
@@ -94,7 +103,10 @@ object Diagnose {
             """\b(?:bearer|token|password|passwort|secret|api[_-]?key|code)\s*[=:]?\s*\S+""",
             RegexOption.IGNORE_CASE
         ).replace(out, "[verborgen]")
-        out = Regex("""\b[A-Za-z0-9_\-]{24,}\b""").replace(out, "[verborgen]")
+        // A lowercase page slug is no secret. Tokens with upper case, digits
+        // only or hex-like parts stay hidden.
+        out = Regex("""\b(?![a-z0-9-]*[g-z][a-z0-9-]*\b)[A-Za-z0-9_\-]{24,}\b""")
+            .replace(out, "[verborgen]")
         return out
     }
 }

@@ -70,6 +70,7 @@ import de.nova.player.data.SettingsStore
 import de.nova.player.data.TitleDiagnose
 import de.nova.player.data.WatchEntry
 import de.nova.player.data.WatchLogic
+import de.nova.player.metadata.MetadataStore
 import de.nova.player.source.Sources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -83,6 +84,7 @@ fun DetailScreen(
     library: LibraryStore,
     settingsStore: SettingsStore,
     cache: ContentCache,
+    metadata: MetadataStore? = null,
     posterFallback: String? = null,
     onSeen: (String) -> Unit = {},
     onBack: () -> Unit,
@@ -92,17 +94,11 @@ fun DetailScreen(
     val source = runCatching { SourceId.valueOf(sourceName) }.getOrNull()
         ?.let { Sources.byId(it) } ?: Sources.of(kind)
     fun normalize(d: Details): Details = if (d.kind == kind) d else d.copy(kind = kind)
+    fun metaFor(d: Details) = metadata?.get(d.url) ?: metadata?.get(url)
     fun detailsLine(d: Details, cached: Boolean): String =
-        "Titel=${TitleDiagnose.quoted(d.title)}, Art=${kind.name}, Quelle=${source.id.name}, " +
-            "Jahr=${d.year ?: "-"}, " +
-            "Staffeln=[${d.seasons.mapNotNull { it.number }.joinToString(",")}], " +
-            "Anime-Herkunft: ${TitleDiagnose.animeOrigin(kind, source.id)}, " +
-            "Cache=${if (cached) "ja" else "nein"}"
+        TitleDiagnose.detailsLine(d, kind, source.id, cached, metaFor(d))
     fun episodesLine(d: Details, season: Season, list: List<Episode>, cached: Boolean): String =
-        "Titel=${TitleDiagnose.quoted(d.title)}, Art=${kind.name}, Quelle=${source.id.name}, " +
-            "Staffel=${season.label}, Folgen=${list.size}" +
-            (if (list.isEmpty()) "" else ", Erste=${list.minOf { it.number }}, Letzte=${list.maxOf { it.number }}") +
-            ", Cache=${if (cached) "ja" else "nein"}"
+        TitleDiagnose.episodesLine(d, kind, source.id, season, list, cached, metaFor(d))
     var details by remember(url) { mutableStateOf<Load<Details>>(Load.Loading) }
     var episodes by remember(url) { mutableStateOf<Load<List<Episode>>>(Load.Idle) }
     // Null until the details are there, so the app never starts on "Filme".
@@ -150,7 +146,7 @@ fun DetailScreen(
             Diagnose.record(
                 "Details",
                 "Art=${kind.name}, Quelle=${source.id.name}, " +
-                    "Titel-Slug=${url.substringAfterLast('/')}",
+                    "Titel-Slug=${TitleDiagnose.slug(url)}",
                 t
             )
             Load.Fail(Errors.message(t))
@@ -204,7 +200,8 @@ fun DetailScreen(
             Diagnose.record(
                 "Folgen",
                 "Titel=${TitleDiagnose.quoted(d.title)}, Art=${kind.name}, " +
-                    "Quelle=${source.id.name}, Staffel=${season.label}",
+                    "Quelle=${source.id.name}, Quell-IMDb=${d.imdbId ?: "keine"}, " +
+                    "Staffel=${season.label}",
                 t
             )
             Load.Fail(Errors.message(t))

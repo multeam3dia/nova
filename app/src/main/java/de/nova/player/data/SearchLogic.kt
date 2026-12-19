@@ -16,11 +16,11 @@ object SearchLogic {
     private val SPACES = Regex("""\s+""")
 
     /** Searches movies, series and anime together and joins the results in that order. */
-    suspend fun all(query: String): List<Card> = coroutineScope {
+    suspend fun all(query: String, trace: (String) -> Unit = {}): List<Card> = coroutineScope {
         val variants = queries(query)
         if (variants.isEmpty()) return@coroutineScope emptyList()
         val jobs = Kind.entries.map { kind ->
-            async { searchKind(kind, variants) }
+            async { searchKind(kind, variants, trace) }
         }
         val done = jobs.awaitAll()
         if (done.all { it.isFailure }) {
@@ -29,34 +29,43 @@ object SearchLogic {
         val lists = done.mapIndexedNotNull { index, result ->
             val kind = Kind.entries[index]
             if (kind == Kind.ANIME) {
-                mergeAnime(query, result.getOrNull().orEmpty())
+                mergeAnime(query, result.getOrNull().orEmpty(), trace)
             } else {
                 result.getOrNull()
             }
         }
-        merge(lists)
+        merge(lists, trace)
     }
 
     /** Searches one catalog with every spelling variant and joins the hits. */
-    suspend fun one(kind: Kind, query: String): List<Card> {
+    suspend fun one(kind: Kind, query: String, trace: (String) -> Unit = {}): List<Card> {
         val variants = queries(query)
         if (variants.isEmpty()) return emptyList()
-        val found = searchKind(kind, variants).getOrThrow()
+        val found = searchKind(kind, variants, trace).getOrThrow()
         if (kind != Kind.ANIME) return found
-        return merge(listOf(mergeAnime(query, found)))
+        return merge(listOf(mergeAnime(query, found, trace)), trace)
     }
 
     /** Adds SerienStream anime titles to the AniWorld hits, without duplicates. */
-    private suspend fun mergeAnime(query: String, aniworld: List<Card>): List<Card> =
+    private suspend fun mergeAnime(
+        query: String,
+        aniworld: List<Card>,
+        trace: (String) -> Unit
+    ): List<Card> =
         try {
-            SeriesAnimeFilter.mergeAnimeSearch(query, aniworld)
+            SeriesAnimeFilter.mergeAnimeSearch(query, aniworld, trace)
         } catch (c: kotlinx.coroutines.CancellationException) {
             throw c
         } catch (t: Throwable) {
+            trace("Anime-Zusammenführung fehlgeschlagen: ${t.javaClass.simpleName}: ${t.message.orEmpty()}")
             aniworld
         }
 
-    private suspend fun searchKind(kind: Kind, variants: List<String>): Result<List<Card>> =
+    private suspend fun searchKind(
+        kind: Kind,
+        variants: List<String>,
+        trace: (String) -> Unit
+    ): Result<List<Card>> =
         coroutineScope {
             val jobs = variants.map { variant ->
                 async {
@@ -75,7 +84,7 @@ object SearchLogic {
                     done.first().exceptionOrNull() ?: IllegalStateException("Suche fehlgeschlagen")
                 )
             } else {
-                Result.success(merge(listOf(done.mapNotNull { it.getOrNull() }.flatten())))
+                Result.success(merge(listOf(done.mapNotNull { it.getOrNull() }.flatten()), trace))
             }
         }
 
@@ -113,7 +122,7 @@ object SearchLogic {
      * kind are different works, so the movie stays. Between anime and series
      * the anime wins: a series with the same title as an anime is dropped.
      */
-    fun merge(lists: List<List<Card>>): List<Card> {
+    fun merge(lists: List<List<Card>>, trace: (String) -> Unit = {}): List<Card> {
         val animeTitles = HashSet<String>()
         for (list in lists) {
             for (card in list) {
@@ -128,11 +137,20 @@ object SearchLogic {
         for (list in lists) {
             for (card in list) {
                 if (card.url.isBlank()) continue
-                if (!seenUrls.add(card.url)) continue
+                if (!seenUrls.add(card.url)) {
+                    trace("Dublette entfernt (gleiche Seite): ${TitleDiagnose.card(card)}")
+                    continue
+                }
                 val key = titleKey(card.title)
                 if (key.isNotEmpty()) {
-                    if (card.kind == Kind.SERIES && key in animeTitles) continue
-                    if (!seenTitles.add(card.kind.name + "|" + key)) continue
+                    if (card.kind == Kind.SERIES && key in animeTitles) {
+                        trace("Dublette entfernt (Serie mit Anime-Titel): ${TitleDiagnose.card(card)}")
+                        continue
+                    }
+                    if (!seenTitles.add(card.kind.name + "|" + key)) {
+                        trace("Dublette entfernt (Titel und Art schon da): ${TitleDiagnose.card(card)}")
+                        continue
+                    }
                 }
                 out.add(card)
             }

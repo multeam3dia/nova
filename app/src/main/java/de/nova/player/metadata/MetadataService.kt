@@ -4,6 +4,7 @@ import de.nova.player.core.Details
 import de.nova.player.core.Episode
 import de.nova.player.core.Kind
 import de.nova.player.core.SourceId
+import de.nova.player.data.TitleDiagnose
 import de.nova.player.source.Sources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -35,7 +36,8 @@ class MetadataService(
     private val mdbAuth: suspend () -> MdbListAuth?,
     private val newResolver: (MetadataProvider?, MetadataProvider?, MetadataCorrections) -> MetadataResolver,
     private val now: () -> Long = System::currentTimeMillis,
-    private val onError: (Throwable) -> Unit = {}
+    private val onError: (Throwable) -> Unit = {},
+    private val trace: (String) -> Unit = {}
 ) {
     private val running = HashSet<String>()
 
@@ -95,11 +97,22 @@ class MetadataService(
         }
         val currentCorrections = corrections()
         val old = store.get(titleUrl)
+        val slug = TitleDiagnose.slug(titleUrl)
         if (currentCorrections.get(titleUrl) == null && old != null &&
             !MetadataPolicy.isDue(old, now(), hasMdbList = auth != null)
         ) {
+            trace(
+                "Prüfung Titel-Slug=$slug, Art=$kind, Quelle=$source: Cache aktuell " +
+                    "(Status=${old.status.name}, Herkunft=${old.origin.name}, " +
+                    "IDs ${TitleDiagnose.ids(old.ids)})"
+            )
             return old
         }
+        trace(
+            "Prüfung Titel-Slug=$slug, Art=$kind, Quelle=$source: auflösen " +
+                "(MDBList=${if (auth != null) "ja" else "nein"}, " +
+                "vorhanden=${if (old != null) old.status.name else "nein"})"
+        )
         val details = try {
             loadDetails(kind, source, titleUrl)
         } catch (c: CancellationException) {
