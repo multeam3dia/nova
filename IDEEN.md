@@ -969,6 +969,10 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.43 (19.12.2026)
+
+- Diagnose-Protokoll erweitert und auf 1.000 Zeilen erhöht. Es zeigt Titel, Art, Quelle, alle IDs, Metadaten-Herkunft und Status, Anime-Herkunft inklusive Serien-Migration, Provider-Versuche, MAL/TMDB/TVDB-Zuordnung, Folgen- und Staffelzahlen, Player-Auswahl und Fehlergründe sowie Fehlerkontext. URLs und Zugangsdaten bleiben ausgeblendet.
+
 ## Stand 0.9.42 (19.12.2026)
 
 - TheIntroDB bekommt die tatsächliche Videolänge (`duration_ms`) mitgeschickt und wählt damit die passende Fassung. Ein 404 „no submissions“ gilt als „keine Zeiten“ statt als Fehler. Der Skip-Cache wurde geleert (Format 5), damit alte Einträge neu mit Länge geladen werden.

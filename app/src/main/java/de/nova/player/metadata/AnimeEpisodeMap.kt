@@ -140,7 +140,8 @@ class AnimeEpisodeMapper(
     private val loadEpisodes: suspend (SourceId, String) -> List<Episode>?,
     private val loadRules: suspend (Int) -> List<MalRelationRule> = ::fetchMalRelationRules,
     private val now: () -> Long = System::currentTimeMillis,
-    private val onError: (Throwable) -> Unit = {}
+    private val onError: (Throwable) -> Unit = {},
+    private val trace: (String) -> Unit = {}
 ) {
     private val locks = HashMap<String, Mutex>()
 
@@ -161,6 +162,7 @@ class AnimeEpisodeMapper(
             var record = store.get(titleUrl)
                 ?.takeIf { it.source == source && it.malId == malId }
                 ?: AnimeEpisodeRecord(titleUrl, source, malId)
+            val slug = titleUrl.substringAfterLast('/')
             val details = try {
                 loadDetails(source, titleUrl)
             } catch (c: CancellationException) {
@@ -168,12 +170,20 @@ class AnimeEpisodeMapper(
             } catch (t: Throwable) {
                 onError(t)
                 null
-            } ?: return@withLock null
+            } ?: run {
+                trace("Titel-Slug=$slug, Quelle=$source, S$season/E$number: Details fehlen")
+                return@withLock null
+            }
             val numbered = details.seasons
                 .filter { it.number != null && it.number > 0 }
                 .sortedBy { it.number }
-            val target = numbered.firstOrNull { it.number == season } ?: return@withLock null
-            if (numbered.none { it.number == season }) return@withLock null
+            if (numbered.none { it.number == season }) {
+                trace(
+                    "Titel-Slug=$slug, Quelle=$source, S$season/E$number: " +
+                        "Staffel fehlt (vorhanden: ${numbered.joinToString(",") { it.number.toString() }})"
+                )
+                return@withLock null
+            }
 
             val known = record.seasons.associateBy { it.season }.toMutableMap()
             val missing = numbered.filter { s ->
@@ -238,7 +248,7 @@ class AnimeEpisodeMapper(
                 } else record.rules
             }
             val rule = rules.firstOrNull { absolute in it.fromStart..it.fromEnd }
-            if (rule != null) {
+            val result = if (rule != null) {
                 var mappedEpisode = rule.toStart + (absolute - rule.fromStart)
                 if (rule.toEnd > 0) mappedEpisode = mappedEpisode.coerceAtMost(rule.toEnd)
                 MappedMalEpisode(
@@ -252,6 +262,15 @@ class AnimeEpisodeMapper(
             } else {
                 MappedMalEpisode(malId, absolute, absolute, season, number, ruleApplied = false)
             }
+            val ruleText = rule?.let {
+                "ja (MAL ${it.malId}, ${it.fromStart}–${it.fromEnd} → ${it.toStart}–${it.toEnd})"
+            } ?: "nein"
+            trace(
+                "Titel-Slug=$slug, Quelle=$source, S$season/E$number, absolut=$absolute, " +
+                    "Staffeln=[${mappedSeasons.joinToString(",") { "${it.season}:${it.count}" }}], " +
+                    "MAL=$malId, Regel=$ruleText, Ziel=MAL ${result.malId} Folge ${result.episode}"
+            )
+            result
         }
     }
 
@@ -266,6 +285,7 @@ class AnimeEpisodeMapper(
         number: Int
     ): Int? {
         if (season <= 0 || number <= 0) return null
+        val slug = titleUrl.substringAfterLast('/')
         val details = try {
             loadDetails(source, titleUrl)
         } catch (c: CancellationException) {
@@ -273,12 +293,22 @@ class AnimeEpisodeMapper(
         } catch (t: Throwable) {
             onError(t)
             null
-        } ?: return null
+        } ?: run {
+            trace("Titel-Slug=$slug, Quelle=$source, S$season/E$number: Details fehlen (absolute Folge)")
+            return null
+        }
         val numbered = details.seasons
             .filter { it.number != null && it.number > 0 }
             .sortedBy { it.number }
-        if (numbered.none { it.number == season }) return null
+        if (numbered.none { it.number == season }) {
+            trace(
+                "Titel-Slug=$slug, Quelle=$source, S$season/E$number: " +
+                    "Staffel fehlt (absolute Folge, vorhanden: ${numbered.joinToString(",") { it.number.toString() }})"
+            )
+            return null
+        }
         var before = 0
+        val counts = ArrayList<String>()
         for (s in numbered) {
             val n = s.number ?: continue
             if (n >= season) break
@@ -289,11 +319,23 @@ class AnimeEpisodeMapper(
             } catch (t: Throwable) {
                 onError(t)
                 null
-            } ?: return null
-            if (list.isEmpty()) return null
+            } ?: run {
+                trace("Titel-Slug=$slug, Quelle=$source, S$season/E$number: Staffel $n nicht ladbar (absolute Folge)")
+                return null
+            }
+            if (list.isEmpty()) {
+                trace("Titel-Slug=$slug, Quelle=$source, S$season/E$number: Staffel $n leer (absolute Folge)")
+                return null
+            }
+            counts.add("$n:${list.size}")
             before += list.size
         }
-        return before + number
+        val absolute = before + number
+        trace(
+            "Titel-Slug=$slug, Quelle=$source, S$season/E$number, absolut=$absolute, " +
+                "Staffeln=[${counts.joinToString(",")}], MAL=fehlt, ohne MAL-Zuordnung"
+        )
+        return absolute
     }
 
     private suspend fun fetchCounts(

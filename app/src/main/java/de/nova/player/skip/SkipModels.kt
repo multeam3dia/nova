@@ -44,8 +44,15 @@ interface SkipProvider {
     suspend fun fetch(query: SkipQuery): List<SkipStamp>
 }
 
+data class SkipAttempt(
+    val provider: String,
+    val count: Int? = null,
+    val error: String? = null
+)
+
 data class SkipResult(
     val stamps: List<SkipStamp>,
     val source: String?,
-    val cached: Boolean
+    val cached: Boolean,
+    val attempts: List<SkipAttempt> = emptyList()
 )

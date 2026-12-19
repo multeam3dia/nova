@@ -12,7 +12,7 @@ import java.util.Locale
  */
 object Diagnose {
 
-    private const val MAX_LINES = 200
+    private const val MAX_LINES = 1000
     private const val CRASH_FILE = "nova-crash.txt"
 
     private val lines = ArrayDeque<String>()
@@ -49,6 +49,10 @@ object Diagnose {
 
     fun record(tag: String, error: Throwable) {
         log(tag, "${error.javaClass.simpleName}: ${error.message.orEmpty()}")
+    }
+
+    fun record(tag: String, context: String, error: Throwable) {
+        log(tag, "$context: ${error.javaClass.simpleName}: ${error.message.orEmpty()}")
     }
 
     /** All kept lines, with the last crash on top when there is one. */

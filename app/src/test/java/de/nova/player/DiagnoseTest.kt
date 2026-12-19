@@ -35,15 +35,28 @@ class DiagnoseTest {
 
     @Test
     fun logKeepsOnlyTheLastLines() {
-        val lines = 230
+        val lines = 1030
         for (i in 1..lines) Diagnose.log("Test", "Zeile $i")
         val dump = Diagnose.dump()
         val kept = dump.lines().filter { it.contains("Zeile ") }
-        assertEquals(200, kept.size)
-        assertTrue(dump.contains("Zeile 230"))
-        assertFalse(dump.contains("Zeile 30"))
+        assertEquals(1000, kept.size)
+        assertTrue(dump.contains("Zeile 1030"))
+        assertFalse(dump.lines().any { it.endsWith("Zeile 30") })
         Diagnose.clear()
         assertEquals("", Diagnose.dump())
+    }
+
+    @Test
+    fun recordWithContextKeepsTitleAndScrubsLinks() {
+        Diagnose.record(
+            "Player",
+            "Titel=\"Test\", Art=ANIME, Quelle=SERIENSTREAM",
+            IllegalStateException("Abruf https://geheim.example/x fehlgeschlagen")
+        )
+        val dump = Diagnose.dump()
+        assertTrue(dump.contains("Player: Titel=\"Test\", Art=ANIME, Quelle=SERIENSTREAM:"))
+        assertTrue(dump.contains("IllegalStateException:"))
+        assertFalse(dump.contains("geheim.example"))
     }
 
     @Test

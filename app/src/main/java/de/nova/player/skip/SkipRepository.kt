@@ -6,7 +6,7 @@ class SkipRepository(
     private val providers: List<SkipProvider>,
     private val store: SkipStore,
     private val now: () -> Long = System::currentTimeMillis,
-    private val onError: (Throwable) -> Unit = {}
+    private val onError: (String, Throwable) -> Unit = { _, _ -> }
 ) {
     suspend fun load(query: SkipQuery): SkipResult {
         val key = SkipStore.key(query)
@@ -14,6 +14,7 @@ class SkipRepository(
         if (cached != null) return SkipResult(cached.stamps, cached.source, true)
 
         var hadError = false
+        val attempts = ArrayList<SkipAttempt>()
         for (provider in providers) {
             if (query.kind !in provider.supportedKinds) continue
             val stamps = try {
@@ -22,16 +23,23 @@ class SkipRepository(
                 throw c
             } catch (t: Throwable) {
                 hadError = true
-                onError(t)
+                attempts.add(
+                    SkipAttempt(
+                        provider.name,
+                        error = "${t.javaClass.simpleName}: ${t.message.orEmpty()}"
+                    )
+                )
+                onError(provider.name, t)
                 continue
             }
+            attempts.add(SkipAttempt(provider.name, count = stamps.size))
             if (stamps.isNotEmpty()) {
                 val sorted = stamps.sortedBy { it.startMs }
                 store.put(key, sorted, now(), provider.name)
-                return SkipResult(sorted, provider.name, false)
+                return SkipResult(sorted, provider.name, false, attempts)
             }
         }
         if (!hadError) store.put(key, emptyList(), now())
-        return SkipResult(emptyList(), null, false)
+        return SkipResult(emptyList(), null, false, attempts)
     }
 }

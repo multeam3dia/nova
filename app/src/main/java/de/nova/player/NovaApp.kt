@@ -191,7 +191,8 @@ class NovaApp : Application() {
                     cache.savedEpisodes(url)
                 }
             },
-            onError = { Diagnose.record("Anime-Folgen", it) }
+            onError = { Diagnose.record("Anime-Folgen", it) },
+            trace = { Diagnose.log("Folgen", it) }
         )
         val skipMapFile = File(filesDir, "skip_episode_map.json")
         skipEpisodeMapper = SkipEpisodeMapper(
@@ -272,7 +273,11 @@ class NovaApp : Application() {
                     } catch (c: CancellationException) {
                         throw c
                     } catch (t: Throwable) {
-                        Diagnose.record("Metadaten", t)
+                        Diagnose.record(
+                            "Metadaten",
+                            "Details laden: Art=$kind, Quelle=$source",
+                            t
+                        )
                         cached
                     }
                 } else cached
@@ -319,7 +324,12 @@ class NovaApp : Application() {
                 AnimeSkipProvider { settings.flow.first().animeSkipClientId }
             ),
             store = skipStore,
-            onError = { Diagnose.record("Skip", it) }
+            onError = { provider, t ->
+                Diagnose.log(
+                    "Skip",
+                    "Provider=$provider: ${t.javaClass.simpleName}: ${t.message.orEmpty()}"
+                )
+            }
         )
         scope.launch { libraryFor(LibraryStore.DEFAULT_PROFILE).load() }
         // Update APKs from an earlier run are not needed anymore.
@@ -515,7 +525,7 @@ class NovaApp : Application() {
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
-            Diagnose.record("Metadaten", t)
+            Diagnose.record("Metadaten", "MDBList-Zugang: Einstellungen lesen", t)
             return null
         }
         val now = System.currentTimeMillis()
@@ -533,7 +543,7 @@ class NovaApp : Application() {
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
-                Diagnose.record("Metadaten", t)
+                Diagnose.record("Metadaten", "MDBList-Zugang: Token erneuern", t)
             }
         }
         if (prefs.mdbListKey.isNotBlank()) return MdbListAuth.ApiKey(prefs.mdbListKey)
@@ -580,7 +590,11 @@ class NovaApp : Application() {
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
-            Diagnose.record("Anime-Folgen", t)
+            Diagnose.record(
+                "Anime-Folgen",
+                "MAL=$malId, Staffel=$season, Folge=$number, Quelle=$source",
+                t
+            )
             null
         }
     }
@@ -601,7 +615,11 @@ class NovaApp : Application() {
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
-            Diagnose.record("Anime-Folgen", t)
+            Diagnose.record(
+                "Anime-Folgen",
+                "Quelle=$source, Staffel=$season, Folge=$number",
+                t
+            )
             null
         }
     }
@@ -627,7 +645,11 @@ class NovaApp : Application() {
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
-            Diagnose.record("Skip-Mapping", t)
+            Diagnose.record(
+                "Skip-Mapping",
+                "absolut=$absoluteEpisode, TMDB=$tmdbId, TVDB=$tvdbId",
+                t
+            )
             null
         }
     }

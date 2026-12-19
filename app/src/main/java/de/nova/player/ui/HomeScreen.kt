@@ -48,6 +48,7 @@ import de.nova.player.data.ProgressEntry
 import de.nova.player.data.SearchLogic
 import de.nova.player.data.Settings
 import de.nova.player.data.SettingsStore
+import de.nova.player.data.TitleDiagnose
 import de.nova.player.source.Cards
 import de.nova.player.source.ContentSource
 import de.nova.player.source.Letters
@@ -143,7 +144,12 @@ fun HomeScreen(
                 throw c
             } catch (t: Throwable) {
                 if (seq != searchSeq) return@launch
-                Diagnose.record("Suche", t)
+                Diagnose.record(
+                    "Suche",
+                    "Suchbegriff=${TitleDiagnose.quoted(clean)}, " +
+                        "Bereich=${if (all) "ALLE" else chosen.name}",
+                    t
+                )
                 results = Load.Fail(Errors.message(t))
             }
         }
@@ -382,7 +388,7 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
             throw c
         } catch (t: Throwable) {
             ensureActive()
-            Diagnose.record("Beliebt", t)
+            Diagnose.record("Beliebt", "Art=${kind.name}, Bereich=Beliebt", t)
             Load.Fail(Errors.message(t))
         }
     }
@@ -467,7 +473,11 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit) {
                                                         throw c
                                                     } catch (t: Throwable) {
                                                         if (run == runId) {
-                                                            Diagnose.record("Beliebt", t)
+                                                            Diagnose.record(
+                                                                "Beliebt",
+                                                                "Art=${kind.name}, Gruppe=${TitleDiagnose.quoted(group.name)}, Seite=$next",
+                                                                t
+                                                            )
                                                         }
                                                         break
                                                     }
@@ -552,7 +562,7 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
             throw c
         } catch (t: Throwable) {
             if (run == runId) {
-                Diagnose.record("A-Z", t)
+                Diagnose.record("A-Z", "Art=${kind.name}, Buchstabe=$letter, Seite=1", t)
                 state = Load.Fail(Errors.message(t))
             }
         }
@@ -571,7 +581,7 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
                 } catch (c: CancellationException) {
                     throw c
                 } catch (t: Throwable) {
-                    if (run == runId) Diagnose.record("A-Z", t)
+                    if (run == runId) Diagnose.record("A-Z", "Art=${kind.name}, Buchstabe=$letter, Seite=$next", t)
                     break
                 }
                 if (run != runId) return
@@ -620,7 +630,7 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit) {
                 } catch (c: CancellationException) {
                     throw c
                 } catch (t: Throwable) {
-                    if (run == runId) Diagnose.record("A-Z", t)
+                    if (run == runId) Diagnose.record("A-Z", "Art=${kind.name}, Buchstabe=$letter, Seite=$next", t)
                     break
                 }
                 if (run != runId) return@LaunchedEffect
@@ -810,7 +820,7 @@ private fun GenreSection(
             throw c
         } catch (t: Throwable) {
             ensureActive()
-            Diagnose.record("Genre", t)
+            Diagnose.record("Genre", "Art=${kind.name}, Bereich=Genres", t)
             Load.Fail(Errors.message(t))
         }
     }
@@ -842,7 +852,7 @@ private fun GenreSection(
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
-            if (run == moreRun) Diagnose.record("Genre", t)
+            if (run == moreRun) Diagnose.record("Genre", "Art=${kind.name}, Genre=${genre.slug}, Seite=1", t)
             Load.Fail(Errors.message(t))
         }
         // An old run must not write into the shared cards state of a new genre.
@@ -928,7 +938,11 @@ private fun GenreSection(
                                                         throw c
                                                     } catch (t: Throwable) {
                                                         if (run == moreRun) {
-                                                            Diagnose.record("Genre", t)
+                                                            Diagnose.record(
+                                                                "Genre",
+                                                                "Art=${kind.name}, Genre=${genre.slug}, Seite=${next + 1}",
+                                                                t
+                                                            )
                                                         }
                                                         break
                                                     }
@@ -978,7 +992,7 @@ private suspend fun loadGenreFirstPages(
                     } catch (c: CancellationException) {
                         throw c
                     } catch (t: Throwable) {
-                        Diagnose.record("Genre", t)
+                        Diagnose.record("Genre", "Art=${source.id.name}, Genre=${genre.slug}, Seite=1", t)
                         null
                     }
                 }

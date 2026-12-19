@@ -58,6 +58,7 @@ import de.nova.player.core.Details
 import de.nova.player.core.Episode
 import de.nova.player.core.Errors
 import de.nova.player.core.Kind
+import de.nova.player.core.Season
 import de.nova.player.core.SourceId
 import de.nova.player.data.ContentCache
 import de.nova.player.data.Diagnose
@@ -66,6 +67,7 @@ import de.nova.player.data.LibraryStore
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.Settings
 import de.nova.player.data.SettingsStore
+import de.nova.player.data.TitleDiagnose
 import de.nova.player.data.WatchEntry
 import de.nova.player.data.WatchLogic
 import de.nova.player.source.Sources
@@ -90,6 +92,17 @@ fun DetailScreen(
     val source = runCatching { SourceId.valueOf(sourceName) }.getOrNull()
         ?.let { Sources.byId(it) } ?: Sources.of(kind)
     fun normalize(d: Details): Details = if (d.kind == kind) d else d.copy(kind = kind)
+    fun detailsLine(d: Details, cached: Boolean): String =
+        "Titel=${TitleDiagnose.quoted(d.title)}, Art=${kind.name}, Quelle=${source.id.name}, " +
+            "Jahr=${d.year ?: "-"}, " +
+            "Staffeln=[${d.seasons.mapNotNull { it.number }.joinToString(",")}], " +
+            "Anime-Herkunft: ${TitleDiagnose.animeOrigin(kind, source.id)}, " +
+            "Cache=${if (cached) "ja" else "nein"}"
+    fun episodesLine(d: Details, season: Season, list: List<Episode>, cached: Boolean): String =
+        "Titel=${TitleDiagnose.quoted(d.title)}, Art=${kind.name}, Quelle=${source.id.name}, " +
+            "Staffel=${season.label}, Folgen=${list.size}" +
+            (if (list.isEmpty()) "" else ", Erste=${list.minOf { it.number }}, Letzte=${list.maxOf { it.number }}") +
+            ", Cache=${if (cached) "ja" else "nein"}"
     var details by remember(url) { mutableStateOf<Load<Details>>(Load.Loading) }
     var episodes by remember(url) { mutableStateOf<Load<List<Episode>>>(Load.Idle) }
     // Null until the details are there, so the app never starts on "Filme".
@@ -122,17 +135,24 @@ fun DetailScreen(
             val normalized = normalize(cached)
             if (normalized != cached) cache.putDetails(url, normalized)
             details = Load.Ok(normalized)
+            Diagnose.log("Details", detailsLine(normalized, cached = true))
             return@LaunchedEffect
         }
         details = Load.Loading
         details = try {
             val fetched = normalize(source.details(url))
             cache.putDetails(url, fetched)
+            Diagnose.log("Details", detailsLine(fetched, cached = false))
             Load.Ok(fetched)
         } catch (c: kotlinx.coroutines.CancellationException) {
             throw c
         } catch (t: Throwable) {
-            Diagnose.record("Details", t)
+            Diagnose.record(
+                "Details",
+                "Art=${kind.name}, Quelle=${source.id.name}, " +
+                    "Titel-Slug=${url.substringAfterLast('/')}",
+                t
+            )
             Load.Fail(Errors.message(t))
         }
     }
@@ -169,17 +189,24 @@ fun DetailScreen(
         val cached = cache.episodes(season.url)
         if (cached != null) {
             episodes = Load.Ok(cached)
+            Diagnose.log("Folgen", episodesLine(d, season, cached, cached = true))
             return@LaunchedEffect
         }
         episodes = Load.Loading
         episodes = try {
             val fetched = source.episodes(season.url)
             cache.putEpisodes(season.url, fetched)
+            Diagnose.log("Folgen", episodesLine(d, season, fetched, cached = false))
             Load.Ok(fetched)
         } catch (c: kotlinx.coroutines.CancellationException) {
             throw c
         } catch (t: Throwable) {
-            Diagnose.record("Folgen", t)
+            Diagnose.record(
+                "Folgen",
+                "Titel=${TitleDiagnose.quoted(d.title)}, Art=${kind.name}, " +
+                    "Quelle=${source.id.name}, Staffel=${season.label}",
+                t
+            )
             Load.Fail(Errors.message(t))
         }
     }

@@ -137,7 +137,7 @@ object WatchLogic {
                 } catch (t: CancellationException) {
                     throw t
                 } catch (t: Throwable) {
-                    Diagnose.record("Folgen", t)
+                    Diagnose.record("Folgen", "Staffel=${season.label}, Nummer=${season.number}", t)
                     null
                 }
                 if (fetched != null) {

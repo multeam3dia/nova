@@ -81,15 +81,38 @@ class AnimeEpisodeMapTest {
     @Test
     fun absoluteEpisodeWorksWithoutMalId() = runBlocking {
         val seasons = listOf(Season("Staffel 1", "s1", 1), Season("Staffel 2", "s2", 2))
+        val traces = ArrayList<String>()
         val mapper = AnimeEpisodeMapper(
             store = AnimeEpisodeMapStore({ null }, {}),
             loadDetails = { _, _ -> details(SourceId.ANIWORLD, seasons) },
             loadEpisodes = { _, url -> if (url == "s1") episodes(1, 29) else episodes(2, 27) },
-            loadRules = { emptyList() }
+            loadRules = { emptyList() },
+            trace = { traces.add(it) }
         )
         assertEquals(46, mapper.absoluteEpisode("https://aniworld.to/anime/test", SourceId.ANIWORLD, 2, 17))
+        assertTrue(traces.any { it.contains("absolut=46") && it.contains("Staffeln=[1:29]") && it.contains("MAL=fehlt") })
         assertNull(mapper.absoluteEpisode("https://aniworld.to/anime/test", SourceId.ANIWORLD, 2, 0))
         assertNull(mapper.map("https://aniworld.to/anime/test", SourceId.ANIWORLD, null, 2, 17))
+    }
+
+    @Test
+    fun mappingTraceShowsSeasonCountsAndRelationRule() = runBlocking {
+        val seasons = listOf(Season("Staffel 1", "s1", 1), Season("Staffel 2", "s2", 2))
+        val traces = ArrayList<String>()
+        val mapper = AnimeEpisodeMapper(
+            store = AnimeEpisodeMapStore({ null }, {}),
+            loadDetails = { _, _ -> details(SourceId.SERIENSTREAM, seasons) },
+            loadEpisodes = { _, url -> if (url == "s1") episodes(1, 25) else episodes(2, 12) },
+            loadRules = { listOf(MalRelationRule(26, 37, 25777, 1, 12)) },
+            trace = { traces.add(it) }
+        )
+        val mapped = mapper.map("https://serienstream.to/serie/x", SourceId.SERIENSTREAM, 16498, 2, 1)
+        assertEquals(25777, mapped?.malId)
+        assertTrue(traces.any {
+            it.contains("Quelle=SERIENSTREAM") && it.contains("S2/E1, absolut=26") &&
+                it.contains("Staffeln=[1:25,2:0]") && it.contains("Regel=ja") &&
+                it.contains("Ziel=MAL 25777 Folge 1")
+        })
     }
 
     @Test

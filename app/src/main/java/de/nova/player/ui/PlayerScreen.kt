@@ -98,6 +98,8 @@ import de.nova.player.data.LibraryStore
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.Settings
 import de.nova.player.data.SubtitleOptions
+import de.nova.player.data.TitleDiagnose
+import de.nova.player.metadata.TitleMetadata
 import de.nova.player.player.DynamicRangeCompressor
 import de.nova.player.player.PlaybackChoice
 import de.nova.player.player.PlaybackStartGate
@@ -161,6 +163,15 @@ fun PlayerScreen(
         ?.let { Sources.byId(it) } ?: Sources.of(kind)
     val scope = rememberCoroutineScope()
     var now by remember(pageUrl) { mutableStateOf(NowPlaying(pageUrl, title, season, number)) }
+    fun titleContext(play: NowPlaying = now): String =
+        TitleDiagnose.titlePart(
+            showTitle.ifBlank { play.title },
+            null,
+            kind,
+            source.id,
+            if (kind == Kind.MOVIE) null else play.season,
+            play.number
+        ) + "; Anime-Herkunft: ${TitleDiagnose.animeOrigin(kind, source.id)}"
     var advancing by remember { mutableStateOf(false) }
     var state by remember(pageUrl) { mutableStateOf<PlayState>(PlayState.Loading) }
     var attempt by remember(pageUrl) { mutableStateOf(0) }
@@ -175,6 +186,10 @@ fun PlayerScreen(
     var playbackStarted by remember(now.url) { mutableStateOf(false) }
     var skipStamps by remember(now.url) { mutableStateOf<List<SkipStamp>?>(null) }
     var durationMs by remember(now.url) { mutableStateOf(0L) }
+    var playerHoster by remember(now.url) { mutableStateOf("") }
+    var playerTrack by remember(now.url) { mutableStateOf("") }
+    var playerFailures by remember(now.url) { mutableStateOf(emptyList<String>()) }
+    var playerFallback by remember(now.url) { mutableStateOf(false) }
     var skipSeek by remember(now.url) { mutableStateOf<SkipSeek?>(null) }
     var seekId by remember { mutableStateOf(0) }
     var hasNextEpisode by remember(now.url) { mutableStateOf(false) }
@@ -237,9 +252,11 @@ fun PlayerScreen(
         state = try {
             val hosters = source.hosters(now.url)
             if (hosters.isEmpty()) {
+                Diagnose.log("Player", "${titleContext()}; keine Hoster auf der Seite")
                 PlayState.Fail("Kein Anbieter auf dieser Seite.")
             } else {
                 var last: Throwable? = null
+                val failures = ArrayList<String>()
                 suspend fun tryAll(candidates: List<de.nova.player.core.Hoster>): PlayState.Ready? {
                     for (hoster in candidates) {
                         try {
@@ -249,6 +266,7 @@ fun PlayerScreen(
                             throw c
                         } catch (t: Throwable) {
                             last = t
+                            failures.add("${hoster.name}: ${t.javaClass.simpleName}")
                         }
                     }
                     return null
@@ -265,21 +283,39 @@ fun PlayerScreen(
                     )
                     val tracked = tryAll(withTrack)
                     if (tracked == null) {
-                        last?.let { Diagnose.record("Player", it) }
+                        Diagnose.log(
+                            "Player",
+                            "${titleContext()}; Spur=${TitleDiagnose.quoted(settings.track)} " +
+                                "nicht verfügbar; Fehlversuche=${failures.joinToString("; ").ifEmpty { "keine" }}"
+                        )
+                        last?.let { Diagnose.record("Player", titleContext(), it) }
                         trackMissing = settings.track
                         return@LaunchedEffect
                     }
                     tracked
                 }
+                if (ready != null) {
+                    playerHoster = ready.hoster
+                    playerTrack = settings.track
+                    playerFailures = failures
+                    playerFallback = fallbackChosen
+                }
                 ready ?: last?.let { error ->
-                    Diagnose.record("Player", error)
+                    Diagnose.record(
+                        "Player",
+                        "${titleContext()}; Fehlversuche=${failures.joinToString("; ").ifEmpty { "keine" }}",
+                        error
+                    )
                     PlayState.Fail(Errors.message(error))
-                } ?: PlayState.Fail("Kein Stream gefunden.")
+                } ?: run {
+                    Diagnose.log("Player", "${titleContext()}; kein Stream gefunden")
+                    PlayState.Fail("Kein Stream gefunden.")
+                }
             }
         } catch (c: kotlinx.coroutines.CancellationException) {
             throw c
         } catch (t: Throwable) {
-            Diagnose.record("Player", t)
+            Diagnose.record("Player", titleContext(), t)
             PlayState.Fail(Errors.message(t))
         }
     }
@@ -330,7 +366,7 @@ fun PlayerScreen(
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
-                Diagnose.record("Skip", t)
+                Diagnose.record("Skip", "${titleContext()}; Aktion=Nächste Folge", t)
             } finally {
                 advancing = false
             }
@@ -355,14 +391,60 @@ fun PlayerScreen(
     LaunchedEffect(now.url, playbackStarted, durationMs > 0) {
         if (!playbackStarted || durationMs <= 0L) return@LaunchedEffect
         val knownDuration = durationMs
-        var diagMalId: Int? = null
+        var diagMeta: TitleMetadata? = null
         var diagMapped: de.nova.player.metadata.MappedMalEpisode? = null
+        var diagAbsolute: Int? = null
         var diagTmdb: ServiceEpisode? = null
         var diagTvdb: ServiceEpisode? = null
+        fun logPlayer(meta: TitleMetadata?) {
+            Diagnose.log(
+                "Player",
+                TitleDiagnose.playerLine(
+                    meta?.title ?: showTitle.ifBlank { now.title },
+                    meta?.year,
+                    kind,
+                    source.id,
+                    if (kind == Kind.MOVIE) null else now.season,
+                    now.number,
+                    playerHoster,
+                    playerTrack,
+                    playerFallback,
+                    playerFailures,
+                    meta
+                )
+            )
+        }
+        fun skipContext() = SkipDiagnose.Context(
+            title = diagMeta?.title ?: showTitle,
+            year = diagMeta?.year,
+            kind = kind,
+            source = source.id,
+            season = if (kind == Kind.MOVIE) null else now.season,
+            episode = now.number,
+            absoluteEpisode = diagAbsolute,
+            durationMs = knownDuration,
+            meta = diagMeta,
+            mapped = diagMapped,
+            tmdb = diagTmdb,
+            tvdb = diagTvdb
+        )
         skipStamps = try {
             withTimeoutOrNull(20_000) {
                 val meta = app.resolveMetadata(kind, now.url, showTitle, source.id)
-                diagMalId = meta?.ids?.mal
+                diagMeta = meta
+                Diagnose.log(
+                    "Metadaten",
+                    TitleDiagnose.metadataLine(
+                        meta,
+                        showTitle,
+                        null,
+                        kind,
+                        source.id,
+                        if (kind == Kind.MOVIE) null else now.season,
+                        now.number
+                    )
+                )
+                logPlayer(meta)
                 val titleUrl = source.titleUrl(now.url)
                 val mapped = app.mapMalEpisode(
                     kind = kind,
@@ -376,6 +458,7 @@ fun PlayerScreen(
                 diagMapped = mapped
                 val absolute = mapped?.absoluteEpisode
                     ?: app.absoluteEpisodeForSkip(kind, now.url, now.season, now.number, source.id)
+                diagAbsolute = absolute
                 // Only anime can differ from the service's season order. Regular
                 // series and films keep their source season and episode.
                 val serviceMap = if (kind != Kind.ANIME || absolute == null) null else {
@@ -402,22 +485,18 @@ fun PlayerScreen(
                     tvdbEpisode = diagTvdb?.episode
                 )
                 val result = app.skipRepository.load(query)
-                Diagnose.log(
-                    "Skip",
-                    SkipDiagnose.line(meta?.ids?.mal, mapped, diagTmdb, diagTvdb, result)
-                )
+                Diagnose.log("Skip", SkipDiagnose.line(skipContext(), result))
                 result.stamps
             } ?: run {
-                Diagnose.log(
-                    "Skip",
-                    SkipDiagnose.timeoutLine(diagMalId, diagMapped, diagTmdb, diagTvdb)
-                )
+                logPlayer(diagMeta)
+                Diagnose.log("Skip", SkipDiagnose.timeoutLine(skipContext()))
                 emptyList()
             }
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
-            Diagnose.record("Skip", t)
+            logPlayer(diagMeta)
+            Diagnose.record("Skip", "${titleContext()}; Dauer=${knownDuration / 1000} s", t)
             emptyList()
         }
     }
@@ -490,6 +569,14 @@ fun PlayerScreen(
                             app.ensureMetadata(kind, active.url, showTitle, source.id)
                             playbackStarted = true
                         },
+                        onPlayerError = { error ->
+                            Diagnose.log(
+                                "Player",
+                                "${titleContext(active)}; Wiedergabefehler: " +
+                                    "Code=${error.errorCode} (${error.errorCodeName}), " +
+                                    "${error.javaClass.simpleName}: ${error.message.orEmpty()}"
+                            )
+                        },
                         // The player view owns the keys of the remote, so it reports
                         // every key press, seek and shown controller to Compose.
                         onUserInteraction = {
@@ -545,7 +632,7 @@ fun PlayerScreen(
                                         advancing = false
                                         throw c
                                     } catch (t: Throwable) {
-                                        Diagnose.record("Autoplay", t)
+                                        Diagnose.record("Autoplay", titleContext(active), t)
                                         null
                                     }
                                     if (next != null) {
@@ -953,6 +1040,7 @@ private fun VideoSurface(
     onProgress: (Long, Long) -> Unit,
     /** Last report before the player closes. Not throttled. */
     onProgressFinal: (Long, Long) -> Unit = onProgress,
+    onPlayerError: (androidx.media3.common.PlaybackException) -> Unit = {},
     onPosition: (Long, Long) -> Unit = { _, _ -> },
     onSeek: (Long) -> Unit = {},
     skipSeek: SkipSeek? = null,
@@ -1086,6 +1174,10 @@ private fun VideoSurface(
                 if (playbackState == Player.STATE_ENDED) {
                     onEnded(player.currentPosition, player.duration.coerceAtLeast(0))
                 }
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                onPlayerError(error)
             }
         }
         player.addListener(listener)
