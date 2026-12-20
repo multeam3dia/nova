@@ -39,7 +39,7 @@ class SearchSessionLogicTest {
     }
 
     @Test
-    fun personLabelShowsRoleAndKindOnlyWhenWanted() {
+    fun personSubtitleShowsRoleAndKindOnlyWhenWanted() {
         val person = PersonHit(
             name = "Darko Peric",
             url = "https://serienstream.to/schauspieler/darko-peric",
@@ -47,11 +47,11 @@ class SearchSessionLogicTest {
             source = SourceId.SERIENSTREAM,
             kind = Kind.SERIES
         )
-        assertEquals("Darko Peric · Schauspieler", SearchSessionLogic.personLabel(person, false))
-        assertEquals("Darko Peric · Schauspieler · Serie", SearchSessionLogic.personLabel(person, true))
+        assertEquals("Schauspieler", SearchSessionLogic.personSubtitle(person, false))
+        assertEquals("Schauspieler · Serie", SearchSessionLogic.personSubtitle(person, true))
         val film = person.copy(name = "Heath Ledger", role = null, kind = Kind.MOVIE)
-        assertEquals("Heath Ledger · Film", SearchSessionLogic.personLabel(film, true))
-        assertEquals("Heath Ledger", SearchSessionLogic.personLabel(film, false))
+        assertEquals("Film", SearchSessionLogic.personSubtitle(film, true))
+        assertEquals("", SearchSessionLogic.personSubtitle(film, false))
     }
 
     @Test

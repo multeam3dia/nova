@@ -969,6 +969,10 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.54 (20.12.2026)
+
+- Suche: Personen-Treffer sehen jetzt anders aus als die Chips des Suchverlaufs. Es sind kompakte Karten mit rundem orangem Personen-Symbol, fettem Namen, Rolle und Art darunter sowie einem Pfeil. So sind Personen auf einen Blick von Suchbegriffen zu unterscheiden.
+
 ## Stand 0.9.53 (19.12.2026)
 
 - Weiterschauen: Ein fertiger Eintrag startet jetzt direkt die Fortsetzung, wie „Weiterspielen“ auf der Titelseite. Eine angefangene Folge wird an ihrer Stelle fortgesetzt; sonst startet die nächste ungesehene Folge, auch am Anfang der nächsten Staffel. Nur wenn alle Folgen fertig sind, öffnet sich die Titelseite.

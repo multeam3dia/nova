@@ -27,10 +27,9 @@ internal object SearchSessionLogic {
         return clean.isNotEmpty() && !showsResults(shownScope, shownText, scope, clean)
     }
 
-    /** Label of a person chip: name, role and, when all catalogs are active, the kind. */
-    fun personLabel(person: PersonHit, showKind: Boolean): String {
-        val parts = ArrayList<String>(3)
-        parts.add(person.name)
+    /** Subtitle of a person card: role and, when all catalogs are active, the kind. */
+    fun personSubtitle(person: PersonHit, showKind: Boolean): String {
+        val parts = ArrayList<String>(2)
         person.role?.trim()?.takeIf { it.isNotEmpty() }?.let { parts.add(it) }
         if (showKind) parts.add(person.kind.single)
         return parts.joinToString(" · ")
