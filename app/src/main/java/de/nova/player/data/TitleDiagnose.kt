@@ -182,3 +182,29 @@ object TitleDiagnose {
         "Fallback=${if (fallback) "ja" else "nein"}" +
         "; Fehlversuche=${failures.joinToString("; ").ifEmpty { "keine" }}"
 }
+
+/**
+ * Remembers what one visit of the detail screen already wrote to the log.
+ * The screen can leave and re-enter the composition on the way to the player
+ * and back, without writing details or the same season a second time.
+ */
+class DetailLogGate(
+    detailsUrl: String? = null,
+    seasonUrls: List<String> = emptyList()
+) {
+    var detailsUrl: String? = detailsUrl
+        private set
+    private val seasonUrls = seasonUrls.toMutableSet()
+
+    fun savedSeasons(): List<String> = seasonUrls.toList()
+
+    /** True only the first time this visit sees [url]. */
+    fun takeDetails(url: String): Boolean {
+        if (detailsUrl == url) return false
+        detailsUrl = url
+        return true
+    }
+
+    /** True only the first time this visit reads the episodes of [seasonUrl]. */
+    fun takeEpisodes(seasonUrl: String): Boolean = seasonUrls.add(seasonUrl)
+}

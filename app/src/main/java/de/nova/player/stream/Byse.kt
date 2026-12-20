@@ -1,7 +1,9 @@
 package de.nova.player.stream
 
+import de.nova.player.core.HttpError
 import de.nova.player.core.Net
 import de.nova.player.core.Stream
+import de.nova.player.data.Diagnose
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -42,37 +44,65 @@ object Byse {
 
     private val accept = "application/json, text/plain, */*"
 
-    suspend fun resolve(embedUrl: String): Stream? =
+    suspend fun resolve(embedUrl: String, pageUrl: String? = null): Stream? =
         try {
-            embedFlow(embedUrl)
+            embedFlow(embedUrl, pageUrl)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Diagnose.log("Byse", "Abbruch: ${errorText(e)}")
             null
         }
 
-    private suspend fun embedFlow(link: String): Stream? {
-        val http = link.toHttpUrlOrNull() ?: return null
+    private suspend fun embedFlow(link: String, pageUrl: String?): Stream? {
+        val http = link.toHttpUrlOrNull() ?: return fail("Start", "Adresse ist ungültig")
         val segments = http.pathSegments
-        if (segments.size < 2) return null
+        if (segments.size < 2) return fail("Start", "Pfad enthält keinen Video-Code")
         val type = segments[segments.size - 2]
         val code = segments.last()
-        if (type != "e" && type != "d") return null
-        val domain = origin(link) ?: return null
+        if (type != "e" && type != "d") {
+            return fail("Start", "Pfadtyp \"$type\" wird nicht unterstützt")
+        }
+        val domain = origin(link) ?: return fail("Start", "Host fehlt")
         val prefix = if (type == "e") "embed/" else ""
-        val initialHeaders = mapOf(
+        val pageHost = pageUrl?.toHttpUrlOrNull()?.host
+        Diagnose.log(
+            "Byse",
+            "Start: Host=${http.host}, Typ=$type, Seite=${pageHost ?: "unbekannt"}"
+        )
+        val embedExtra = embedHeaders(link, pageUrl)
+        val initialHeaders = linkedMapOf(
             "Referer" to link,
             "Origin" to domain,
             "Accept" to accept,
             "User-Agent" to UA
+        ).apply { putAll(embedExtra) }
+
+        val details = getText(
+            "Details",
+            "$domain/api/videos/$code/${prefix}details",
+            initialHeaders
+        ) ?: return null
+        if (parseObj(details) == null) return fail("Details", "Antwort ist kein JSON-Objekt")
+        val frame = jsonString(details, "embed_frame_url")?.takeIf { it.startsWith("http") }
+            ?: return fail("Details", "Antwort enthält keine gültige Rahmen-Adresse")
+        val playbackDomain = origin(frame) ?: return fail("Details", "Rahmen-Adresse ist ungültig")
+        Diagnose.log(
+            "Byse",
+            "Details: ok, Rahmen=${frame.toHttpUrlOrNull()?.host ?: playbackDomain}"
         )
 
-        val details = Net.apiText("$domain/api/videos/$code/${prefix}details", initialHeaders)
-        val frame = jsonString(details, "embed_frame_url")?.takeIf { it.startsWith("http") }
-            ?: return null
-        val playbackDomain = origin(frame) ?: return null
-        val settings = Net.apiText("$domain/api/videos/$code/${prefix}settings", initialHeaders)
+        val settings = getText(
+            "Einstellungen",
+            "$domain/api/videos/$code/${prefix}settings",
+            initialHeaders
+        ) ?: return null
+        if (parseObj(settings) == null) return fail("Einstellungen", "Antwort ist kein JSON-Objekt")
         val captchaRequired = jsonBool(settings, "captcha_required")
+        Diagnose.log(
+            "Byse",
+            "Einstellungen: ok, Captcha=${if (captchaRequired) "ja" else "nein"}"
+        )
 
         val accessHeaders = mapOf(
             "Referer" to frame,
@@ -80,17 +110,28 @@ object Byse {
             "Accept" to accept,
             "User-Agent" to UA
         )
-        val challenge = Net.apiPostJson(
+        val challenge = postJson(
+            "Challenge",
             "$playbackDomain/api/videos/access/challenge",
             "",
             accessHeaders
-        )
-        val challengeId = jsonString(challenge, "challenge_id") ?: return null
-        val nonce = jsonString(challenge, "nonce") ?: return null
+        ) ?: return null
+        if (parseObj(challenge) == null) return fail("Challenge", "Antwort ist kein JSON-Objekt")
+        val challengeId = jsonString(challenge, "challenge_id")
+            ?: return fail("Challenge", "Antwort enthält keine Challenge-ID")
+        val nonce = jsonString(challenge, "nonce")
+            ?: return fail("Challenge", "Antwort enthält keinen Nonce")
+        Diagnose.log("Byse", "Challenge: ok")
 
         var viewerId = randomId()
         var deviceId = randomId()
-        val attestation = attestation(nonce)
+        val attestation = try {
+            attestation(nonce)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return fail("Attest", errorText(e))
+        }
         val attestBody = buildJsonObject {
             put("viewer_id", viewerId)
             put("device_id", deviceId)
@@ -123,7 +164,8 @@ object Byse {
             )
             put("attributes", buildJsonObject { put("entropy", "high") })
         }.toString()
-        val attestJson = Net.apiPostJson(
+        val attestJson = postJson(
+            "Attest",
             "$playbackDomain/api/videos/access/attest",
             attestBody,
             mapOf(
@@ -132,38 +174,58 @@ object Byse {
                 "Content-Type" to "application/json",
                 "User-Agent" to UA
             )
-        )
-        val token = jsonString(attestJson, "token") ?: return null
+        ) ?: return null
+        if (parseObj(attestJson) == null) return fail("Attest", "Antwort ist kein JSON-Objekt")
+        val token = jsonString(attestJson, "token")
+            ?: return fail("Attest", "Antwort enthält kein Token")
         viewerId = jsonString(attestJson, "viewer_id") ?: viewerId
         deviceId = jsonString(attestJson, "device_id") ?: deviceId
-        val confidence = jsonNumber(attestJson, "confidence") ?: return null
+        val confidence = jsonNumber(attestJson, "confidence")
+            ?: return fail("Attest", "Antwort enthält keine Vertrauensangabe")
+        Diagnose.log("Byse", "Attest: ok")
         val fingerprint = buildJsonObject {
             put("token", token)
             put("viewer_id", viewerId)
             put("device_id", deviceId)
             put("confidence", JsonPrimitive(confidence))
         }
+        val fingerprintBody = buildJsonObject { put("fingerprint", fingerprint) }.toString()
 
         val playbackHeaders = mutableMapOf(
             "Referer" to frame,
             "Origin" to playbackDomain,
-            "X-Embed-Parent" to link,
             "Content-Type" to "application/json",
             "Accept" to accept,
-            "User-Agent" to UA
-        )
+            "User-Agent" to UA,
+            "Cookie" to "byse_viewer_id=$viewerId; byse_device_id=$deviceId"
+        ).apply { putAll(embedExtra) }
         if (captchaRequired) {
             val capHeaders = playbackHeaders.toMap()
-            val captcha = Net.apiPostJson(
+            val captcha = postJson(
+                "Captcha",
                 "$playbackDomain/api/videos/$code/embed/captcha",
-                buildJsonObject { put("fingerprint", fingerprint) }.toString(),
+                fingerprintBody,
                 capHeaders
-            )
-            val powNonce = jsonString(captcha, "pow_nonce") ?: return null
-            val powToken = jsonString(captcha, "pow_token") ?: return null
+            ) ?: return null
+            if (parseObj(captcha) == null) return fail("Captcha", "Antwort ist kein JSON-Objekt")
+            val powNonce = jsonString(captcha, "pow_nonce")
+                ?: return fail("Captcha", "Antwort enthält keinen PoW-Nonce")
+            val powToken = jsonString(captcha, "pow_token")
+                ?: return fail("Captcha", "Antwort enthält kein PoW-Token")
             val difficulty = jsonInt(captcha, "pow_difficulty") ?: 16
-            val solution = withContext(Dispatchers.Default) { solvePow(powNonce, difficulty) }
-            val verify = Net.apiPostJson(
+            Diagnose.log("Byse", "Captcha: ok, PoW-Schwierigkeit=$difficulty")
+            val startedNs = System.nanoTime()
+            val solution = try {
+                withContext(Dispatchers.Default) { solvePow(powNonce, difficulty) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return fail("PoW", errorText(e))
+            }
+            val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L
+            Diagnose.log("Byse", "PoW: ok, Schwierigkeit=$difficulty, Dauer=$elapsedMs ms")
+            val verify = postJson(
+                "Verify",
                 "$playbackDomain/api/videos/$code/embed/captcha/verify",
                 buildJsonObject {
                     put("pow_token", powToken)
@@ -171,17 +233,33 @@ object Byse {
                     put("fingerprint", fingerprint)
                 }.toString(),
                 capHeaders
-            )
-            val captchaToken = jsonString(verify, "token") ?: return null
+            ) ?: return null
+            if (parseObj(verify) == null) return fail("Verify", "Antwort ist kein JSON-Objekt")
+            val verifyStatus = jsonString(verify, "status")
+            val captchaToken = jsonString(verify, "token")
+            if (verifyStatus != "ok" || captchaToken.isNullOrBlank()) {
+                val reason = if (verifyStatus != "ok") {
+                    "Status=${verifyStatus ?: "unbekannt"}"
+                } else {
+                    "Antwort unvollständig"
+                }
+                return fail("Verify", reason)
+            }
+            Diagnose.log("Byse", "Verify: ok")
             playbackHeaders["X-Captcha-Token"] = captchaToken
         }
 
-        val playbackJson = Net.apiPostJson(
+        val playbackJson = postJson(
+            "Playback",
             "$playbackDomain/api/videos/$code/embed/playback",
-            buildJsonObject { put("fingerprint", fingerprint) }.toString(),
+            fingerprintBody,
             playbackHeaders
-        )
+        ) ?: return null
+        Diagnose.log("Byse", "Playback: ok")
         val source = decodePlayback(playbackJson) ?: return null
+        Diagnose.log("Byse", "Entschlüsselung: ok")
+        val sourceHost = source.toHttpUrlOrNull()?.host ?: "unbekannt"
+        Diagnose.log("Byse", "Ergebnis: Stream gefunden, Quelle=$sourceHost")
         // The CDN binds the signed playlist to the User-Agent of the API call.
         return Stream(
             source,
@@ -199,6 +277,57 @@ object Byse {
 
     private fun randomId(): String = UUID.randomUUID().toString().replace("-", "")
 
+    private fun fail(step: String, reason: String): Stream? {
+        Diagnose.log("Byse", "$step: fehlgeschlagen: $reason")
+        return null
+    }
+
+    private fun errorText(error: Throwable): String = when {
+        error is HttpError -> "HTTP ${error.code}"
+        error.message.isNullOrBlank() -> error.javaClass.simpleName
+        else -> "${error.javaClass.simpleName}: ${error.message}"
+    }
+
+    private suspend fun getText(
+        step: String,
+        url: String,
+        headers: Map<String, String>
+    ): String? = try {
+        Net.apiText(url, headers)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Diagnose.log("Byse", "$step: fehlgeschlagen: ${errorText(e)}")
+        null
+    }
+
+    private suspend fun postJson(
+        step: String,
+        url: String,
+        body: String,
+        headers: Map<String, String>
+    ): String? = try {
+        Net.apiPostJson(url, body, headers)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Diagnose.log("Byse", "$step: fehlgeschlagen: ${errorText(e)}")
+        null
+    }
+
+    /** Browser-like parent headers; some embeds only allow listed domains. */
+    private fun embedHeaders(link: String, pageUrl: String?): Map<String, String> {
+        val headers = LinkedHashMap<String, String>()
+        val page = pageUrl?.trim()?.takeIf { it.isNotEmpty() }
+        if (page != null) {
+            val host = page.toHttpUrlOrNull()?.host
+            if (!host.isNullOrBlank()) headers["X-Embed-Origin"] = host.removePrefix("www.")
+            headers["X-Embed-Referer"] = page
+        }
+        headers["X-Embed-Parent"] = link
+        return headers
+    }
+
     private class Attestation(val signature: String, val publicKey: JsonObject)
 
     private fun attestation(nonce: String): Attestation {
@@ -206,8 +335,8 @@ object Byse {
         generator.initialize(ECGenParameterSpec("secp256r1"))
         val pair = generator.generateKeyPair()
         val publicKey = pair.public as ECPublicKey
-        val x = base64Url(stripLeadingZero(publicKey.w.affineX.toByteArray()))
-        val y = base64Url(stripLeadingZero(publicKey.w.affineY.toByteArray()))
+        val x = base64Url(fixedCoordinate(publicKey.w.affineX.toByteArray()))
+        val y = base64Url(fixedCoordinate(publicKey.w.affineY.toByteArray()))
         val signer = Signature.getInstance("SHA256withECDSA")
         signer.initSign(pair.private)
         signer.update(nonce.toByteArray(Charsets.UTF_8))
@@ -239,49 +368,69 @@ object Byse {
     private fun stripLeadingZero(bytes: ByteArray): ByteArray =
         if (bytes.size > 1 && bytes[0] == 0.toByte()) bytes.copyOfRange(1, bytes.size) else bytes
 
+    /** P-256 coordinates are always 32 bytes, also when the first bytes are zero. */
+    internal fun fixedCoordinate(bytes: ByteArray): ByteArray {
+        val stripped = stripLeadingZero(bytes)
+        return when {
+            stripped.size == 32 -> stripped
+            stripped.size < 32 -> ByteArray(32 - stripped.size) + stripped
+            else -> stripped.copyOfRange(stripped.size - 32, stripped.size)
+        }
+    }
+
     private fun decodePlayback(apiJson: String): String? {
-        val root = parseObj(apiJson) ?: return null
-        val playback = root["playback"] as? JsonObject ?: return null
+        val root = parseObj(apiJson) ?: return decodeFail("Antwort ist kein JSON-Objekt")
+        val playback = root["playback"] as? JsonObject
+            ?: return decodeFail("Antwort enthält keine Wiedergabedaten")
         val rawParts = (playback["key_parts"] as? JsonArray)
             ?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty()
-        val version = (playback["version"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
-        val keys = playbackKeys(rawParts, version)
-
-        val iv = (playback["iv"] as? JsonPrimitive)?.content?.let(::base64Url) ?: return null
-        val payload = (playback["payload"] as? JsonPrimitive)?.content?.let(::base64Url) ?: return null
-        for (key in keys) {
-            val plain = try {
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(
-                    Cipher.DECRYPT_MODE,
-                    SecretKeySpec(key, "AES"),
-                    GCMParameterSpec(128, iv)
-                )
-                String(cipher.doFinal(payload), Charsets.UTF_8)
-            } catch (_: Exception) {
-                continue
-            }
-            bestSource(plain)?.let { return it }
+        if (rawParts.isEmpty()) return decodeFail("key_parts fehlen")
+        val version = (playback["version"] as? JsonPrimitive)?.content?.trim()?.toIntOrNull()
+        val key = playbackKey(rawParts, version)
+            ?: return decodeFail(
+                "Schlüssel aus key_parts ungültig " +
+                    "(Teile=${rawParts.size}, Version=${version ?: "fehlt"})"
+            )
+        val iv = (playback["iv"] as? JsonPrimitive)?.content?.let(::base64Url)
+            ?: return decodeFail("iv fehlt oder ist ungültig")
+        val payload = (playback["payload"] as? JsonPrimitive)?.content?.let(::base64Url)
+            ?: return decodeFail("payload fehlt oder ist ungültig")
+        if (payload.size < 16) {
+            return decodeFail("payload ist zu kurz (${payload.size} Bytes)")
         }
+        val plain = try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                SecretKeySpec(key, "AES"),
+                GCMParameterSpec(128, iv)
+            )
+            String(cipher.doFinal(payload), Charsets.UTF_8)
+        } catch (e: Exception) {
+            return decodeFail("Entschlüsselung fehlgeschlagen (${e.javaClass.simpleName})")
+        }
+        return bestSource(plain)
+            ?: decodeFail("entschlüsselte Daten enthalten keine Stream-Adresse")
+    }
+
+    private fun decodeFail(reason: String): String? {
+        Diagnose.log("Byse", "Entschlüsselung: fehlgeschlagen: $reason")
         return null
     }
 
-    private fun playbackKeys(rawParts: List<String>, version: Int): List<ByteArray> {
+    /** Same selection as the player script: version picks two of the 30 parts. */
+    private fun playbackKey(rawParts: List<String>, version: Int?): ByteArray? {
         val parts = rawParts.mapNotNull(::base64Url)
-        val keys = ArrayList<ByteArray>()
-        fun add(a: ByteArray?, b: ByteArray?) {
-            if (a == null || b == null || a.size + b.size != 32) return
-            val key = a + b
-            if (keys.none { it.contentEquals(key) }) keys.add(key)
-        }
-        if (version in 1..parts.size) add(parts[version - 1], parts[parts.size - version])
-        if (parts.size >= 2) add(parts[0], parts[1])
-        val halves = parts.filter { it.size == 16 }
-        if (halves.size >= 2) {
-            add(halves[0], halves[1])
-            add(halves[1], halves[0])
-        }
-        return keys
+        if (parts.size != rawParts.size) return null
+        val selected = if (version != null && version in 1..20) {
+            val first = version
+            val second = 31 - version
+            if (first <= parts.size && second <= parts.size) {
+                listOf(parts[first - 1], parts[second - 1])
+            } else parts
+        } else parts
+        val key = selected.fold(ByteArray(0)) { acc, bytes -> acc + bytes }
+        return key.takeIf { it.size == 32 }
     }
 
     private fun bestSource(plain: String): String? {
@@ -341,15 +490,17 @@ object Byse {
         words[1] = rotl(words[1] xor words[2], 7)
     }
 
-    private fun powHash(input: ByteArray): IntArray {
-        val state = intArrayOf(1779033703, -1150833019, 1013904242, -1521486534)
+    private fun powHash(input: ByteArray, state: IntArray, buffer: IntArray, out: IntArray) {
+        state[0] = 1779033703
+        state[1] = -1150833019
+        state[2] = 1013904242
+        state[3] = -1521486534
         for (value in input) {
             state[0] = state[0] + (value.toInt() and 0xFF)
             state[0] = rotl(state[0], 7)
             mix(state)
         }
         repeat(8) { mix(state) }
-        val buffer = IntArray(POW_SIZE)
         for (i in 0 until POW_SIZE) {
             mix(state)
             buffer[i] = state[0] xor state[2]
@@ -365,7 +516,6 @@ object Byse {
                 mix(state)
             }
         }
-        val out = IntArray(8)
         val chunk = POW_SIZE / 8
         for (i in 0 until 8) {
             mix(state)
@@ -379,7 +529,6 @@ object Byse {
             }
             out[i] = s xor state[2]
         }
-        return out
     }
 
     private fun leadingZeroBits(words: IntArray): Int {
@@ -402,11 +551,15 @@ object Byse {
             throw IllegalStateException("Die Prüfung ist zu schwer.")
         }
         val prefix = "$nonce:"
+        val state = IntArray(4)
+        val buffer = IntArray(POW_SIZE)
+        val out = IntArray(8)
         var candidate = 0
         while (true) {
             if (candidate and 0x3FF == 0) coroutineContext.ensureActive()
             val input = (prefix + candidate).toByteArray(Charsets.ISO_8859_1)
-            if (leadingZeroBits(powHash(input)) >= difficulty) return candidate.toString()
+            powHash(input, state, buffer, out)
+            if (leadingZeroBits(out) >= difficulty) return candidate.toString()
             candidate++
         }
     }

@@ -13,6 +13,7 @@ import de.nova.player.metadata.MetadataCandidate
 import de.nova.player.metadata.MdbListAuth
 import de.nova.player.metadata.MetadataCorrections
 import de.nova.player.metadata.MetadataOrigin
+import de.nova.player.metadata.MetadataPolicy
 import de.nova.player.metadata.MetadataProvider
 import de.nova.player.metadata.MetadataResolver
 import de.nova.player.metadata.MetadataService
@@ -25,8 +26,12 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -63,6 +68,240 @@ class MetadataServiceTest {
         assertEquals(1, loads)
         scope.cancel()
         gate.complete(Unit)
+        Unit
+    }
+
+    private fun fakeProvider(onSearch: () -> Unit = {}): MetadataProvider =
+        object : MetadataProvider {
+            override val origin = MetadataOrigin.TMDB
+            override suspend fun search(title: String, year: Int?, kind: Kind?): List<MetadataCandidate> {
+                onSearch()
+                val imdb = if (title == "B") "tt2222222" else "tt1234567"
+                return listOf(MetadataCandidate(title, 2024, MediaType.MOVIE, ExternalIds(imdb = imdb)))
+            }
+        }
+
+    private fun sharedService(
+        scope: CoroutineScope,
+        store: MetadataStore,
+        gate: CompletableDeferred<Unit>,
+        onLoad: () -> Unit = {},
+        onSearch: () -> Unit = {}
+    ): MetadataService {
+        val provider = fakeProvider(onSearch)
+        return MetadataService(
+            scope = scope,
+            store = store,
+            corrections = { MetadataCorrections() },
+            loadDetails = { _, _, titleUrl ->
+                onLoad()
+                gate.await()
+                Details(
+                    title = titleUrl.substringAfterLast('/').uppercase(),
+                    url = titleUrl,
+                    source = SourceId.FILMO,
+                    kind = Kind.MOVIE,
+                    year = "2024"
+                )
+            },
+            tmdbToken = { "" },
+            mdbAuth = { null },
+            newResolver = { _, _, corrections ->
+                MetadataResolver(provider, null, corrections, store, tmdb = provider)
+            },
+            now = { 1000L }
+        )
+    }
+
+    @Test
+    fun ensureAndResolveShareOneLookup() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        var loads = 0
+        var searches = 0
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val store = MetadataStore({ null }, {})
+        val url = "https://filmo.to/movies/kokuho"
+        val service = sharedService(scope, store, gate, { loads++ }, { searches++ })
+        service.ensure(Kind.MOVIE, url, "Kokuho", SourceId.FILMO)
+        val waiter = async(Dispatchers.Unconfined) {
+            service.resolve(Kind.MOVIE, url, "Kokuho", SourceId.FILMO)
+        }
+        assertEquals(1, loads)
+        assertEquals(0, searches)
+        gate.complete(Unit)
+        val record = waiter.await()
+        assertNotNull(record)
+        assertEquals(1, loads)
+        assertEquals(1, searches)
+        scope.cancel()
+        Unit
+    }
+
+    @Test
+    fun twoConcurrentResolvesShareOneLookup() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        var loads = 0
+        var searches = 0
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val store = MetadataStore({ null }, {})
+        val url = "https://filmo.to/movies/kokuho"
+        val service = sharedService(scope, store, gate, { loads++ }, { searches++ })
+        val first = async(Dispatchers.Unconfined) {
+            service.resolve(Kind.MOVIE, url, "Kokuho", SourceId.FILMO)
+        }
+        val second = async(Dispatchers.Unconfined) {
+            service.resolve(Kind.MOVIE, url, "Kokuho", SourceId.FILMO)
+        }
+        assertEquals(1, loads)
+        gate.complete(Unit)
+        val a = first.await()
+        val b = second.await()
+        assertNotNull(a)
+        assertEquals(a, b)
+        assertEquals(1, loads)
+        assertEquals(1, searches)
+        scope.cancel()
+        Unit
+    }
+
+    @Test
+    fun differentTitleUrlsRunSeparately() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        var loads = 0
+        var searches = 0
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val store = MetadataStore({ null }, {})
+        val service = sharedService(scope, store, gate, { loads++ }, { searches++ })
+        val first = async(Dispatchers.Unconfined) {
+            service.resolve(Kind.MOVIE, "https://filmo.to/movies/a", "A", SourceId.FILMO)
+        }
+        val second = async(Dispatchers.Unconfined) {
+            service.resolve(Kind.MOVIE, "https://filmo.to/movies/b", "B", SourceId.FILMO)
+        }
+        assertEquals(2, loads)
+        gate.complete(Unit)
+        assertNotNull(first.await())
+        assertNotNull(second.await())
+        assertEquals(2, loads)
+        assertEquals(2, searches)
+        scope.cancel()
+        Unit
+    }
+
+    @Test
+    fun cancelledWaitKeepsSharedLookupRunning() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        var loads = 0
+        var searches = 0
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val store = MetadataStore({ null }, {})
+        val url = "https://filmo.to/movies/kokuho"
+        val service = sharedService(scope, store, gate, { loads++ }, { searches++ })
+        service.ensure(Kind.MOVIE, url, "Kokuho", SourceId.FILMO)
+        assertEquals(1, loads)
+        val early = withTimeoutOrNull(50) {
+            service.resolve(Kind.MOVIE, url, "Kokuho", SourceId.FILMO)
+        }
+        assertNull(early)
+        gate.complete(Unit)
+        withTimeout(2_000) {
+            while (store.get(url) == null) yield()
+        }
+        assertEquals(1, loads)
+        assertEquals(1, searches)
+        assertNotNull(store.get(url))
+        scope.cancel()
+        Unit
+    }
+
+    @Test
+    fun newCallAfterCompletionStartsFreshLookup() = runBlocking {
+        var loads = 0
+        var searches = 0
+        var nowMs = 1000L
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val store = MetadataStore({ null }, {})
+        val url = "https://filmo.to/movies/kokuho"
+        val provider = fakeProvider { searches++ }
+        val service = MetadataService(
+            scope = scope,
+            store = store,
+            corrections = { MetadataCorrections() },
+            loadDetails = { _, _, titleUrl ->
+                loads++
+                Details(
+                    title = titleUrl.substringAfterLast('/').uppercase(),
+                    url = titleUrl,
+                    source = SourceId.FILMO,
+                    kind = Kind.MOVIE,
+                    year = "2024"
+                )
+            },
+            tmdbToken = { "" },
+            mdbAuth = { null },
+            newResolver = { _, _, corrections ->
+                MetadataResolver(provider, null, corrections, store, tmdb = provider, now = { nowMs })
+            },
+            now = { nowMs }
+        )
+        service.ensure(Kind.MOVIE, url, "Kokuho", SourceId.FILMO)
+        assertEquals(1, loads)
+        assertEquals(1, searches)
+        nowMs += MetadataPolicy.RECHECK_MS
+        service.ensure(Kind.MOVIE, url, "Kokuho", SourceId.FILMO)
+        assertEquals(2, loads)
+        assertEquals(2, searches)
+        nowMs += MetadataPolicy.RECHECK_MS
+        assertNotNull(service.resolve(Kind.MOVIE, url, "Kokuho", SourceId.FILMO))
+        assertEquals(3, loads)
+        assertEquals(3, searches)
+        scope.cancel()
+        Unit
+    }
+
+    @Test
+    fun resolverErrorCallsOnErrorReturnsNullAndFreesEntry() = runBlocking {
+        var loads = 0
+        var searches = 0
+        var errors = 0
+        var fail = true
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val store = MetadataStore({ null }, {})
+        val url = "https://filmo.to/movies/kokuho"
+        val provider = fakeProvider { searches++ }
+        val service = MetadataService(
+            scope = scope,
+            store = store,
+            corrections = { MetadataCorrections() },
+            loadDetails = { _, _, titleUrl ->
+                loads++
+                Details(
+                    title = titleUrl.substringAfterLast('/').uppercase(),
+                    url = titleUrl,
+                    source = SourceId.FILMO,
+                    kind = Kind.MOVIE,
+                    year = "2024"
+                )
+            },
+            tmdbToken = { "" },
+            mdbAuth = { null },
+            newResolver = { _, _, corrections ->
+                if (fail) error("Resolver kaputt")
+                MetadataResolver(provider, null, corrections, store, tmdb = provider)
+            },
+            now = { 1000L },
+            onError = { errors++ }
+        )
+        assertNull(service.resolve(Kind.MOVIE, url, "Kokuho", SourceId.FILMO))
+        assertEquals(1, loads)
+        assertEquals(0, searches)
+        assertEquals(1, errors)
+        fail = false
+        assertNotNull(service.resolve(Kind.MOVIE, url, "Kokuho", SourceId.FILMO))
+        assertEquals(2, loads)
+        assertEquals(1, searches)
+        assertEquals(1, errors)
+        scope.cancel()
         Unit
     }
 

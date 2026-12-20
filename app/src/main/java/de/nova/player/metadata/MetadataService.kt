@@ -8,7 +8,10 @@ import de.nova.player.data.TitleDiagnose
 import de.nova.player.source.Sources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Total episode count only when every numbered season has a cached non-empty episode list. */
 fun completeEpisodeCount(details: Details?, episodesOf: (String) -> List<Episode>?): Int? {
@@ -27,6 +30,9 @@ fun completeEpisodeCount(details: Details?, episodesOf: (String) -> List<Episode
 internal fun parseRuntimeMinutes(extra: String?): Int? =
     Regex("""(?i)(\d{1,4})\s*min""").find(extra.orEmpty())?.groupValues?.get(1)?.toIntOrNull()
 
+/** Longest time a caller waits for a shared lookup. The lookup itself keeps running. */
+private const val RESOLVE_WAIT_MS = 20_000L
+
 class MetadataService(
     private val scope: CoroutineScope,
     private val store: MetadataStore,
@@ -39,7 +45,8 @@ class MetadataService(
     private val onError: (Throwable) -> Unit = {},
     private val trace: (String) -> Unit = {}
 ) {
-    private val running = HashSet<String>()
+    /** One running lookup per title URL. ensure and resolve share it. */
+    private val running = HashMap<String, Deferred<TitleMetadata?>>()
 
     fun ensure(
         kind: Kind,
@@ -52,20 +59,7 @@ class MetadataService(
         } catch (t: Throwable) {
             return
         }
-        synchronized(running) {
-            if (!running.add(titleUrl)) return
-        }
-        scope.launch {
-            try {
-                resolve(kind, titleUrl, title, source)
-            } catch (c: CancellationException) {
-                throw c
-            } catch (t: Throwable) {
-                onError(t)
-            } finally {
-                synchronized(running) { running.remove(titleUrl) }
-            }
-        }
+        startOrJoin(kind, titleUrl, title, source)
     }
 
     suspend fun resolve(
@@ -79,6 +73,58 @@ class MetadataService(
         } catch (t: Throwable) {
             pageUrl
         }
+        val lookup = startOrJoin(kind, titleUrl, title, source)
+        // Only the wait ends here. The shared lookup keeps running for ensure.
+        return withTimeoutOrNull(RESOLVE_WAIT_MS) { lookup.await() }
+    }
+
+    private fun startOrJoin(
+        kind: Kind,
+        titleUrl: String,
+        title: String,
+        source: SourceId
+    ): Deferred<TitleMetadata?> {
+        var start = false
+        var shared: Deferred<TitleMetadata?>? = null
+        synchronized(running) {
+            val existing = running[titleUrl]
+            if (existing != null) {
+                shared = existing
+                return@synchronized
+            }
+            val lookup = scope.async(start = CoroutineStart.LAZY) {
+                try {
+                    resolveOnce(kind, titleUrl, title, source)
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    onError(t)
+                    null
+                } finally {
+                    synchronized(running) { running.remove(titleUrl) }
+                }
+            }
+            running[titleUrl] = lookup
+            // A lookup cancelled before it starts never runs its finally block.
+            lookup.invokeOnCompletion {
+                synchronized(running) {
+                    if (running[titleUrl] === lookup) running.remove(titleUrl)
+                }
+            }
+            shared = lookup
+            start = true
+        }
+        val lookup = shared!!
+        if (start) lookup.start()
+        return lookup
+    }
+
+    private suspend fun resolveOnce(
+        kind: Kind,
+        titleUrl: String,
+        title: String,
+        source: SourceId
+    ): TitleMetadata? {
         val token = try {
             tmdbToken()
         } catch (c: CancellationException) {

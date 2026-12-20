@@ -72,6 +72,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
@@ -132,6 +135,9 @@ private data class NowPlaying(
 
 /** The seconds the user has to stop the next episode. */
 internal const val AUTOPLAY_COUNTDOWN_SECONDS = 10
+
+/** How long the phone skip button stays after a skip segment starts. */
+private const val PHONE_SKIP_VISIBLE_MS = 6_000L
 
 private sealed interface PlayState {
     data object Loading : PlayState
@@ -225,6 +231,20 @@ fun PlayerScreen(
     else storedAspect
     val aspectModes = if (isTv) PlayerResize.tvModes else PlayerResize.entries
 
+    // The phone skip button goes away after a few seconds, like on the TV.
+    // A tap on the player brings it back together with the controls.
+    var phoneSkipWindow by remember(now.url) { mutableStateOf(false) }
+    val phoneSkipKey: Any? = if (!isTv && skipUi.visible) skipUi.stamp ?: "fallback" else null
+    LaunchedEffect(phoneSkipKey) {
+        if (phoneSkipKey == null) {
+            phoneSkipWindow = false
+            return@LaunchedEffect
+        }
+        phoneSkipWindow = true
+        delay(PHONE_SKIP_VISIBLE_MS)
+        phoneSkipWindow = false
+    }
+
     // A pause always brings the title back, and it stays while the film is paused.
     LaunchedEffect(paused) {
         if (paused) chrome = true
@@ -237,12 +257,28 @@ fun PlayerScreen(
         }
     }
 
-    // A film is longer than the screen timeout of a TV.
+    // A film is longer than the screen timeout of a TV. On the phone the
+    // system bars hide while the player is open, so the video uses the whole
+    // screen and the status bar is gone.
     val activity = context as? android.app.Activity
-    DisposableEffect(Unit) {
-        activity?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    DisposableEffect(activity, isTv) {
+        val window = activity?.window
+        window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (window != null && !isTv) {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
         onDispose {
-            activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (window != null && !isTv) {
+                WindowCompat.getInsetsController(window, window.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+                WindowCompat.setDecorFitsSystemWindows(window, true)
+            }
         }
     }
 
@@ -617,8 +653,10 @@ fun PlayerScreen(
                     VideoSurface(
                         stream = current.stream,
                         startMs = resumeMs,
-                        onPlayingChanged = { isPlaying ->
-                            paused = !isPlaying
+                        onPlayingChanged = { isPlaying, buffering ->
+                            // Buffering is not a pause; the controls and the skip
+                            // button still hide after their timeout.
+                            paused = !isPlaying && !buffering
                             if (!isPlaying) skipController.onPause()
                         },
                         onPlaybackStarted = {
@@ -768,7 +806,7 @@ fun PlayerScreen(
 
         // On TV the skip button lives inside the native controls, like
         // Streamflix and Cloudstream. Compose does not draw over the player.
-        if (skipUi.visible && !isTv) {
+        if (skipUi.visible && !isTv && (phoneSkipWindow || chrome)) {
             FilledTonalButton(
                 onClick = { performSkip(skipController.onSkipPressed(), "Knopf") },
                 modifier = Modifier
@@ -1127,7 +1165,7 @@ private fun VideoSurface(
     onPosition: (Long, Long) -> Unit = { _, _ -> },
     onSeek: (Long) -> Unit = {},
     skipSeek: SkipSeek? = null,
-    onPlayingChanged: (Boolean) -> Unit = {},
+    onPlayingChanged: (isPlaying: Boolean, buffering: Boolean) -> Unit = { _, _ -> },
     onPlaybackStarted: () -> Unit = {},
     onUserInteraction: () -> Unit = {},
     onEnded: (Long, Long) -> Unit = { _, _ -> },
@@ -1248,13 +1286,27 @@ private fun VideoSurface(
     val gate = remember(stream) { PlaybackStartGate() }
 
     DisposableEffect(stream) {
+        fun reportPlayingState() {
+            val buffering = player.playWhenReady &&
+                player.playbackState == Player.STATE_BUFFERING
+            onPlayingChanged(player.isPlaying, buffering)
+        }
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                onPlayingChanged(isPlaying)
+                reportPlayingState()
                 if (gate.onPlayingChanged(isPlaying)) onPlaybackStarted()
             }
 
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                reportPlayingState()
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY ||
+                    playbackState == Player.STATE_BUFFERING
+                ) {
+                    reportPlayingState()
+                }
                 if (playbackState == Player.STATE_ENDED) {
                     onEnded(player.currentPosition, player.duration.coerceAtLeast(0))
                 }

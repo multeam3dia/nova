@@ -40,6 +40,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.mapSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -61,6 +63,7 @@ import de.nova.player.core.Kind
 import de.nova.player.core.Season
 import de.nova.player.core.SourceId
 import de.nova.player.data.ContentCache
+import de.nova.player.data.DetailLogGate
 import de.nova.player.data.Diagnose
 import de.nova.player.data.LibraryLogic
 import de.nova.player.data.LibraryStore
@@ -105,6 +108,24 @@ fun DetailScreen(
     var seasonIndex by remember(url) { mutableStateOf<Int?>(null) }
     var attempt by remember(url) { mutableStateOf(0) }
     var episodeAttempt by remember(url) { mutableStateOf(0) }
+    // Kept across the player route, so coming back does not log the same lines again.
+    val logGate = rememberSaveable(
+        url,
+        saver = mapSaver(
+            save = { gate ->
+                mapOf(
+                    "details" to (gate.detailsUrl ?: ""),
+                    "seasons" to ArrayList(gate.savedSeasons())
+                )
+            },
+            restore = { saved ->
+                DetailLogGate(
+                    (saved["details"] as? String)?.takeIf { it.isNotBlank() },
+                    (saved["seasons"] as? List<*>)?.filterIsInstance<String>().orEmpty()
+                )
+            }
+        )
+    ) { DetailLogGate() }
     // The chosen block of a long season list, the row that takes the focus
     // after a watched row disappears, and the focus back on the controls.
     var pickedBlock by remember(url, seasonIndex) { mutableStateOf<Int?>(null) }
@@ -131,14 +152,18 @@ fun DetailScreen(
             val normalized = normalize(cached)
             if (normalized != cached) cache.putDetails(url, normalized)
             details = Load.Ok(normalized)
-            Diagnose.log("Details", detailsLine(normalized, cached = true))
+            if (logGate.takeDetails(url)) {
+                Diagnose.log("Details", detailsLine(normalized, cached = true))
+            }
             return@LaunchedEffect
         }
         details = Load.Loading
         details = try {
             val fetched = normalize(source.details(url))
             cache.putDetails(url, fetched)
-            Diagnose.log("Details", detailsLine(fetched, cached = false))
+            if (logGate.takeDetails(url)) {
+                Diagnose.log("Details", detailsLine(fetched, cached = false))
+            }
             Load.Ok(fetched)
         } catch (c: kotlinx.coroutines.CancellationException) {
             throw c
@@ -185,14 +210,18 @@ fun DetailScreen(
         val cached = cache.episodes(season.url)
         if (cached != null) {
             episodes = Load.Ok(cached)
-            Diagnose.log("Folgen", episodesLine(d, season, cached, cached = true))
+            if (logGate.takeEpisodes(season.url)) {
+                Diagnose.log("Folgen", episodesLine(d, season, cached, cached = true))
+            }
             return@LaunchedEffect
         }
         episodes = Load.Loading
         episodes = try {
             val fetched = source.episodes(season.url)
             cache.putEpisodes(season.url, fetched)
-            Diagnose.log("Folgen", episodesLine(d, season, fetched, cached = false))
+            if (logGate.takeEpisodes(season.url)) {
+                Diagnose.log("Folgen", episodesLine(d, season, fetched, cached = false))
+            }
             Load.Ok(fetched)
         } catch (c: kotlinx.coroutines.CancellationException) {
             throw c

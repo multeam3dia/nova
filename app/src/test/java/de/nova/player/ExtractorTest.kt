@@ -81,10 +81,12 @@ class ExtractorTest {
     private fun mockFilemoon(
         playback: String,
         onAttest: ((String) -> Unit)? = null,
-        onPlayback: ((Map<String, String>) -> Unit)? = null
+        onPlayback: ((Map<String, String>) -> Unit)? = null,
+        onApi: ((String, Map<String, String>) -> Unit)? = null
     ) {
         Net.transport = { "" }
-        Net.apiTransport = { url, _, _ ->
+        Net.apiTransport = { url, headers, _ ->
+            onApi?.invoke(url, headers)
             when (url) {
                 "https://filemoon.to/api/videos/abc123/embed/details" ->
                     """{"embed_frame_url":"$filemoonFrame"}"""
@@ -196,11 +198,17 @@ class ExtractorTest {
         val plain = """{"sources":[{"quality":"x","label":"1080p","height":1080,"url":"$sourceUrl"}]}"""
             .replace("&", "\\u0026")
         var attestBody = ""
+        var detailsHeaders: Map<String, String> = emptyMap()
+        var settingsHeaders: Map<String, String> = emptyMap()
         var playbackHeaders: Map<String, String> = emptyMap()
         mockFilemoon(
             playbackJson(parts, key, iv, plain, version),
             onAttest = { attestBody = it },
-            onPlayback = { playbackHeaders = it }
+            onPlayback = { playbackHeaders = it },
+            onApi = { url, headers ->
+                if (url.endsWith("/details")) detailsHeaders = headers
+                if (url.endsWith("/settings")) settingsHeaders = headers
+            }
         )
 
         val stream = Extractors.resolve("Filemoon", filemoonLink, "https://aniworld.to/")
@@ -208,46 +216,35 @@ class ExtractorTest {
         assertEquals(filemoonFrame, stream.referer)
         assertEquals("https://frame.example", stream.headers["Origin"])
         assertTrue("user agent: ${stream.headers}", stream.headers["User-Agent"]?.contains("Windows") == true)
+        assertEquals("aniworld.to", detailsHeaders["X-Embed-Origin"])
+        assertEquals("https://aniworld.to/", detailsHeaders["X-Embed-Referer"])
+        assertEquals(filemoonLink, detailsHeaders["X-Embed-Parent"])
+        assertEquals("aniworld.to", settingsHeaders["X-Embed-Origin"])
+        assertEquals("https://aniworld.to/", settingsHeaders["X-Embed-Referer"])
         assertTrue("attest body: $attestBody", attestBody.contains("\"challenge_id\":\"c1\""))
         assertTrue("attest body: $attestBody", attestBody.contains("\"public_key\""))
         assertTrue("attest body: $attestBody", attestBody.contains("\"signature\""))
         assertEquals(filemoonFrame, playbackHeaders["Referer"])
         assertEquals("https://frame.example", playbackHeaders["Origin"])
+        assertEquals("aniworld.to", playbackHeaders["X-Embed-Origin"])
+        assertEquals("https://aniworld.to/", playbackHeaders["X-Embed-Referer"])
         assertEquals(filemoonLink, playbackHeaders["X-Embed-Parent"])
+        assertEquals("byse_viewer_id=v1; byse_device_id=d1", playbackHeaders["Cookie"])
     }
 
     @Test
-    fun filemoonEmbedFlowUsesHalvesWhenVersionPairIsNotUsable() = runBlocking {
-        val parts = (0 until 30).map { i ->
-            val size = if (i == 3 || i == 4) 16 else 24
-            ByteArray(size) { j -> (i * 17 + j * 13 + 1).toByte() }
-        }
-        val key = parts[3] + parts[4]
-        assertEquals(32, key.size)
-        val iv = ByteArray(12) { (it + 3).toByte() }
-        val playback = playbackJson(
-            parts, key, iv,
-            """{"sources":[{"url":"https://cdn.example/halves.m3u8"}]}""",
-            version = 2
+    fun filemoonEmbedFlowUsesAllKeyPartsWithoutVersion() = runBlocking {
+        val parts = listOf(
+            ByteArray(16) { (it + 1).toByte() },
+            ByteArray(16) { (it + 21).toByte() }
         )
-        mockFilemoon(playback)
-
-        val stream = Extractors.resolve("Filemoon", filemoonLink, "https://aniworld.to/")
-        assertEquals("https://cdn.example/halves.m3u8", stream.url)
-    }
-
-    @Test
-    fun filemoonEmbedFlowFallsBackToFirstKeyParts() = runBlocking {
-        val parts = filemoonParts()
         val key = parts[0] + parts[1]
-        assertEquals(32, key.size)
         val iv = ByteArray(12) { (it + 9).toByte() }
-        val plain = """{"sources":[{"height":480,"url":"https://cdn.example/low.m3u8"},""" +
-            """{"height":1080,"url":"https://cdn.example/high.m3u8?x=1\u0026y=2"}]}"""
+        val plain = """{"sources":[{"height":1080,"url":"https://cdn.example/all.m3u8?x=1\u0026y=2"}]}"""
         mockFilemoon(playbackJson(parts, key, iv, plain, version = null))
 
         val stream = Extractors.resolve("Filemoon", "https://filemoon.to/e/abc123", "https://aniworld.to/")
-        assertEquals("https://cdn.example/high.m3u8?x=1&y=2", stream.url)
+        assertEquals("https://cdn.example/all.m3u8?x=1&y=2", stream.url)
         assertEquals(filemoonFrame, stream.referer)
         assertEquals("https://frame.example", stream.headers["Origin"])
     }

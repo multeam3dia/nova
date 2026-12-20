@@ -969,6 +969,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.62 (20.12.2026)
+
+- Hoster: Der Byse-/Filemoon-Weg schreibt jetzt für jeden Schritt eine eigene Protokollzeile samt Fehlergrund: Details, Einstellungen, Challenge, Attest, Captcha, PoW, Verify, Playback, Entschlüsselung und Ergebnis. So ist im Protokoll sofort erkennbar, an welcher Stelle Filemoon scheitert. Alte spekulative Fallbacks für alte Felder und geratene Schlüsselpaare sind entfernt; die Schlüsselwahl folgt dem Player-Skript.
+- Hoster: Filemoon und Byse senden die JWK-Koordinaten immer 32 Byte lang, dazu die Byse-Cookies und die Embed-Header. Die Proof-of-Work-Suche nutzt ihre Puffer wieder.
+- Player: Auf dem Smartphone werden während der Wiedergabe Status- und Navigationsleiste ausgeblendet; beim Verlassen erscheinen sie wieder. Der Skip-Knopf auf dem Smartphone verschwindet nach sechs Sekunden und kommt bei Berührung mit den Steuerungen zurück; Puffern zählt dabei nicht als Pause.
+- Metadaten: Gleichzeitige Abfragen für denselben Titel teilen sich jetzt eine laufende Auflösung. Details- und Folgen-Protokollzeilen erscheinen pro Besuch der Detailseite nur noch einmal, auch nach der Rückkehr aus dem Player.
+
 ## Stand 0.9.61 (20.12.2026)
 
 - Hoster: Vidmoly wird jetzt über die Weiterleitung von AniWorld aufgelöst. Die App liest das Weiterleitungsziel und lädt die Vidmoly-Seite direkt mit kurzem Zeitlimit; klappt das nicht, versucht sie das Ziel der Weiterleitung.

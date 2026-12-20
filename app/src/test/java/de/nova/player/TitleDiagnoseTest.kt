@@ -6,6 +6,7 @@ import de.nova.player.core.Episode
 import de.nova.player.core.Kind
 import de.nova.player.core.Season
 import de.nova.player.core.SourceId
+import de.nova.player.data.DetailLogGate
 import de.nova.player.data.TitleDiagnose
 import de.nova.player.metadata.ExternalIds
 import de.nova.player.metadata.MetadataOrigin
@@ -105,5 +106,30 @@ class TitleDiagnoseTest {
         assertTrue(text.contains("… und 5 weitere"))
         assertFalse(text.contains("titel-21"))
         assertFalse(text.contains("https://"))
+    }
+
+    @Test
+    fun detailLogGateLogsTitleAndSeasonOnlyOncePerVisit() {
+        val url = "https://aniworld.to/anime/titel"
+        val season1 = "$url/staffel-1"
+        val season2 = "$url/staffel-2"
+        val gate = DetailLogGate()
+        assertTrue(gate.takeDetails(url))
+        assertTrue(gate.takeEpisodes(season1))
+        // A recomposition or a second load in the same visit writes no second line.
+        assertFalse(gate.takeDetails(url))
+        assertFalse(gate.takeEpisodes(season1))
+        assertTrue(gate.takeEpisodes(season2))
+
+        // Coming back from the player restores the visit from the saved state.
+        val restored = DetailLogGate(gate.detailsUrl, gate.savedSeasons())
+        assertFalse(restored.takeDetails(url))
+        assertFalse(restored.takeEpisodes(season1))
+        assertFalse(restored.takeEpisodes(season2))
+        assertTrue(restored.takeEpisodes("$url/staffel-3"))
+
+        // A new visit of another title logs again.
+        assertTrue(restored.takeDetails("https://aniworld.to/anime/anderer"))
+        assertTrue(DetailLogGate().takeDetails(url))
     }
 }
