@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Dns
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -19,6 +20,8 @@ import org.jsoup.nodes.Document
 import java.io.IOException
 import java.net.CookieManager
 import java.net.CookiePolicy
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -43,9 +46,17 @@ object Net {
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(40, TimeUnit.SECONDS)
         .callTimeout(60, TimeUnit.SECONDS)
+        .dns(object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> =
+                ipv4First(Dns.SYSTEM.lookup(hostname))
+        })
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
+
+    /** IPv4 goes first, so a broken IPv6 route cannot block the first connect. */
+    internal fun ipv4First(addresses: List<InetAddress>): List<InetAddress> =
+        addresses.sortedBy { if (it is Inet4Address) 0 else 1 }
 
     private fun request(url: String, referer: String?): Request =
         Request.Builder()
@@ -83,12 +94,15 @@ object Net {
     }
 
     /** Runs one OkHttp call and cancels it when the coroutine is cancelled. */
-    private suspend fun execute(request: Request): HttpResult = suspendCancellableCoroutine { cont ->
+    private suspend fun execute(
+        request: Request,
+        http: OkHttpClient = client
+    ): HttpResult = suspendCancellableCoroutine { cont ->
         val label = traceLabel(request)
         val startedNs = System.nanoTime()
         fun elapsedMs(): Long = (System.nanoTime() - startedNs) / 1_000_000L
         trace("$label: Start")
-        val call = client.newCall(request)
+        val call = http.newCall(request)
         cont.invokeOnCancellation {
             trace("$label: abgebrochen nach ${elapsedMs()} ms")
             runCatching { call.cancel() }
@@ -125,6 +139,9 @@ object Net {
 
     /** Test seam: a reader can answer server calls from saved pages. */
     var transport: (suspend (String) -> String)? = null
+
+    /** Test seam for redirect lookups without following redirects. */
+    var redirectTransport: (suspend (String) -> Pair<Int, String?>)? = null
 
     /** Test seam for API calls with headers and an optional form body. */
     var apiTransport: (suspend (url: String, headers: Map<String, String>, form: Map<String, String>?) -> String)? = null
@@ -177,9 +194,62 @@ object Net {
         return execute(request).body
     }
 
-    suspend fun text(url: String, referer: String? = null): String {
+    suspend fun text(
+        url: String,
+        referer: String? = null,
+        timeoutSeconds: Long? = null
+    ): String {
         transport?.let { return it(url) }
-        return execute(request(url, referer)).body
+        val http = if (timeoutSeconds == null) client else client.newBuilder()
+            .callTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .build()
+        return execute(request(url, referer), http).body
+    }
+
+    /** Runs one GET without following redirects and returns status and Location. */
+    suspend fun redirect(
+        url: String,
+        referer: String?,
+        timeoutSeconds: Long
+    ): Pair<Int, String?> {
+        redirectTransport?.let { return it(url) }
+        val http = client.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .callTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .build()
+        val req = request(url, referer)
+        val label = traceLabel(req)
+        val startedNs = System.nanoTime()
+        fun elapsedMs(): Long = (System.nanoTime() - startedNs) / 1_000_000L
+        trace("$label: Start")
+        return suspendCancellableCoroutine { cont ->
+            val call = http.newCall(req)
+            cont.invokeOnCancellation {
+                trace("$label: abgebrochen nach ${elapsedMs()} ms")
+                runCatching { call.cancel() }
+            }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    trace("$label: Fehler ${e.javaClass.simpleName}: ${e.message.orEmpty()} nach ${elapsedMs()} ms")
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { resp ->
+                        val location = resp.header("Location")
+                        val nextHost = location?.let { req.url.resolve(it)?.host }
+                        val suffix = if (nextHost != null) " → $nextHost" else ""
+                        trace("$label: HTTP ${resp.code}$suffix nach ${elapsedMs()} ms")
+                        if (cont.isActive) cont.resume(resp.code to location)
+                    }
+                }
+            })
+        }
     }
 
     suspend fun doc(url: String, referer: String? = null): Document =

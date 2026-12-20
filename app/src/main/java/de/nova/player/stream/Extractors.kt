@@ -3,6 +3,7 @@ package de.nova.player.stream
 import android.util.Log
 import de.nova.player.core.Net
 import de.nova.player.core.Stream
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -28,6 +29,10 @@ object Extractors {
 
     suspend fun resolve(hoster: String, embedUrl: String, referer: String?): Stream {
         val name = hoster.lowercase()
+        if (name.contains("vidmoly")) {
+            vidmolyStream(embedUrl, referer)?.let { return it }
+            throw IllegalStateException("Kein Stream gefunden.")
+        }
         var (url, html) = Net.follow(embedUrl, referer)
 
         // Some hosters answer with a tiny page that only bounces to their real
@@ -44,7 +49,6 @@ object Extractors {
 
         val stream = when {
             name.contains("voe") -> decodeVoe(html)?.let { Stream(it, null) }
-            name.contains("vidmoly") -> decodeVidmoly(html)?.let { Stream(it, url) }
             name.contains("filemoon") || name.contains("byse") -> Byse.resolve(url)
             else -> null
         } ?: generic(html)?.let { Stream(it, if (name.contains("voe")) null else url) }
@@ -120,6 +124,50 @@ object Extractors {
             else -> c
         }
     }.joinToString("")
+
+    /**
+     * Vidmoly redirects through a Cloudflare host with IPv6 records. Ask for the
+     * redirect once, then load the embed directly on vidmoly.biz with a short
+     * timeout, so a stuck route cannot block the whole hoster attempt.
+     */
+    private suspend fun vidmolyStream(embedUrl: String, referer: String?): Stream? {
+        val timeout = 10L
+        val redirect = try {
+            Net.redirect(embedUrl, referer, timeout)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.d(TAG, "vidmoly redirect failed: ${e.javaClass.simpleName}: ${e.message.orEmpty()}")
+            null
+        }
+        val target = redirect?.second?.let { Net.absolute(embedUrl, it) }
+        val code = target?.let {
+            Regex("""embed-([A-Za-z0-9]+)\.html""").find(it)?.groupValues?.get(1)
+        }
+        val candidates = LinkedHashSet<String>()
+        if (code != null) candidates.add("https://vidmoly.biz/embed-$code.html")
+        if (target != null && target !in candidates) candidates.add(target)
+        if (candidates.isEmpty() && redirect != null && redirect.first in 200..299) {
+            candidates.add(embedUrl)
+        }
+        if (candidates.isEmpty()) {
+            Log.d(TAG, "vidmoly no redirect target (status=${redirect?.first})")
+            return null
+        }
+        for (candidate in candidates) {
+            val page = try {
+                Net.text(candidate, embedUrl, timeout)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.d(TAG, "vidmoly page failed: ${e.javaClass.simpleName}: ${e.message.orEmpty()}")
+                continue
+            }
+            val source = decodeVidmoly(page) ?: generic(page) ?: continue
+            return Stream(source, candidate)
+        }
+        return null
+    }
 
     /** Vidmoly writes the playlist straight into the player setup: `file: '...m3u8'`. */
     private fun decodeVidmoly(html: String): String? {

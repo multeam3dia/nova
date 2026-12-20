@@ -35,6 +35,7 @@ class ExtractorTest {
         }
         Net.apiTransport = { url, _, _ -> throw IllegalStateException("No API fixture for $url") }
         Net.jsonTransport = { url, _, _ -> throw IllegalStateException("No JSON fixture for $url") }
+        Net.redirectTransport = { url -> throw IllegalStateException("No redirect fixture for $url") }
     }
 
     @After
@@ -42,6 +43,7 @@ class ExtractorTest {
         Net.transport = null
         Net.apiTransport = null
         Net.jsonTransport = null
+        Net.redirectTransport = null
     }
 
     private fun fixture(name: String): String =
@@ -117,15 +119,70 @@ class ExtractorTest {
 
     @Test
     fun vidmolyResolvesFromFilePattern() = runBlocking {
+        val page = """<script>var player = player.setup({ sources: [{ file: 'https://cdn.example/hls/master.m3u8?t=1&s=2' }] });</script>"""
+        Net.redirectTransport = { url ->
+            when (url) {
+                "https://aniworld.to/r?t=vid" -> 302 to "https://vidmoly.net/embed-abc123.html"
+                else -> throw IllegalArgumentException("No redirect fixture for $url")
+            }
+        }
         Net.transport = { url ->
-            when {
-                url.startsWith("https://aniworld.to/r?t=vid") ->
-                    """<script>var player = player.setup({ sources: [{ file: 'https://cdn.example/hls/master.m3u8?t=1&s=2' }] });</script>"""
+            when (url) {
+                "https://vidmoly.biz/embed-abc123.html" -> page
                 else -> throw IllegalArgumentException("No fixture for $url")
             }
         }
         val stream = Extractors.resolve("Vidmoly", "https://aniworld.to/r?t=vid", "https://aniworld.to/")
         assertEquals("https://cdn.example/hls/master.m3u8?t=1&s=2", stream.url)
+        assertEquals("https://vidmoly.biz/embed-abc123.html", stream.referer)
+    }
+
+    @Test
+    fun vidmolyFallsBackToRedirectTarget() = runBlocking {
+        val page = """<script>var player = player.setup({ sources: [{ file: 'https://cdn.example/hls/fallback.m3u8?x=1' }] });</script>"""
+        Net.redirectTransport = { url ->
+            when (url) {
+                "https://aniworld.to/r?t=vid2" -> 302 to "https://vidmoly.net/embed-def456.html"
+                else -> throw IllegalArgumentException("No redirect fixture for $url")
+            }
+        }
+        Net.transport = { url ->
+            when (url) {
+                "https://vidmoly.biz/embed-def456.html" -> throw java.io.IOException("connect failed")
+                "https://vidmoly.net/embed-def456.html" -> page
+                else -> throw IllegalArgumentException("No fixture for $url")
+            }
+        }
+        val stream = Extractors.resolve("Vidmoly", "https://aniworld.to/r?t=vid2", "https://aniworld.to/")
+        assertEquals("https://cdn.example/hls/fallback.m3u8?x=1", stream.url)
+        assertEquals("https://vidmoly.net/embed-def456.html", stream.referer)
+    }
+
+    @Test
+    fun vidmolyResolvesDirectEmbedUrl() = runBlocking {
+        val page = """<script>var player = player.setup({ sources: [{ file: 'https://cdn.example/hls/direct.m3u8' }] });</script>"""
+        Net.redirectTransport = { url ->
+            when (url) {
+                "https://vidmoly.biz/embed-direct.html" -> 200 to null
+                else -> throw IllegalArgumentException("No redirect fixture for $url")
+            }
+        }
+        Net.transport = { url ->
+            when (url) {
+                "https://vidmoly.biz/embed-direct.html" -> page
+                else -> throw IllegalArgumentException("No fixture for $url")
+            }
+        }
+        val stream = Extractors.resolve("Vidmoly", "https://vidmoly.biz/embed-direct.html", "https://aniworld.to/")
+        assertEquals("https://cdn.example/hls/direct.m3u8", stream.url)
+    }
+
+    @Test
+    fun ipv4AddressesComeFirst() {
+        val v6a = java.net.InetAddress.getByName("2606:4700:3030::ac43:ac8b")
+        val v4 = java.net.InetAddress.getByName("104.21.88.46")
+        val v6b = java.net.InetAddress.getByName("2606:4700:3032::6815:582e")
+        assertEquals(listOf(v4, v6a, v6b), Net.ipv4First(listOf(v6a, v4, v6b)))
     }
 
     @Test

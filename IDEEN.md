@@ -969,6 +969,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.61 (20.12.2026)
+
+- Hoster: Vidmoly wird jetzt über die Weiterleitung von AniWorld aufgelöst. Die App liest das Weiterleitungsziel und lädt die Vidmoly-Seite direkt mit kurzem Zeitlimit; klappt das nicht, versucht sie das Ziel der Weiterleitung.
+- Netz: Die App bevorzugt IPv4-Adressen, damit eine gestörte IPv6-Route den Verbindungsaufbau nicht blockiert. Im Protokoll steht bei Weiterleitungen jetzt auch der Zielhost.
+
 ## Stand 0.9.60 (20.12.2026)
 
 - Hoster: Der Filmo-Hoster Byse wird jetzt angeschlossen. Nach der Weiterleitung liest die App den `a.open`-Link aus und nutzt dafür den Byse-Weg.
