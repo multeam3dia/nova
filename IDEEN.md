@@ -969,6 +969,10 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.57 (20.12.2026)
+
+- Ideenliste: Die Altcha-Prüfung für Serienstream ist als Idee 81 notiert, mit den Hinweisen zur Umsetzung und zur Abgrenzung zu AniWorld, Filmo, Doodstream und Byse.
+
 ## Stand 0.9.56 (20.12.2026)
 
 - Weiterschauen: Nach dem Start einer Wiedergabe führt „Zurück“ jetzt zur Detailseite der Serie, des Anime oder des Films. Ein weiteres „Zurück“ führt dann dorthin, wo Weiterschauen genutzt wurde, also zur Startseite oder zu „Meine Liste“. Das gilt für angefangene und fertige Einträge.
@@ -1124,4 +1128,29 @@ Umschalten des Layouts an.
       damit ein Quellen-Update nicht alle drei gleichzeitig bricht.
     - Erst angehen, wenn die zweite Version (Desktop oder Switch) die Quellen
       wirklich nutzt. Vorher bleibt der Code in Nova.
+    Noch nicht umgesetzt.
+
+## Weitere eigene Idee (20.12.2026)
+
+81. **Altcha-Prüfung für Serienstream (bei Bedarf)**
+    Serienstream zeigt IP-Adressen von Rechenzentren, VPNs oder Hotspots eine
+    Captcha-Seite (Turnstile/Altcha), bevor der Hoster-Link weiterleitet. Die App
+    hat dafür keine Logik; auf normalen Anschlüssen erscheint die Seite nicht.
+    Live-Prüfung am 20.12.2026: Die Seite verlangt nur Altcha, Turnstile ist nicht
+    nötig. Ablauf: Altcha-Aufgabe von
+    `https://serienstream.to/api/inline/verify-init` holen (SHA-256, `salt`,
+    `challenge`, `maxnumber` 100000), Zahl bis `maxnumber` suchen mit
+    `sha256(salt + Zahl) == challenge`, dann `_token` (aus dem Formular der
+    Folgenseite), `t` und `altcha` (Base64-JSON-Lösung) per POST an `/r` senden.
+    Die Antwort leitet direkt zum Hoster weiter (VOE, Doodstream). Danach ist die
+    Sitzung für weitere `/r`-Aufrufe geprüft. Ergebnis nach der Prüfung: VOE liefert
+    nur eine Stufe 1280×720, Doodstream ist weiterhin nicht auslesbar.
+    Umsetzung: nur bei erkannter Captcha-Seite ausführen, als allgemeine
+    Hoster-Prüfung anlegen, im Normalfall keine Extra-Aufrufe. Lohnt sich als
+    kleiner Rückfall für gesperrte IP-Adressen.
+    Hinweise: Für AniWorld und Filmo derzeit unnötig, dort erscheint keine solche
+    Seite. Doodstream nutzt Cloudflare Turnstile, Byse und Filemoon haben eigene
+    JavaScript-Prüfungen; Turnstile lässt sich nicht wie Altcha mit Rechenarbeit
+    lösen. Ein allgemeiner Captcha-Löser wäre Wartung ohne aktuellen Nutzen.
+    Ändert Serienstream die Prüfung, braucht die App eine Anpassung.
     Noch nicht umgesetzt.
