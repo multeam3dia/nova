@@ -15,7 +15,6 @@ import de.nova.player.data.Diagnose
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
-import org.json.JSONArray
 import java.io.File
 import java.security.MessageDigest
 
@@ -38,6 +37,9 @@ object Updater {
     private const val APK_MIME = "application/vnd.android.package-archive"
     private const val API = "https://api.github.com/repos"
 
+    // Safety stop for the page loop. 1000 releases are far more than any repo.
+    private const val MAX_RELEASE_PAGES = 10
+
     fun currentVersion(context: Context): String =
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
@@ -46,57 +48,50 @@ object Updater {
     suspend fun latest(repo: String): UpdateRelease = withContext(Dispatchers.IO) {
         val clean = repo.trim().removePrefix("https://github.com/").trim('/')
         if (!clean.contains('/')) throw UpdateError("Bitte owner/repo angeben, z. B. name/nova")
-        val body = try {
-            val request = Request.Builder()
-                .url("$API/$clean/releases?per_page=1")
-                .header("User-Agent", Net.UA)
-                .header("Accept", "application/vnd.github+json")
-                .build()
-            Net.client.newCall(request).execute().use { resp ->
-                when {
-                    resp.isSuccessful -> resp.body?.string().orEmpty()
-                    resp.code == 404 -> throw UpdateError("Repository oder Release nicht gefunden")
-                    resp.code == 403 -> throw UpdateError("GitHub begrenzt die Anfragen. Später erneut versuchen.")
-                    else -> throw UpdateError("GitHub antwortet mit Fehler ${resp.code}")
-                }
-            }
-        } catch (e: UpdateError) {
-            throw e
-        } catch (c: kotlinx.coroutines.CancellationException) {
-            throw c
-        } catch (t: Throwable) {
-            Diagnose.record("Update", t)
-            throw UpdateError("Kein Netz oder GitHub nicht erreichbar.")
-        }
-
-        val releases = runCatching { JSONArray(body) }.getOrNull()
-        if (releases == null || releases.length() == 0) {
-            throw UpdateError("Dieses Repository hat noch kein Release.")
-        }
-        val release = releases.getJSONObject(0)
-        val assets = release.optJSONArray("assets") ?: JSONArray()
-        var url = ""
-        var size = 0L
-        for (i in 0 until assets.length()) {
-            val asset = assets.getJSONObject(i)
-            if (asset.optString("name").endsWith(".apk", true)) {
-                url = asset.optString("browser_download_url")
-                size = asset.optLong("size")
+        val found = mutableListOf<UpdateRelease>()
+        var page = 1
+        while (page <= MAX_RELEASE_PAGES) {
+            val parsed = UpdateReleases.parsePage(fetchReleases(clean, page))
+            if (parsed.rawCount == 0) {
+                if (page == 1) throw UpdateError("Dieses Repository hat noch kein Release.")
                 break
             }
+            found += parsed.releases
+            if (parsed.rawCount < UpdateReleases.PAGE_SIZE) break
+            page += 1
         }
-        if (url.isBlank()) throw UpdateError("Das Release hat keine APK-Datei.")
+        // GitHub lists releases by creation date. Take the highest version,
+        // also when several newer versions exist or an older one is newer.
+        val release = UpdateReleases.newest(found)
+            ?: throw UpdateError("Das Release hat keine APK-Datei.")
         // The APK is only loaded over a safe connection.
-        if (!url.startsWith("https://", ignoreCase = true)) {
+        if (!release.apkUrl.startsWith("https://", ignoreCase = true)) {
             throw UpdateError("Der Download-Link des Releases ist nicht sicher.")
         }
-        UpdateRelease(
-            tag = release.optString("tag_name").ifBlank { release.optString("name") },
-            name = release.optString("name").ifBlank { release.optString("tag_name") },
-            apkUrl = url,
-            apkSize = size,
-            notes = release.optString("body").take(ReleaseNotes.MAX_RAW_CHARS)
-        )
+        release
+    }
+
+    private fun fetchReleases(clean: String, page: Int): String = try {
+        val request = Request.Builder()
+            .url("$API/$clean/releases?per_page=${UpdateReleases.PAGE_SIZE}&page=$page")
+            .header("User-Agent", Net.UA)
+            .header("Accept", "application/vnd.github+json")
+            .build()
+        Net.client.newCall(request).execute().use { resp ->
+            when {
+                resp.isSuccessful -> resp.body?.string().orEmpty()
+                resp.code == 404 -> throw UpdateError("Repository oder Release nicht gefunden")
+                resp.code == 403 -> throw UpdateError("GitHub begrenzt die Anfragen. Später erneut versuchen.")
+                else -> throw UpdateError("GitHub antwortet mit Fehler ${resp.code}")
+            }
+        }
+    } catch (e: UpdateError) {
+        throw e
+    } catch (c: kotlinx.coroutines.CancellationException) {
+        throw c
+    } catch (t: Throwable) {
+        Diagnose.record("Update", t)
+        throw UpdateError("Kein Netz oder GitHub nicht erreichbar.")
     }
 
     /** One APK per release tag, so two loads never delete each other's file. */

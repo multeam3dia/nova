@@ -969,6 +969,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.56 (20.12.2026)
+
+- Weiterschauen: Nach dem Start einer Wiedergabe führt „Zurück“ jetzt zur Detailseite der Serie, des Anime oder des Films. Ein weiteres „Zurück“ führt dann dorthin, wo Weiterschauen genutzt wurde, also zur Startseite oder zu „Meine Liste“. Das gilt für angefangene und fertige Einträge.
+- Updates: Die App lädt jetzt immer die neueste Version. Sie liest alle Releases und wählt die höchste Versionsnummer, statt nur das zuletzt erstellte Release zu nehmen. Entwürfe, Vorabversionen und Releases ohne APK-Datei werden übersprungen.
+
 ## Stand 0.9.55 (20.12.2026)
 
 - Suche: Das Personen-Symbol in den Personen-Treffer-Karten ist jetzt schwarz auf hellem Orange, wie bei den anderen orangenen Elementen der App.

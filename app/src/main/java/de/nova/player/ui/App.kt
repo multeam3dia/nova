@@ -253,7 +253,7 @@ private fun AppNavHost(
                     nav.navigate(detailRoute(card.url, card.kind.name, card.poster, card.source.name))
                 },
                 onOpenPerson = { person -> nav.navigate(personRoute(person)) },
-                onPlayEpisode = { entry -> nav.navigate(continueRoute(entry)) }
+                onPlayEpisode = { entry -> nav.openContinue(entry) }
             )
         }
         composable(LIBRARY) {
@@ -263,7 +263,7 @@ private fun AppNavHost(
                 onOpenTitle = { url, kind, source ->
                     nav.navigate(detailRoute(url, kind.name, source = source.name))
                 },
-                onPlayEpisode = { entry -> nav.navigate(continueRoute(entry)) }
+                onPlayEpisode = { entry -> nav.openContinue(entry) }
             )
         }
         composable(SETTINGS) {
@@ -308,12 +308,9 @@ private fun AppNavHost(
                         launchSingleTop = true
                     }
                 },
-                onOpenTitle = {
-                    nav.navigate(detailRoute(url, kindName, poster, sourceName)) {
-                        popUpTo(entry.destination.id) { inclusive = true }
-                        launchSingleTop = true
-                    }
-                },
+                // The title page sits below this screen (see openContinue),
+                // so going back to it is enough.
+                onOpenTitle = { nav.popBackStack() },
                 onBack = { nav.popBackStack() }
             )
         }
@@ -391,6 +388,20 @@ private suspend fun checkQuietly(block: suspend () -> Unit) {
         throw c
     } catch (_: Throwable) {
     }
+}
+
+/**
+ * Opens a "Weiterschauen" entry with the title page below the playback. Back
+ * from the player then leads to the title page, and back again to the screen
+ * where "Weiterschauen" was used.
+ */
+private fun NavHostController.openContinue(entry: ProgressEntry) {
+    val source = LibraryStore.sourceOf(entry.source)
+    val kind = LibraryStore.kindOf(entry.kind)
+    val titleUrl = runCatching { Sources.byId(source).titleUrl(entry.url) }
+        .getOrDefault(entry.url)
+    navigate(detailRoute(titleUrl, kind.name, entry.poster, source.name))
+    navigate(continueRoute(entry))
 }
 
 /**
