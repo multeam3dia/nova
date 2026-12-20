@@ -969,6 +969,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.60 (20.12.2026)
+
+- Hoster: Der Filmo-Hoster Byse wird jetzt angeschlossen. Nach der Weiterleitung liest die App den `a.open`-Link aus und nutzt dafür den Byse-Weg.
+- Hoster: Filemoon und Byse nutzen jetzt den Embed-/Playback-Weg mit kurzlebiger Anmeldung per Signatur, Proof-of-Work-Prüfung und AES-256-GCM-Entschlüsselung. Der bisherige einfache API-Weg bleibt als Rückfall.
+- Player: Der Player nutzt den User-Agent des Streams, wenn der Hoster einen vorgibt. Manche CDNs binden die Wiedergabeadresse daran.
+
 ## Stand 0.9.59 (20.12.2026)
 
 - Hoster: Vidmoly wird jetzt direkt erkannt. Die App liest die m3u8-Adresse aus dem `file:`-Muster der Vidmoly-Seite.

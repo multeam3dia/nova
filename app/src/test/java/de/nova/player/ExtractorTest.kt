@@ -21,6 +21,8 @@ class ExtractorTest {
 
     private val redirectPage = "https://aniworld.to/r?t=example"
     private val embedPage = "https://juliaeachsomeone.com/e/nrn8djmpn2mm"
+    private val filemoonLink = "https://filemoon.to/e/abc123"
+    private val filemoonFrame = "https://frame.example/6is/abc123"
 
     @Before
     fun setUp() {
@@ -31,12 +33,15 @@ class ExtractorTest {
                 else -> throw IllegalArgumentException("No fixture for $url")
             }
         }
+        Net.apiTransport = { url, _, _ -> throw IllegalStateException("No API fixture for $url") }
+        Net.jsonTransport = { url, _, _ -> throw IllegalStateException("No JSON fixture for $url") }
     }
 
     @After
     fun tearDown() {
         Net.transport = null
         Net.apiTransport = null
+        Net.jsonTransport = null
     }
 
     private fun fixture(name: String): String =
@@ -53,7 +58,7 @@ class ExtractorTest {
         return cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
     }
 
-    private fun filemoonApiJson(
+    private fun playbackJson(
         parts: List<ByteArray>,
         key: ByteArray,
         iv: ByteArray,
@@ -69,6 +74,38 @@ class ExtractorTest {
     private fun filemoonParts(): List<ByteArray> = (0 until 30).map { i ->
         val size = if (i % 5 == 2) 24 else 16
         ByteArray(size) { j -> (i * 17 + j * 13 + 1).toByte() }
+    }
+
+    private fun mockFilemoon(
+        playback: String,
+        onAttest: ((String) -> Unit)? = null,
+        onPlayback: ((Map<String, String>) -> Unit)? = null
+    ) {
+        Net.transport = { "" }
+        Net.apiTransport = { url, _, _ ->
+            when (url) {
+                "https://filemoon.to/api/videos/abc123/embed/details" ->
+                    """{"embed_frame_url":"$filemoonFrame"}"""
+                "https://filemoon.to/api/videos/abc123/embed/settings" ->
+                    """{"captcha_required":false}"""
+                else -> throw IllegalArgumentException("No API fixture for $url")
+            }
+        }
+        Net.jsonTransport = { url, headers, body ->
+            when (url) {
+                "https://frame.example/api/videos/access/challenge" ->
+                    """{"challenge_id":"c1","nonce":"n1"}"""
+                "https://frame.example/api/videos/access/attest" -> {
+                    onAttest?.invoke(body)
+                    """{"token":"tok","viewer_id":"v1","device_id":"d1","confidence":0.45}"""
+                }
+                "https://frame.example/api/videos/abc123/embed/playback" -> {
+                    onPlayback?.invoke(headers)
+                    playback
+                }
+                else -> throw IllegalArgumentException("No JSON fixture for $url")
+            }
+        }
     }
 
     @Test
@@ -92,7 +129,7 @@ class ExtractorTest {
     }
 
     @Test
-    fun filemoonDecryptsBysePlayback() = runBlocking {
+    fun filemoonUsesEmbedPlaybackFlow() = runBlocking {
         val parts = filemoonParts()
         val version = 17
         val key = parts[version - 1] + parts[parts.size - version]
@@ -101,76 +138,60 @@ class ExtractorTest {
         val sourceUrl = "https://cdn.example/hls/master.m3u8?t=abc&s=1"
         val plain = """{"sources":[{"quality":"x","label":"1080p","height":1080,"url":"$sourceUrl"}]}"""
             .replace("&", "\\u0026")
-        val apiJson = filemoonApiJson(parts, key, iv, plain, version)
+        var attestBody = ""
+        var playbackHeaders: Map<String, String> = emptyMap()
+        mockFilemoon(
+            playbackJson(parts, key, iv, plain, version),
+            onAttest = { attestBody = it },
+            onPlayback = { playbackHeaders = it }
+        )
 
-        var apiReferer = ""
-        Net.transport = { "" }
-        Net.apiTransport = { url, headers, _ ->
-            when (url) {
-                "https://filemoon.to/api/videos/abc123" -> {
-                    apiReferer = headers["Referer"].orEmpty()
-                    apiJson
-                }
-                "https://filemoon.to/api/videos/abc123/embed/details" ->
-                    """{"embed_frame_url":"https://frame.example/6is/abc123"}"""
-                else -> throw IllegalArgumentException("No fixture for $url")
-            }
-        }
-
-        val stream = Extractors.resolve("Filemoon", "https://filemoon.to/e/abc123", "https://aniworld.to/")
+        val stream = Extractors.resolve("Filemoon", filemoonLink, "https://aniworld.to/")
         assertEquals(sourceUrl, stream.url)
-        assertEquals("https://filemoon.to/e/abc123", apiReferer)
-        assertEquals("https://frame.example/6is/abc123", stream.referer)
+        assertEquals(filemoonFrame, stream.referer)
         assertEquals("https://frame.example", stream.headers["Origin"])
+        assertTrue("user agent: ${stream.headers}", stream.headers["User-Agent"]?.contains("Windows") == true)
+        assertTrue("attest body: $attestBody", attestBody.contains("\"challenge_id\":\"c1\""))
+        assertTrue("attest body: $attestBody", attestBody.contains("\"public_key\""))
+        assertTrue("attest body: $attestBody", attestBody.contains("\"signature\""))
+        assertEquals(filemoonFrame, playbackHeaders["Referer"])
+        assertEquals("https://frame.example", playbackHeaders["Origin"])
+        assertEquals(filemoonLink, playbackHeaders["X-Embed-Parent"])
     }
 
     @Test
-    fun filemoonUsesHalvesWhenVersionPairIsNotUsable() = runBlocking {
-        val parts = filemoonParts().toMutableList()
-        parts[0] = ByteArray(24) { 7 }
-        parts[1] = ByteArray(24) { 8 }
+    fun filemoonEmbedFlowUsesHalvesWhenVersionPairIsNotUsable() = runBlocking {
+        val parts = (0 until 30).map { i ->
+            val size = if (i == 3 || i == 4) 16 else 24
+            ByteArray(size) { j -> (i * 17 + j * 13 + 1).toByte() }
+        }
         val key = parts[3] + parts[4]
         assertEquals(32, key.size)
         val iv = ByteArray(12) { (it + 3).toByte() }
-        val apiJson = filemoonApiJson(
+        val playback = playbackJson(
             parts, key, iv,
             """{"sources":[{"url":"https://cdn.example/halves.m3u8"}]}""",
             version = 2
         )
+        mockFilemoon(playback)
 
-        Net.transport = { "" }
-        Net.apiTransport = { url, _, _ ->
-            when (url) {
-                "https://filemoon.to/api/videos/abc123" -> apiJson
-                else -> throw IllegalStateException("details not available")
-            }
-        }
-
-        val stream = Extractors.resolve("Filemoon", "https://filemoon.to/e/abc123", "https://aniworld.to/")
+        val stream = Extractors.resolve("Filemoon", filemoonLink, "https://aniworld.to/")
         assertEquals("https://cdn.example/halves.m3u8", stream.url)
     }
 
     @Test
-    fun filemoonFallsBackToFirstKeyPartsAndKeepsEmbedUrl() = runBlocking {
+    fun filemoonEmbedFlowFallsBackToFirstKeyParts() = runBlocking {
         val parts = filemoonParts()
         val key = parts[0] + parts[1]
         assertEquals(32, key.size)
         val iv = ByteArray(12) { (it + 9).toByte() }
         val plain = """{"sources":[{"height":480,"url":"https://cdn.example/low.m3u8"},""" +
             """{"height":1080,"url":"https://cdn.example/high.m3u8?x=1\u0026y=2"}]}"""
-        val apiJson = filemoonApiJson(parts, key, iv, plain, version = null)
-
-        Net.transport = { "" }
-        Net.apiTransport = { url, _, _ ->
-            when (url) {
-                "https://filemoon.to/api/videos/abc123" -> apiJson
-                else -> throw IllegalStateException("details not available")
-            }
-        }
+        mockFilemoon(playbackJson(parts, key, iv, plain, version = null))
 
         val stream = Extractors.resolve("Filemoon", "https://filemoon.to/e/abc123", "https://aniworld.to/")
         assertEquals("https://cdn.example/high.m3u8?x=1&y=2", stream.url)
-        assertEquals("https://filemoon.to/e/abc123", stream.referer)
-        assertTrue("unexpected headers: ${stream.headers}", stream.headers.isEmpty())
+        assertEquals(filemoonFrame, stream.referer)
+        assertEquals("https://frame.example", stream.headers["Origin"])
     }
 }

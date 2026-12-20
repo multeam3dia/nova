@@ -1202,13 +1202,14 @@ private fun VideoSurface(
         onDispose { view.viewTreeObserver.removeOnGlobalFocusChangeListener(listener) }
     }
     val player = remember(stream) {
+        val userAgent = stream.headers["User-Agent"]?.takeIf { it.isNotBlank() } ?: Net.UA
         val headers = buildMap {
-            put("User-Agent", Net.UA)
+            put("User-Agent", userAgent)
             stream.referer?.let { put("Referer", it) }
             putAll(stream.headers)
         }
         val dataSource = DefaultHttpDataSource.Factory()
-            .setUserAgent(Net.UA)
+            .setUserAgent(userAgent)
             .setDefaultRequestProperties(headers)
             .setAllowCrossProtocolRedirects(true)
         val renderers = if (nightAudio) {

@@ -14,6 +14,7 @@ import de.nova.player.core.PopularRow
 import de.nova.player.core.SearchHits
 import de.nova.player.core.Stream
 import de.nova.player.stream.Extractors
+import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
@@ -212,9 +213,16 @@ class FilmoSource : ContentSource {
         val json = Net.postJson("$base/n", """{"p":"$token"}""", pageUrl, csrf)
         val x = Regex(""""x"\s*:\s*"([^"]+)"""").find(json)?.groupValues?.get(1)
             ?: throw IllegalStateException("Kein Abspiel-Link auf dieser Seite.")
-        val (target, _) = Net.follow("$base/n/$x", pageUrl)
+        var (target, body) = Net.follow("$base/n/$x", pageUrl)
         if (target.contains("filmo.to")) {
-            throw IllegalStateException("Die Weiterleitung hat nicht geklappt.")
+            // Byse shows a small page with an "open" link to its embed domain.
+            val open = Jsoup.parse(body).selectFirst("a.open")?.attr("href")
+                ?.trim()
+                ?.let { Net.absolute(target, it) }
+            if (open.isNullOrBlank() || open.contains("filmo.to")) {
+                throw IllegalStateException("Die Weiterleitung hat nicht geklappt.")
+            }
+            target = open
         }
         return Extractors.resolve(hoster.name, target, pageUrl)
     }
