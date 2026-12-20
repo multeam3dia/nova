@@ -102,13 +102,17 @@ object Net {
             override fun onResponse(call: Call, response: Response) {
                 try {
                     response.use { resp ->
+                        // A redirect can lead to another host, for example a hoster.
+                        // Only the host is shown, never a token path.
+                        val finalHost = resp.request.url.host
+                        val target = if (finalHost != request.url.host) "$label → $finalHost" else label
                         if (!resp.isSuccessful) {
-                            trace("$label: HTTP ${resp.code} nach ${elapsedMs()} ms")
+                            trace("$target: HTTP ${resp.code} nach ${elapsedMs()} ms")
                             if (cont.isActive) cont.resumeWithException(HttpError(resp.code, request.url.toString()))
                             return
                         }
                         val body = resp.body?.string().orEmpty()
-                        trace("$label: HTTP ${resp.code} nach ${elapsedMs()} ms")
+                        trace("$target: HTTP ${resp.code} nach ${elapsedMs()} ms")
                         if (cont.isActive) cont.resume(HttpResult(resp.request.url.toString(), body))
                     }
                 } catch (t: Throwable) {

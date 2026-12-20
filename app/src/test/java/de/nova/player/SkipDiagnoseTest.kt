@@ -1,5 +1,6 @@
 package de.nova.player
 
+import de.nova.player.core.Hoster
 import de.nova.player.core.Kind
 import de.nova.player.core.SourceId
 import de.nova.player.metadata.ExternalIds
@@ -153,6 +154,31 @@ class SkipDiagnoseTest {
         assertTrue(line.contains("Anime-Herkunft: Serienstream (Serien-Migration: aus Serien-Katalog als Anime übernommen)"))
         assertTrue(line.contains("Hoster=Vido, Spur=\"Deutsch\", Fallback=ja"))
         assertTrue(line.contains("Fehlversuche=Luluvdo: HttpError"))
+    }
+
+    @Test
+    fun hosterLinesShowOrderPreferenceAndFailures() {
+        val hosters = listOf(
+            Hoster("VOE", "Deutsch · Synchron", "https://aniworld.to/r?t=a"),
+            Hoster("Doodstream", "Deutsch · Synchron", "https://aniworld.to/r?t=b"),
+            Hoster("VOE", "Englisch · Untertitel", "https://aniworld.to/r?t=c")
+        )
+        val choice = de.nova.player.data.TitleDiagnose.hosterChoiceLine(
+            hosters, listOf(hosters[1], hosters[2]), "Doodstream", "Englisch", fallback = false
+        )
+        assertTrue(choice.contains("bevorzugt=Doodstream"))
+        assertTrue(choice.contains("Spur=\"Englisch\""))
+        assertTrue(choice.contains("Fallback=nein"))
+        assertTrue(choice.contains("Seite=[VOE (Deutsch · Synchron); Doodstream (Deutsch · Synchron); VOE (Englisch · Untertitel)]"))
+        assertTrue(choice.contains("Reihenfolge=[Doodstream, VOE]"))
+        assertTrue(!choice.contains("aniworld.to"))
+        val ready = de.nova.player.data.TitleDiagnose.hosterReadyLine(
+            "VOE", "Englisch · Untertitel", "Doodstream", "Englisch", fallback = false,
+            failures = listOf("Doodstream: IllegalStateException: Kein Stream gefunden.")
+        )
+        assertTrue(ready.contains("Hoster=VOE (Englisch · Untertitel)"))
+        assertTrue(ready.contains("bevorzugt=Doodstream"))
+        assertTrue(ready.contains("Fehlversuche=Doodstream: IllegalStateException: Kein Stream gefunden."))
     }
 
     @Test

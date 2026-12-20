@@ -256,11 +256,13 @@ fun PlayerScreen(
                 PlayState.Fail("Kein Anbieter auf dieser Seite.")
             } else {
                 var last: Throwable? = null
+                var chosen: de.nova.player.core.Hoster? = null
                 val failures = ArrayList<String>()
                 suspend fun tryAll(candidates: List<de.nova.player.core.Hoster>): PlayState.Ready? {
                     for (hoster in candidates) {
                         try {
                             val stream = source.resolve(hoster, now.url)
+                            chosen = hoster
                             return PlayState.Ready(stream, hoster.name)
                         } catch (c: kotlinx.coroutines.CancellationException) {
                             throw c
@@ -273,17 +275,31 @@ fun PlayerScreen(
                     }
                     return null
                 }
-                val ready = if (fallbackChosen) {
-                    tryAll(PlaybackChoice.fallbackHosters(hosters, settings.hoster))
+                val candidates = if (fallbackChosen) {
+                    PlaybackChoice.fallbackHosters(hosters, settings.hoster)
                 } else {
                     // The selected track comes first. Other hosters are checked
                     // before the preferred hoster with a different track.
-                    val withTrack = PlaybackChoice.trackHosters(
+                    PlaybackChoice.trackHosters(
                         hosters,
                         settings.track,
                         settings.hoster
                     )
-                    val tracked = tryAll(withTrack)
+                }
+                Diagnose.log(
+                    "Player",
+                    "${titleContext()}; " + TitleDiagnose.hosterChoiceLine(
+                        hosters,
+                        candidates,
+                        settings.hoster,
+                        settings.track,
+                        fallbackChosen
+                    )
+                )
+                val ready = if (fallbackChosen) {
+                    tryAll(candidates)
+                } else {
+                    val tracked = tryAll(candidates)
                     if (tracked == null) {
                         Diagnose.log(
                             "Player",
@@ -301,6 +317,17 @@ fun PlayerScreen(
                     playerTrack = settings.track
                     playerFailures = failures
                     playerFallback = fallbackChosen
+                    Diagnose.log(
+                        "Player",
+                        "${titleContext()}; " + TitleDiagnose.hosterReadyLine(
+                            ready.hoster,
+                            chosen?.trackLabel.orEmpty(),
+                            settings.hoster,
+                            settings.track,
+                            fallbackChosen,
+                            failures
+                        )
+                    )
                 }
                 ready ?: last?.let { error ->
                     Diagnose.record(

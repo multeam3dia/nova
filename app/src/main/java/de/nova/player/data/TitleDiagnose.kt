@@ -3,6 +3,7 @@ package de.nova.player.data
 import de.nova.player.core.Card
 import de.nova.player.core.Details
 import de.nova.player.core.Episode
+import de.nova.player.core.Hoster
 import de.nova.player.core.Kind
 import de.nova.player.core.Season
 import de.nova.player.core.SourceId
@@ -133,6 +134,36 @@ object TitleDiagnose {
             "; IDs: ${ids(meta?.ids)}; Metadaten: $metaText; " +
             "Anime-Herkunft: ${animeOrigin(kind, source)}"
     }
+
+    /** Hoster entries of a page with their track labels, for the log. */
+    fun hostersText(hosters: List<Hoster>): String =
+        hosters.joinToString("; ") { "${it.name} (${it.trackLabel.ifBlank { "-" }})" }
+            .ifEmpty { "keine" }
+
+    /** Preferred hoster, page list and the order in which the hosters are tried. */
+    fun hosterChoiceLine(
+        hosters: List<Hoster>,
+        order: List<Hoster>,
+        preferred: String,
+        track: String,
+        fallback: Boolean
+    ): String = "Anbieterwahl: bevorzugt=$preferred, Spur=${quoted(track)}, " +
+        "Fallback=${if (fallback) "ja" else "nein"}, " +
+        "Seite=[${hostersText(hosters)}], " +
+        "Reihenfolge=[${order.joinToString(", ") { it.name }.ifEmpty { "keine" }}]"
+
+    /** Chosen hoster and the failed attempts before it. */
+    fun hosterReadyLine(
+        hoster: String,
+        hosterTrack: String,
+        preferred: String,
+        track: String,
+        fallback: Boolean,
+        failures: List<String>
+    ): String = "Anbieter bereit: Hoster=$hoster (${hosterTrack.ifBlank { "-" }}), " +
+        "Spur=${quoted(track)}, bevorzugt=$preferred, " +
+        "Fallback=${if (fallback) "ja" else "nein"}, " +
+        "Fehlversuche=${failures.joinToString("; ").ifEmpty { "keine" }}"
 
     fun playerLine(
         title: String,

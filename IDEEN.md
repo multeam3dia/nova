@@ -969,6 +969,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.58 (20.12.2026)
+
+- Player-Protokoll: Bei der Anbieterwahl stehen jetzt der bevorzugte Hoster, die Tonspur, die Hoster der Seite und die versuchte Reihenfolge im Protokoll.
+- Player-Protokoll: Der gewählte Hoster und die Fehlversuche davor stehen sofort beim Start der Wiedergabe im Protokoll, unabhängig von den Metadaten.
+- Netz-Protokoll: Bei einer Weiterleitung steht der Zielhost dabei, zum Beispiel `aniworld.to/r → playmogo.com`.
+
 ## Stand 0.9.57 (20.12.2026)
 
 - Ideenliste: Die Altcha-Prüfung für Serienstream ist als Idee 81 notiert, mit den Hinweisen zur Umsetzung und zur Abgrenzung zu AniWorld, Filmo, Doodstream und Byse.
