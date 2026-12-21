@@ -32,6 +32,13 @@ internal fun nextEpisodeCountdownSeconds(
     return ((remainingMs + 999L) / 1000L).toInt()
 }
 
+/**
+ * The TV card is a visible preview in the last 30 seconds and must not take
+ * remote focus. Only at the end may its buttons receive focus.
+ */
+internal fun nextEpisodePanelCanTakeFocus(isTv: Boolean, ended: Boolean): Boolean =
+    !isTv || ended
+
 internal fun canAutoContinue(
     autoplayNext: Boolean,
     hasSameSeasonNext: Boolean,

@@ -969,6 +969,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.66 (21.12.2026)
+
+- TV: Die Nächste-Folge-Karte erscheint in den letzten 30 Sekunden weiter als Vorschau, übernimmt dort aber nicht mehr den Remote-Fokus; der Fokus bleibt beim Player. Erst am Ende wird die Karte fokussiert.
+- TV: Von beiden Knöpfen der Karte führt D-Pad hoch oder runter zurück zu den TV-Steuerungen. Nach dem Ausblenden der Steuerungen holt D-Pad den Fokus wieder zum Player, statt die Karte zu fokussieren. Dialoge und die Smartphone-Bedienung bleiben unverändert.
+
 ## Stand 0.9.65 (21.12.2026)
 
 - Player: Das Angebot für die nächste Folge erscheint wie bei Streamflix Reborn in den letzten 30 Sekunden vor Schluss und bleibt am Ende sichtbar. Bei Autoplay läuft der Countdown mit und die nächste Folge startet am Ende automatisch; ohne Autoplay oder ohne Freigabe der nächsten Staffel steht „Nächste Folge bereit“ mit „Jetzt starten“ bereit. „Abbrechen“ blendet das Angebot aus und stoppt Autoplay für diese Folge.

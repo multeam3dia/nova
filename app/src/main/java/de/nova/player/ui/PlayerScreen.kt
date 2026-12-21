@@ -54,16 +54,20 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -682,8 +686,7 @@ fun PlayerScreen(
     val nextCountdown = if (prefs.autoplayNext && hasNextEpisode) {
         nextEpisodeCountdownSeconds(durationMs, positionMs, playbackEnded)
     } else null
-    val overlayOpen = trackMissing != null || nextOfferVisible
-    val tvSkipActive = isTv && skipUi.visible && !overlayOpen
+    val tvSkipActive = isTv && skipUi.visible && !nextOfferVisible && trackMissing == null
 
     // The remote back key leaves the player.
     BackHandler { onBack() }
@@ -803,8 +806,7 @@ fun PlayerScreen(
                                 )
                             }
                         },
-                        focusRequest = playerFocusRequest,
-                        overlayOpen = overlayOpen
+                        focusRequest = playerFocusRequest
                     )
                 }
             }
@@ -871,6 +873,8 @@ fun PlayerScreen(
                     // The player had the focus before the panel took it.
                     playerFocusRequest += 1
                 },
+                canFocus = nextEpisodePanelCanTakeFocus(isTv, playbackEnded),
+                onReturnToControls = { playerFocusRequest += 1 },
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
@@ -1106,18 +1110,34 @@ private fun NextEpisodePanel(
     seconds: Int?,
     onStart: () -> Unit,
     onCancel: () -> Unit,
+    canFocus: Boolean = true,
+    onReturnToControls: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isTv = LocalIsTv.current
     val startFocus = remember { FocusRequester() }
-    LaunchedEffect(isTv) {
-        if (isTv) {
+    // On TV the card is only a preview in the last 30 seconds. It takes focus
+    // once at the end, and D-pad up/down always lead back to the TV controls.
+    LaunchedEffect(isTv, canFocus) {
+        if (isTv && canFocus) {
             withFrameNanos { }
             runCatching { startFocus.requestFocus() }
         }
     }
+    val panelModifier = if (isTv) {
+        modifier.onPreviewKeyEvent { event ->
+            if (canFocus && event.type == KeyEventType.KeyDown &&
+                (event.key == Key.DirectionUp || event.key == Key.DirectionDown)
+            ) {
+                onReturnToControls()
+                true
+            } else {
+                false
+            }
+        }
+    } else modifier
     Column(
-        modifier = modifier
+        modifier = panelModifier
             .padding(20.dp)
             .background(Color.Black.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
             .padding(horizontal = 20.dp, vertical = 14.dp),
@@ -1143,6 +1163,7 @@ private fun NextEpisodePanel(
                 onClick = onStart,
                 modifier = Modifier
                     .focusRequester(startFocus)
+                    .focusProperties { this.canFocus = canFocus }
                     .focusRing(RoundedCornerShape(24.dp))
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null)
@@ -1152,7 +1173,9 @@ private fun NextEpisodePanel(
             Spacer(Modifier.width(12.dp))
             FilledTonalButton(
                 onClick = onCancel,
-                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                modifier = Modifier
+                    .focusProperties { this.canFocus = canFocus }
+                    .focusRing(RoundedCornerShape(24.dp))
             ) {
                 Text("Abbrechen")
             }
@@ -1269,15 +1292,12 @@ private fun VideoSurface(
     skipLabel: String = "",
     onSkip: () -> Unit = {},
     /** A new value takes the focus back to the player controls, e.g. after a cancel. */
-    focusRequest: Int = 0,
-    /** True while a Compose panel or dialog owns the screen. */
-    overlayOpen: Boolean = false
+    focusRequest: Int = 0
 ) {
     val context = LocalContext.current
     val isTv = LocalIsTv.current
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
     val quietShow = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
-    val overlayOpenState = rememberUpdatedState(overlayOpen)
 
     fun focusPlaybackControls() {
         val view = playerView ?: return
@@ -1304,22 +1324,23 @@ private fun VideoSurface(
     }
 
     // After the controls hide, the remote focus returns to the player itself.
-    // A Compose panel or dialog keeps its own focus.
+    // A Compose panel or dialog keeps its own focus, so it is not stolen.
     fun requestPlayerFocus(view: PlayerView) {
-        if (overlayOpenState.value) return
         view.post {
-            if (!overlayOpenState.value) view.requestFocus()
+            val focused = view.rootView.findFocus()
+            if (focused != null && !isFocusInside(view, focused)) return@post
+            view.requestFocus()
         }
     }
 
-    // If the focus ever leaves the player while no panel is open, take it back.
-    // This keeps D-pad keys on the PlayerView, so the controller opens again.
+    // If focus is lost while no panel or dialog holds it, take it back to the
+    // player. This keeps D-pad keys on the PlayerView, so controls open again.
     DisposableEffect(playerView, isTv) {
         val view = playerView
         if (view == null || !isTv) return@DisposableEffect onDispose {}
         val listener = ViewTreeObserver.OnGlobalFocusChangeListener { _, newFocus ->
-            if (overlayOpenState.value) return@OnGlobalFocusChangeListener
             if (isFocusInside(view, newFocus)) return@OnGlobalFocusChangeListener
+            if (newFocus != null) return@OnGlobalFocusChangeListener
             requestPlayerFocus(view)
         }
         view.viewTreeObserver.addOnGlobalFocusChangeListener(listener)

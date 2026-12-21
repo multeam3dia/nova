@@ -42,6 +42,14 @@ class NextEpisodeOfferLogicTest {
     }
 
     @Test
+    fun tvPanelTakesFocusOnlyAtTheEnd() {
+        assertTrue(nextEpisodePanelCanTakeFocus(isTv = false, ended = false))
+        assertTrue(nextEpisodePanelCanTakeFocus(isTv = false, ended = true))
+        assertFalse(nextEpisodePanelCanTakeFocus(isTv = true, ended = false))
+        assertTrue(nextEpisodePanelCanTakeFocus(isTv = true, ended = true))
+    }
+
+    @Test
     fun autoContinueRespectsNextSeasonSetting() {
         assertTrue(canAutoContinue(true, true, false, false))
         assertTrue(canAutoContinue(true, false, true, true))
