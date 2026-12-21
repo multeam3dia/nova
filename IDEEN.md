@@ -969,6 +969,10 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.72 (21.12.2026)
+
+- DNS: Auswahl der DNS-Server und DNS-Test nutzen jetzt in Dialog und Einstellungen dieselbe Oberfläche. Serverliste, Hinweis, Test-Knopf und Ergebnis bleiben dadurch an beiden Stellen gleich. Im Dialog wird die Auswahl weiter erst mit „Übernehmen“ gespeichert, in den Einstellungen weiter sofort.
+
 ## Stand 0.9.71 (21.12.2026)
 
 - DNS: In den Einstellungen lässt sich ein anderer DNS-Server wählen. Die Auswahl nutzt DNS über HTTPS und gilt sofort für Quellen, Anbieter, Cover und Wiedergabe. „System“ bleibt Standard; ein Test-Knopf prüft die aktiven Quell-Domains.

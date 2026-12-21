@@ -1,10 +1,8 @@
 package de.nova.player.ui
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -30,9 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import de.nova.player.core.DnsProviders
-import de.nova.player.core.DnsResolver
 import de.nova.player.data.SettingsStore
-import de.nova.player.source.SourceDomains
 import kotlinx.coroutines.launch
 
 /**
@@ -40,7 +36,6 @@ import kotlinx.coroutines.launch
  * server can be chosen right here, so the user needs no detour through the
  * settings. The full section with the same choice stays in the settings.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DnsDialog(
     store: SettingsStore,
@@ -48,31 +43,7 @@ fun DnsDialog(
     onClose: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val providers = DnsProviders.all
     var selected by remember { mutableStateOf(DnsProviders.parse(currentProvider)) }
-    var testing by remember { mutableStateOf(false) }
-    var testRun by remember { mutableStateOf(0) }
-    var note by remember { mutableStateOf<String?>(null) }
-    val selectedIndex = providers.indexOfFirst { it.id == selected }.coerceAtLeast(0)
-
-    fun testDns() {
-        if (testing) return
-        testing = true
-        note = "DNS wird getestet …"
-        val run = ++testRun
-        val provider = selected
-        scope.launch {
-            val result = DnsResolver.test(provider, SourceDomains.dnsTestHosts())
-            if (run != testRun) return@launch
-            note = when {
-                result.allAnswered -> "DNS antwortet für alle Quellen."
-                result.answered > 0 ->
-                    "DNS antwortet nur für ${result.answered} von ${result.total} Quellen."
-                else -> "Keine Antwort. Bitte einen anderen Server wählen oder die Verbindung prüfen."
-            }
-            testing = false
-        }
-    }
 
     Dialog(
         onDismissRequest = onClose,
@@ -120,86 +91,48 @@ fun DnsDialog(
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(top = 14.dp)
                         )
-                        ChipFlow(
-                            labels = providers.map { it.label },
-                            selected = selectedIndex,
-                            onSelect = { index ->
-                                providers.getOrNull(index)?.let {
-                                    testRun++
-                                    testing = false
-                                    selected = it.id
-                                    note = null
-                                }
-                            },
-                            modifier = Modifier.padding(top = 4.dp),
+                        DnsControls(
+                            provider = selected,
+                            onProviderSelected = { selected = it },
                             focusSelected = true,
-                            markSelected = true
-                        )
-                        Text(
-                            text = "„System“ nutzt den DNS-Server des Geräts. Nach dem Wechsel " +
-                                "die Seite neu laden.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 8.dp)
-                        )
-                        note?.let { text ->
-                            Text(
-                                text = text,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(top = 8.dp)
-                            )
-                        }
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(top = 14.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                scope.launch {
-                                    store.setDnsProvider(selected)
-                                    onClose()
+                            contentPadding = PaddingValues(vertical = 4.dp),
+                            testButtonModifier = Modifier.widthIn(max = maxButtonWidth),
+                            leadingActions = {
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            store.setDnsProvider(selected)
+                                            onClose()
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .widthIn(max = maxButtonWidth)
+                                        .focusRing(RoundedCornerShape(24.dp))
+                                ) {
+                                    Text(
+                                        "Übernehmen",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             },
-                            modifier = Modifier
-                                .widthIn(max = maxButtonWidth)
-                                .focusRing(RoundedCornerShape(24.dp))
-                        ) {
-                            Text(
-                                "Übernehmen",
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        FilledTonalButton(
-                            onClick = { testDns() },
-                            modifier = Modifier
-                                .widthIn(max = maxButtonWidth)
-                                .focusRing(RoundedCornerShape(24.dp))
-                        ) {
-                            Text(
-                                if (testing) "Test läuft …" else "DNS testen",
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        FilledTonalButton(
-                            onClick = onClose,
-                            modifier = Modifier
-                                .widthIn(max = maxButtonWidth)
-                                .focusRing(RoundedCornerShape(24.dp))
-                        ) {
-                            Text(
-                                "Später",
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                            trailingActions = {
+                                FilledTonalButton(
+                                    onClick = onClose,
+                                    modifier = Modifier
+                                        .widthIn(max = maxButtonWidth)
+                                        .focusRing(RoundedCornerShape(24.dp))
+                                ) {
+                                    Text(
+                                        "Später",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        )
                     }
                 }
             }
