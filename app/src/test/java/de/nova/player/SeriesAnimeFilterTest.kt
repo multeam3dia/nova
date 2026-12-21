@@ -27,7 +27,6 @@ class SeriesAnimeFilterTest {
         SeriesAnimeFilter.cachedImdb = null
         SeriesAnimeFilter.saveDetails = null
         SeriesAnimeFilter.onTrace = null
-        SeriesAnimeFilter.externalLookupEnabled = { true }
         stGenreRequests = 0
         Net.transport = { url -> page(url) }
         Net.apiTransport = { url, _, _ ->
@@ -43,7 +42,6 @@ class SeriesAnimeFilterTest {
         SeriesAnimeFilter.saveDetails = null
         SeriesAnimeFilter.onTrace = null
         SeriesAnimeFilter.clear()
-        SeriesAnimeFilter.externalLookupEnabled = { false }
     }
 
     private fun detail(imdb: String?, poster: String? = null, year: String? = null): String = buildString {
@@ -380,6 +378,12 @@ class SeriesAnimeFilterTest {
                 it.contains("als zweifelhaft gewertet") && it.contains("Sorcery Fight")
             }
         )
+        assertEquals(null, SeriesAnimeFilter.resolveDoubtfulOnOpen(hits[1].url, messages::add))
+        assertTrue(
+            messages.any {
+                it.contains("Prüfung \"Sorcery Fight\": Kitsu beim Öffnen starten")
+            }
+        )
     }
 
     @Test
@@ -588,8 +592,10 @@ class SeriesAnimeFilterTest {
     }
 
     @Test
-    fun kitsuConfirmsClearTranslationWithoutImdb() = runBlocking {
+    fun kitsuRunsOnlyWhenDoubtfulTitleIsOpened() = runBlocking {
+        var kitsuCalls = 0
         Net.apiTransport = { url, _, _ ->
+            if (url.contains("kitsu.io")) kitsuCalls += 1
             val decoded = java.net.URLDecoder.decode(url, "UTF-8")
             when {
                 decoded.contains("filter[text]=Card Captor Sakura") ->
@@ -602,34 +608,51 @@ class SeriesAnimeFilterTest {
         val messages = ArrayList<String>()
         val hits = SearchLogic.one(Kind.ANIME, "cardcaptor", messages::add).cards
         val ranked = SearchLogic.relevance(hits, "cardcaptor")
-        val card = ranked.single { it.title == "Cardcaptors" }
-        assertEquals(SourceId.ANIWORLD, card.source)
+        val card = ranked.single { it.source == SourceId.SERIENSTREAM }
+        assertEquals("Card Captor Sakura", card.title)
+        assertEquals(0, kitsuCalls)
+        assertTrue(messages.any { it.contains("Kitsu wird erst beim Öffnen") })
+        val opened = SeriesAnimeFilter.resolveDoubtfulOnOpen(card.url, messages::add)
+        assertEquals("https://aniworld.to/anime/cardcaptors", opened)
+        assertTrue(kitsuCalls > 0)
         assertTrue(
             messages.any {
-                it.contains("Card Captor Sakura") && it.contains("gleiche Kitsu-ID 207")
+                it.contains("Card Captor Sakura") && it.contains("gleiche Kitsu-ID 207") &&
+                    it.contains("AniWorld")
             }
         )
-        assertTrue(ranked.none { it.title == "Card Captor Sakura" })
+        val callsAfterOpen = kitsuCalls
+        assertEquals("https://aniworld.to/anime/cardcaptors",
+            SeriesAnimeFilter.resolveDoubtfulOnOpen(card.url, messages::add))
+        assertEquals(callsAfterOpen, kitsuCalls)
     }
 
     @Test
-    fun kitsuIsSkippedWhenExternalLookupIsOff() = runBlocking {
-        var kitsuCalls = 0
+    fun kitsuFailureOnOpenIsRetriedNextTime() = runBlocking {
+        var failKitsu = true
         Net.apiTransport = { url, _, _ ->
-            if (url.contains("kitsu.io")) kitsuCalls += 1
-            """{"data":[]}"""
+            if (url.contains("kitsu.io")) {
+                if (failKitsu) throw java.io.IOException("offline")
+                val decoded = java.net.URLDecoder.decode(url, "UTF-8")
+                if (decoded.contains("Card Captor Sakura") || decoded.contains("Cardcaptors")) {
+                    kitsuResponse(kitsuTitle("207", "Cardcaptor Sakura", 1998, listOf("Cardcaptors")))
+                } else {
+                    """{"data":[]}"""
+                }
+            } else {
+                """{"data":[]}"""
+            }
         }
-        SeriesAnimeFilter.externalLookupEnabled = { false }
         val messages = ArrayList<String>()
         val hits = SearchLogic.one(Kind.ANIME, "cardcaptor", messages::add).cards
-        val ranked = SearchLogic.relevance(hits, "cardcaptor")
-        assertEquals(0, kitsuCalls)
-        assertTrue(
-            ranked.any {
-                it.title == "Card Captor Sakura" && it.source == SourceId.SERIENSTREAM
-            }
+        val card = hits.single { it.source == SourceId.SERIENSTREAM }
+        assertEquals(null, SeriesAnimeFilter.resolveDoubtfulOnOpen(card.url, messages::add))
+        assertTrue(messages.any { it.contains("vorübergehend nicht verfügbar") })
+        failKitsu = false
+        assertEquals(
+            "https://aniworld.to/anime/cardcaptors",
+            SeriesAnimeFilter.resolveDoubtfulOnOpen(card.url, messages::add)
         )
-        assertTrue(messages.any { it.contains("externe Dienste aus") })
     }
 
     @Test
@@ -651,12 +674,10 @@ class SeriesAnimeFilterTest {
         val messages = ArrayList<String>()
         val hits = SearchLogic.one(Kind.ANIME, "cardcaptor", messages::add).cards
         val ranked = SearchLogic.relevance(hits, "cardcaptor")
-        assertTrue(
-            ranked.any {
-                it.title == "Card Captor Sakura" && it.source == SourceId.SERIENSTREAM
-            }
-        )
+        val card = ranked.single { it.source == SourceId.SERIENSTREAM }
+        assertEquals("Card Captor Sakura", card.title)
         assertTrue(ranked.none { it.title == "Cardcaptors" })
+        assertEquals(null, SeriesAnimeFilter.resolveDoubtfulOnOpen(card.url, messages::add))
         assertTrue(messages.any { it.contains("keine eindeutige Zuordnung") })
     }
 
@@ -685,11 +706,9 @@ class SeriesAnimeFilterTest {
         val messages = ArrayList<String>()
         val hits = SearchLogic.one(Kind.ANIME, "hack legend", messages::add).cards
         val ranked = SearchLogic.relevance(hits, "hack legend")
-        assertTrue(
-            ranked.any {
-                it.title == ".hack//Legend of the Twilight" && it.source == SourceId.SERIENSTREAM
-            }
-        )
+        val card = ranked.single { it.source == SourceId.SERIENSTREAM }
+        assertEquals(".hack//Legend of the Twilight", card.title)
+        assertEquals(null, SeriesAnimeFilter.resolveDoubtfulOnOpen(card.url, messages::add))
         assertTrue(
             messages.any {
                 it.contains("Prüfung \".hack//Legend of the Twilight\"") &&

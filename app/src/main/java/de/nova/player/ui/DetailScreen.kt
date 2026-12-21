@@ -74,6 +74,7 @@ import de.nova.player.data.TitleDiagnose
 import de.nova.player.data.WatchEntry
 import de.nova.player.data.WatchLogic
 import de.nova.player.metadata.MetadataStore
+import de.nova.player.source.SeriesAnimeFilter
 import de.nova.player.source.Sources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -94,14 +95,16 @@ fun DetailScreen(
     onPlay: (Details, Episode) -> Unit
 ) {
     val kind = runCatching { Kind.valueOf(kindName) }.getOrDefault(Kind.ANIME)
-    val source = runCatching { SourceId.valueOf(sourceName) }.getOrNull()
+    val initialSource = runCatching { SourceId.valueOf(sourceName) }.getOrNull()
         ?.let { Sources.byId(it) } ?: Sources.of(kind)
+    var activeUrl by remember(url) { mutableStateOf(url) }
+    var activeSource by remember(url) { mutableStateOf(initialSource) }
     fun normalize(d: Details): Details = if (d.kind == kind) d else d.copy(kind = kind)
-    fun metaFor(d: Details) = metadata?.get(d.url) ?: metadata?.get(url)
+    fun metaFor(d: Details) = metadata?.get(d.url) ?: metadata?.get(activeUrl)
     fun detailsLine(d: Details, cached: Boolean): String =
-        TitleDiagnose.detailsLine(d, kind, source.id, cached, metaFor(d))
+        TitleDiagnose.detailsLine(d, kind, activeSource.id, cached, metaFor(d))
     fun episodesLine(d: Details, season: Season, list: List<Episode>, cached: Boolean): String =
-        TitleDiagnose.episodesLine(d, kind, source.id, season, list, cached, metaFor(d))
+        TitleDiagnose.episodesLine(d, kind, activeSource.id, season, list, cached, metaFor(d))
     var details by remember(url) { mutableStateOf<Load<Details>>(Load.Loading) }
     var episodes by remember(url) { mutableStateOf<Load<List<Episode>>>(Load.Idle) }
     // Null until the details are there, so the app never starts on "Filme".
@@ -147,21 +150,30 @@ fun DetailScreen(
     LaunchedEffect(url) { onSeen(url) }
 
     LaunchedEffect(url, attempt) {
-        val cached = cache.details(url)
+        if (attempt == 0 && kind == Kind.ANIME && activeSource.id == SourceId.SERIENSTREAM) {
+            val redirect = SeriesAnimeFilter.resolveDoubtfulOnOpen(url)
+            if (redirect != null) {
+                activeUrl = redirect
+                activeSource = Sources.byId(SourceId.ANIWORLD)
+                onSeen(redirect)
+            }
+        }
+        val loadUrl = activeUrl
+        val cached = cache.details(loadUrl)
         if (cached != null) {
             val normalized = normalize(cached)
-            if (normalized != cached) cache.putDetails(url, normalized)
+            if (normalized != cached) cache.putDetails(loadUrl, normalized)
             details = Load.Ok(normalized)
-            if (logGate.takeDetails(url)) {
+            if (logGate.takeDetails(loadUrl)) {
                 Diagnose.log("Details", detailsLine(normalized, cached = true))
             }
             return@LaunchedEffect
         }
         details = Load.Loading
         details = try {
-            val fetched = normalize(source.details(url))
-            cache.putDetails(url, fetched)
-            if (logGate.takeDetails(url)) {
+            val fetched = normalize(activeSource.details(loadUrl))
+            cache.putDetails(loadUrl, fetched)
+            if (logGate.takeDetails(loadUrl)) {
                 Diagnose.log("Details", detailsLine(fetched, cached = false))
             }
             Load.Ok(fetched)
@@ -170,8 +182,8 @@ fun DetailScreen(
         } catch (t: Throwable) {
             Diagnose.record(
                 "Details",
-                "Art=${kind.name}, Quelle=${source.id.name}, " +
-                    "Titel-Slug=${TitleDiagnose.slug(url)}",
+                "Art=${kind.name}, Quelle=${activeSource.id.name}, " +
+                    "Titel-Slug=${TitleDiagnose.slug(activeUrl)}",
                 t
             )
             Load.Fail(Errors.message(t))
@@ -217,7 +229,7 @@ fun DetailScreen(
         }
         episodes = Load.Loading
         episodes = try {
-            val fetched = source.episodes(season.url)
+            val fetched = activeSource.episodes(season.url)
             cache.putEpisodes(season.url, fetched)
             if (logGate.takeEpisodes(season.url)) {
                 Diagnose.log("Folgen", episodesLine(d, season, fetched, cached = false))
@@ -229,7 +241,7 @@ fun DetailScreen(
             Diagnose.record(
                 "Folgen",
                 "Titel=${TitleDiagnose.quoted(d.title)}, Art=${kind.name}, " +
-                    "Quelle=${source.id.name}, Quell-IMDb=${d.imdbId ?: "keine"}, " +
+                    "Quelle=${activeSource.id.name}, Quell-IMDb=${d.imdbId ?: "keine"}, " +
                     "Staffel=${season.label}",
                 t
             )
@@ -419,7 +431,7 @@ fun DetailScreen(
                                         try {
                                             val earlier = WatchLogic.earlierEpisodes(
                                                 d.seasons, seasonIndex ?: 0, cache
-                                            ) { seasonUrl -> source.episodes(seasonUrl) }
+                                            ) { seasonUrl -> activeSource.episodes(seasonUrl) }
                                             if (earlier == null) {
                                                 markNote = "Frühere Staffeln konnten nicht " +
                                                     "geladen werden. Bitte nochmal versuchen."

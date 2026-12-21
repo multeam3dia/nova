@@ -601,9 +601,11 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
 
     SectionTitle("Metadaten")
     Text(
-        text = "Aus (Standard): keine Abfragen bei TMDB, MDBList, IMDb oder Kitsu. " +
-            "Es gelten nur die Angaben der Quelle. An: Beim Abspielen werden Kennungen " +
-            "und Metadaten extern abgefragt. Sind Skip-Dienste an, läuft diese Abfrage " +
+        text = "Aus (Standard): keine Abfragen bei TMDB, MDBList oder IMDb. " +
+            "Es gelten nur die Angaben der Quelle. Beim Öffnen eines zweifelhaften " +
+            "Serienstream-Anime-Titels prüft Nova einmalig Kitsu und springt bei einer " +
+            "Dublette zur AniWorld-Seite. An: Beim Abspielen werden Kennungen und " +
+            "Metadaten extern abgefragt. Sind Skip-Dienste an, läuft diese Abfrage " +
             "automatisch als Abhängigkeit mit.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,

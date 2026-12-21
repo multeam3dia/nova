@@ -969,6 +969,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.64 (21.12.2026)
+
+- Anime-Suche: Kitsu wird beim Zusammenführen von Serienstream- und AniWorld-Treffern nicht mehr vorab gefragt. Zweifelhafte Serienstream-Anime-Titel bleiben in der Suche wie bisher stehen; die Suche wird nicht durch Kitsu-Aufrufe belastet.
+- Detailseite: Wird ein zweifelhafter Serienstream-Anime-Titel geöffnet, prüft Nova einmalig Kitsu. Bestätigt sich die Dublette, öffnet sich stattdessen die AniWorld-Detailseite; sonst bleibt es bei Serienstream. Das Ergebnis wird für den laufenden App-Prozess gemerkt.
+- Hinweis: Diese einzelne Prüfung beim Öffnen ist die einzige Ausnahme von der Regel, dass ausgeschaltete Dienste nicht gefragt werden; sie läuft unabhängig von den Schaltern für Metadaten und Skip-Dienste. Der Text in den Einstellungen nennt sie.
+
 ## Stand 0.9.63 (21.12.2026)
 
 - Player: Titelanzeige und Skip-Knopf teilen sich eine obere Reihe. Der Skip-Knopf wird besonders im Smartphone-Hochformat nicht mehr von der Titelanzeige überdeckt; lange Texte werden umbrochen.

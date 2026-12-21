@@ -242,7 +242,6 @@ class NovaApp : Application() {
                 ?: metadata.imdbId(url)?.takeIf { MetadataMatcher.isValidImdb(it) }
         }
         SeriesAnimeFilter.saveDetails = { details -> cache.putDetails(details.url, details) }
-        SeriesAnimeFilter.externalLookupEnabled = { metadataServicesActive }
         SeriesAnimeFilter.onTrace = { Diagnose.log("Anime-Filter", it) }
         scope.launch {
             settings.flow

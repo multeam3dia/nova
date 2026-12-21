@@ -21,6 +21,10 @@ es eine lokale Variante ohne externen Dienst, ist sie Standard (z. B. der einfac
 Skip-Knopf) und der externe Ablauf ist nur einschaltbar. Ist eine Funktion aus,
 werden ihre Abfragen, Zuordnungen und Hilfsabläufe ganz übersprungen. Nur
 Abhängigkeiten für andere beim Nutzer eingeschaltete Funktionen dürfen dann laufen.
+Die einzige Ausnahme ist eine Prüfung, die erst beim Öffnen eines einzelnen Titels
+nötig wird: Der Kitsu-Vergleich eines zweifelhaften Serienstream-Anime-Titels läuft
+erst beim Öffnen der Detailseite, nie vorab in der Suche, und höchstens einmal pro
+Titel im App-Lauf.
 
 ## Android skills
 
