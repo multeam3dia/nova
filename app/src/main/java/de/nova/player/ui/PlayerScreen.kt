@@ -113,6 +113,12 @@ import de.nova.player.player.DynamicRangeCompressor
 import de.nova.player.player.PlaybackChoice
 import de.nova.player.player.PlaybackStartGate
 import de.nova.player.player.PlayerResize
+import de.nova.player.player.playbackBufferEndLine
+import de.nova.player.player.playbackBufferStartLine
+import de.nova.player.player.playbackErrorLine
+import de.nova.player.player.playbackHeldLine
+import de.nova.player.player.playbackPauseLine
+import de.nova.player.player.playbackResumeLine
 import de.nova.player.player.SkipAction
 import de.nova.player.player.SkipController
 import de.nova.player.player.SkipSeek
@@ -733,12 +739,11 @@ fun PlayerScreen(
                             )
                             playbackStarted = true
                         },
-                        onPlayerError = { error ->
+                        onPlaybackEvent = { event ->
                             Diagnose.log(
                                 "Player",
-                                "${titleContext(active)}; Wiedergabefehler: " +
-                                    "Code=${error.errorCode} (${error.errorCodeName}), " +
-                                    "${error.javaClass.simpleName}: ${error.message.orEmpty()}"
+                                "${titleContext(active)}; " +
+                                    "Hoster=${playerHoster.ifBlank { "unbekannt" }}; $event"
                             )
                         },
                         // The player view owns the keys of the remote, so it reports
@@ -1259,7 +1264,7 @@ private fun VideoSurface(
     onProgress: (Long, Long) -> Unit,
     /** Last report before the player closes. Not throttled. */
     onProgressFinal: (Long, Long) -> Unit = onProgress,
-    onPlayerError: (androidx.media3.common.PlaybackException) -> Unit = {},
+    onPlaybackEvent: (String) -> Unit = {},
     onPosition: (Long, Long) -> Unit = { _, _ -> },
     onSeek: (Long) -> Unit = {},
     skipSeek: SkipSeek? = null,
@@ -1398,14 +1403,68 @@ private fun VideoSurface(
                 player.playbackState == Player.STATE_BUFFERING
             onPlayingChanged(player.isPlaying, buffering)
         }
+        fun nowMs(): Long = android.os.SystemClock.elapsedRealtime()
+        fun positionMs(): Long = player.currentPosition.coerceAtLeast(0L)
+        fun durationMs(): Long = player.duration.coerceAtLeast(0L)
         val listener = object : Player.Listener {
+            private var lastPlayWhenReady = player.playWhenReady
+            private var buffering = player.playbackState == Player.STATE_BUFFERING
+            private var bufferStartedAtMs: Long? = if (buffering) nowMs() else null
+
+            init {
+                if (buffering) {
+                    onPlaybackEvent(
+                        playbackBufferStartLine(
+                            positionMs(),
+                            durationMs(),
+                            player.playWhenReady,
+                            player.playbackState
+                        )
+                    )
+                }
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 reportPlayingState()
+                if (!isPlaying && player.playWhenReady &&
+                    player.playbackState == Player.STATE_READY
+                ) {
+                    onPlaybackEvent(
+                        playbackHeldLine(
+                            player.playbackSuppressionReason,
+                            positionMs(),
+                            durationMs(),
+                            player.playbackState
+                        )
+                    )
+                }
                 if (gate.onPlayingChanged(isPlaying)) onPlaybackStarted()
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 reportPlayingState()
+                if (playWhenReady != lastPlayWhenReady) {
+                    if (playWhenReady) {
+                        onPlaybackEvent(
+                            playbackResumeLine(
+                                reason,
+                                positionMs(),
+                                durationMs(),
+                                player.playbackState
+                            )
+                        )
+                    } else if (reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                        onPlaybackEvent(
+                            playbackPauseLine(
+                                reason,
+                                positionMs(),
+                                durationMs(),
+                                player.playbackState
+                            )
+                        )
+                    }
+                    lastPlayWhenReady = playWhenReady
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -1414,13 +1473,56 @@ private fun VideoSurface(
                 ) {
                     reportPlayingState()
                 }
+                if (playbackState == Player.STATE_BUFFERING) {
+                    if (!buffering) {
+                        buffering = true
+                        bufferStartedAtMs = nowMs()
+                        onPlaybackEvent(
+                            playbackBufferStartLine(
+                                positionMs(),
+                                durationMs(),
+                                player.playWhenReady,
+                                playbackState
+                            )
+                        )
+                    }
+                } else if (buffering) {
+                    val since = bufferStartedAtMs
+                    val bufferedMs = if (since != null) (nowMs() - since).coerceAtLeast(0L) else 0L
+                    buffering = false
+                    bufferStartedAtMs = null
+                    onPlaybackEvent(
+                        playbackBufferEndLine(
+                            positionMs(),
+                            durationMs(),
+                            player.playWhenReady,
+                            playbackState,
+                            bufferedMs
+                        )
+                    )
+                }
                 if (playbackState == Player.STATE_ENDED) {
                     onEnded(player.currentPosition, player.duration.coerceAtLeast(0))
                 }
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                onPlayerError(error)
+                val since = bufferStartedAtMs
+                val bufferedMs = if (buffering && since != null) {
+                    (nowMs() - since).coerceAtLeast(0L)
+                } else null
+                onPlaybackEvent(
+                    playbackErrorLine(
+                        error,
+                        positionMs(),
+                        durationMs(),
+                        player.playbackState,
+                        player.playWhenReady,
+                        bufferedMs
+                    )
+                )
+                buffering = false
+                bufferStartedAtMs = null
             }
         }
         player.addListener(listener)

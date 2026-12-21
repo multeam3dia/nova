@@ -969,6 +969,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.67 (21.12.2026)
+
+- Player: Das Protokoll schreibt jetzt Pause und Fortsetzen mit Grund (z. B. Benutzer, Audio-Fokus verloren, Audio-Ausgang getrennt, Fernbedienung), angehaltene Wiedergabe mit Unterdrückungsgrund, Pufferstart und Pufferende mit Pufferzeit sowie Fehler mit verständlicher Ursache, Kennung, Meldung, Ursachenkette, Position, Zustand, Anbieter und Pufferstatus.
+- Player: Die Gründe sind so formuliert, dass der Protokollfilter sie nicht schwärzt. Links und Zugangsdaten werden weiterhin entfernt.
+
 ## Stand 0.9.66 (21.12.2026)
 
 - TV: Die Nächste-Folge-Karte erscheint in den letzten 30 Sekunden weiter als Vorschau, übernimmt dort aber nicht mehr den Remote-Fokus; der Fokus bleibt beim Player. Erst am Ende wird die Karte fokussiert.
