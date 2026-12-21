@@ -42,6 +42,7 @@ import de.nova.player.skip.SkipRepository
 import de.nova.player.skip.SkipStore
 import de.nova.player.skip.TheIntroDbProvider
 import de.nova.player.source.SeriesAnimeFilter
+import de.nova.player.source.SourceDomains
 import de.nova.player.source.Sources
 import de.nova.player.update.UpdateCheckResult
 import de.nova.player.update.UpdateDecision
@@ -132,6 +133,7 @@ class NovaApp : Application() {
         Diagnose.init(this)
         logStartInfo()
         Net.onTrace = { Diagnose.log("Netz", it) }
+        SourceDomains.onTrace = { Diagnose.log("Domain", it) }
         settings = SettingsStore(this)
         scope.launch {
             _lastUpdateResult.value = quietly { settings.updateLastResult() }.orEmpty()
@@ -249,10 +251,13 @@ class NovaApp : Application() {
                 .distinctUntilChanged()
                 .collect { active -> metadataServicesActive = active }
         }
-        // Load the SerienStream anime list in the background and keep it for
-        // the whole app run, so the first series view and the first anime
-        // search do not wait for the list.
-        scope.launch { quietly { SeriesAnimeFilter.prepare() } }
+        // Check the catalog domains at start, then load the anime list in the
+        // background and keep it for the whole app run, so the first series
+        // view and the first anime search do not wait for the list.
+        scope.launch {
+            quietly { SourceDomains.checkAtStart() }
+            quietly { SeriesAnimeFilter.prepare() }
+        }
         val assetText = runCatching {
             assets.open("metadata/corrections.json").bufferedReader().use { it.readText() }
         }.getOrNull()

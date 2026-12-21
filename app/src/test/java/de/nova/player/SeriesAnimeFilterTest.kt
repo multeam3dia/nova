@@ -45,7 +45,10 @@ class SeriesAnimeFilterTest {
     }
 
     private fun detail(imdb: String?, poster: String? = null, year: String? = null): String = buildString {
-        append("<html><body><h1>Title</h1>")
+        append("<html><head>")
+        append("<link rel=\"canonical\" href=\"/anime/title\">")
+        append("<link rel=\"canonical\" href=\"/serie/title\">")
+        append("</head><body><h1>Title</h1>")
         if (poster != null) {
             append("<img data-src=\"$poster\">")
         }
@@ -219,9 +222,11 @@ class SeriesAnimeFilterTest {
         url.contains("aniworld.to/anime/beyblade-metal-fusion") -> detail("tt1674928")
         url.contains("aniworld.to/anime/cardcaptors") -> detail(null, year = "1998")
         url.contains("serienstream.to/serie/card-captor-sakura") -> detail("tt0221735", year = "1998")
-        url.contains("aniworld.to/anime/ayaka") -> "<html><body><h1>AYAKA</h1></body></html>"
+        url.contains("aniworld.to/anime/ayaka") ->
+            """<html><head><link rel="canonical" href="/anime/ayaka"></head><body><h1>AYAKA</h1></body></html>"""
         url.contains("serienstream.to/serie/30-sai-made-doutei") ->
-            """<html><body><h1>30-sai made Doutei</h1>
+            """<html><head><link rel="canonical" href="/serie/30-sai-made-doutei"></head>
+               <body><h1>30-sai made Doutei</h1>
                <img data-src="https://x/media/images/channel/st-cover.jpg"></body></html>"""
         url.contains("serienstream.to/serie/30-sai-no-hoken-taiiku") -> detail("tt3692292")
         url.contains("serienstream.to/serie/some-title") -> detail("tt7777777")

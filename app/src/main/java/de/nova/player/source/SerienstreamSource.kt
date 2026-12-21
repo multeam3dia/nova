@@ -26,10 +26,11 @@ import org.jsoup.nodes.Element
 class SerienstreamSource : ContentSource {
     override val id = SourceId.SERIENSTREAM
     override val kind = Kind.SERIES
-    override val base = "https://serienstream.to"
+    override val base: String get() = SourceDomains.base(id)
 
     private fun trim(url: String): String {
-        val slug = url.substringAfter("/serie/").trim('/').substringBefore("/")
+        val slug = SourceDomains.path(url).substringAfter("/serie/")
+            .trim('/').substringBefore("/")
         return "$base/serie/$slug"
     }
 
@@ -40,7 +41,7 @@ class SerienstreamSource : ContentSource {
     // The anime genre list loads in parallel with the series page, so the first
     // series view waits for the slower of the two requests, not for both.
     private suspend fun loadFiltered(url: String): Pair<Document, List<Card>> = coroutineScope {
-        val doc = async { Net.doc(url) }
+        val doc = async { SourceDomains.doc(id, url) }
         val ready = async { SeriesAnimeFilter.prepare() }
         val d = doc.await()
         ready.await()
@@ -58,7 +59,7 @@ class SerienstreamSource : ContentSource {
     // list page by page.
     override suspend fun popularRows(): List<PopularRow> = coroutineScope {
         val rows = async {
-            val doc = Net.doc("$base/beliebte-serien")
+            val doc = SourceDomains.doc(id, "$base/beliebte-serien")
             withContext(Dispatchers.Default) {
                 Cards.rows(doc, "div.mb-5", "h2, h3", ::cards) { block ->
                     block.selectFirst("a[href*=/genre/]")?.attr("href")
@@ -82,7 +83,7 @@ class SerienstreamSource : ContentSource {
     override suspend fun catalog(page: Int): List<Card> {
         if (page > 1) return emptyList()
         return coroutineScope {
-            val doc = async { Net.doc("$base/serien") }
+            val doc = async { SourceDomains.doc(id, "$base/serien") }
             val ready = async { SeriesAnimeFilter.prepare() }
             val d = doc.await()
             ready.await()
@@ -100,7 +101,7 @@ class SerienstreamSource : ContentSource {
      * by genre, so one request returns all names and search aliases.
      */
     internal suspend fun animeCatalogTitles(): AnimeCatalogTitles = withContext(Dispatchers.Default) {
-        val doc = Net.doc("$base/serien?by=genre")
+        val doc = SourceDomains.doc(id, "$base/serien?by=genre")
         val entries = ArrayList<AnimeCatalogEntry>()
         val heading = doc.select("h3").firstOrNull {
             it.text().trim().equals("Anime", ignoreCase = true)
@@ -138,7 +139,7 @@ class SerienstreamSource : ContentSource {
     }
 
     override suspend fun genres(): List<Genre> {
-        val doc = Net.doc(base)
+        val doc = SourceDomains.doc(id, base)
         val list = Cards.genres(doc, base, "/genre/")
         return list.ifEmpty { fallbackGenres }
     }
@@ -170,7 +171,7 @@ class SerienstreamSource : ContentSource {
     }
 
     override suspend fun details(url: String): Details {
-        val doc = Net.doc(url)
+        val doc = SourceDomains.doc(id, url)
         val title = doc.selectFirst("h1.h2, h1")?.text()?.trim().orEmpty()
         val description = doc.selectFirst("span.description-text")?.text()
             ?: doc.selectFirst("meta[name=description]")?.attr("content")
@@ -221,7 +222,7 @@ class SerienstreamSource : ContentSource {
     }
 
     override suspend fun episodes(seasonUrl: String): List<Episode> {
-        val doc = Net.doc(seasonUrl)
+        val doc = SourceDomains.doc(id, seasonUrl)
         val out = LinkedHashMap<String, Episode>()
         // The episode table holds the real title of each episode.
         for (row in doc.select("tr.episode-row")) {
@@ -247,7 +248,7 @@ class SerienstreamSource : ContentSource {
     }
 
     override suspend fun hosters(pageUrl: String): List<Hoster> {
-        val doc = Net.doc(pageUrl)
+        val doc = SourceDomains.doc(id, pageUrl)
         val out = ArrayList<Hoster>()
         for (btn in doc.select("button[data-play-url]")) {
             val name = btn.attr("data-provider-name").trim()
@@ -259,8 +260,11 @@ class SerienstreamSource : ContentSource {
         return out.distinctBy { it.trackLabel + "|" + it.name }
     }
 
-    override suspend fun resolve(hoster: Hoster, pageUrl: String): Stream =
-        Extractors.resolve(hoster.name, hoster.url, pageUrl)
+    override suspend fun resolve(hoster: Hoster, pageUrl: String): Stream = Extractors.resolve(
+        hoster.name,
+        SourceDomains.rewrite(id, hoster.url),
+        SourceDomains.rewrite(id, pageUrl)
+    )
 
     private val fallbackGenres = listOf(
         Genre("Action", "action"), Genre("Abenteuer", "abenteuer"),

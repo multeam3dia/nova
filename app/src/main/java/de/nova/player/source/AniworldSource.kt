@@ -26,10 +26,10 @@ import org.jsoup.nodes.Element
 class AniworldSource : ContentSource {
     override val id = SourceId.ANIWORLD
     override val kind = Kind.ANIME
-    override val base = "https://aniworld.to"
+    override val base: String get() = SourceDomains.base(id)
 
     private fun trim(url: String): String {
-        val path = url.substringAfter(base)
+        val path = SourceDomains.path(url)
         val slug = path.substringAfter("/anime/").trim('/').substringBefore("/")
         return "$base/anime/$slug"
     }
@@ -39,14 +39,15 @@ class AniworldSource : ContentSource {
     private fun cards(doc: Element) =
         Cards.parse(doc, base, "/anime/", id, kind, ::trim)
 
-    override suspend fun popular(): List<Card> = cards(Net.doc("$base/beliebte-animes"))
+    override suspend fun popular(): List<Card> =
+        cards(SourceDomains.doc(id, "$base/beliebte-animes"))
 
     // The popular page groups its covers under headings like
     // "Neue Staffeln diese Woche", "Meistgesehen gerade" and one block per
     // genre. The genre blocks link to their own page, which holds the whole
     // list page by page.
     override suspend fun popularRows(): List<PopularRow> = Cards.rows(
-        Net.doc("$base/beliebte-animes"),
+        SourceDomains.doc(id, "$base/beliebte-animes"),
         "div.mb-5, section.popular-genre-block",
         "h2, h3",
         ::cards
@@ -57,12 +58,12 @@ class AniworldSource : ContentSource {
 
     override suspend fun popularPage(row: PopularRow, page: Int): List<Card> {
         val url = row.moreUrl ?: return emptyList()
-        return cards(Net.doc(Cards.withPage(url, page)))
+        return cards(SourceDomains.doc(id, Cards.withPage(url, page)))
     }
 
     override suspend fun catalog(page: Int): List<Card> {
         if (page > 1) return emptyList()
-        val doc = Net.doc("$base/animes")
+        val doc = SourceDomains.doc(id, "$base/animes")
         val withPoster = cards(doc)
         // "Alle Anime" is a plain index: title and link, no poster.
         if (withPoster.isNotEmpty()) return withPoster
@@ -72,7 +73,7 @@ class AniworldSource : ContentSource {
     override suspend fun byLetter(letter: String, page: Int): List<Card> {
         val p = page.coerceAtLeast(1)
         val url = if (p == 1) "$base/katalog/$letter" else "$base/katalog/$letter?page=$p"
-        return cards(Net.doc(url))
+        return cards(SourceDomains.doc(id, url))
     }
 
     /**
@@ -81,7 +82,7 @@ class AniworldSource : ContentSource {
      * depend on search or metadata code.
      */
     internal suspend fun catalogTitles(): AnimeCatalogTitles = withContext(Dispatchers.Default) {
-        val doc = Net.doc("$base/animes")
+        val doc = SourceDomains.doc(id, "$base/animes")
         val entries = ArrayList<AnimeCatalogEntry>()
         for (item in doc.select("li.series-item")) {
             val link = item.selectFirst("a[href*=/anime/]") ?: continue
@@ -109,7 +110,7 @@ class AniworldSource : ContentSource {
     }
 
     private suspend fun genreList(url: String): List<Genre> = try {
-        Cards.genres(Net.doc(url), base, "/genre/")
+        Cards.genres(SourceDomains.doc(id, url), base, "/genre/")
             .filter { it.slug.lowercase(Locale.ROOT) !in LANGUAGE_GENRE_SLUGS }
     } catch (c: CancellationException) {
         throw c
@@ -119,17 +120,18 @@ class AniworldSource : ContentSource {
 
     override suspend fun byGenre(slug: String, page: Int): List<Card> {
         val url = if (page <= 1) "$base/genre/$slug" else "$base/genre/$slug?page=$page"
-        return cards(Net.doc(url))
+        return cards(SourceDomains.doc(id, url))
     }
 
     override suspend fun searchWithPeople(query: String): SearchHits {
         if (query.isBlank()) return SearchHits()
         val url = "$base/suche?term=" + java.net.URLEncoder.encode(query.trim(), "UTF-8")
-        val doc = Net.doc(url)
+        val doc = SourceDomains.doc(id, url)
         return SearchHits(cards(doc), people(doc))
     }
 
-    override suspend fun personWorks(url: String): List<Card> = cards(Net.doc(url))
+    override suspend fun personWorks(url: String): List<Card> =
+        cards(SourceDomains.doc(id, url))
 
     private fun people(doc: Element): List<PersonHit> {
         val out = LinkedHashMap<String, PersonHit>()
@@ -148,7 +150,7 @@ class AniworldSource : ContentSource {
     }
 
     override suspend fun details(url: String): Details {
-        val doc = Net.doc(url)
+        val doc = SourceDomains.doc(id, url)
         val title = doc.selectFirst("h1")?.text()?.trim().orEmpty()
         val description = doc.selectFirst("meta[name=description]")?.attr("content")
             ?: doc.selectFirst("meta[property=og:description]")?.attr("content")
@@ -214,7 +216,7 @@ class AniworldSource : ContentSource {
     }
 
     override suspend fun episodes(seasonUrl: String): List<Episode> {
-        val doc = Net.doc(seasonUrl)
+        val doc = SourceDomains.doc(id, seasonUrl)
         val out = LinkedHashMap<String, Episode>()
         val movieSeason = seasonUrl.endsWith("/filme")
         if (!movieSeason) {
@@ -246,7 +248,7 @@ class AniworldSource : ContentSource {
     }
 
     override suspend fun hosters(pageUrl: String): List<Hoster> {
-        val doc = Net.doc(pageUrl)
+        val doc = SourceDomains.doc(id, pageUrl)
         val out = ArrayList<Hoster>()
         for (btn in doc.select("button[data-play-url]")) {
             val name = btn.attr("data-provider-name").trim()
@@ -259,8 +261,11 @@ class AniworldSource : ContentSource {
         return out.distinctBy { it.trackLabel + "|" + it.name }
     }
 
-    override suspend fun resolve(hoster: Hoster, pageUrl: String): Stream =
-        Extractors.resolve(hoster.name, hoster.url, pageUrl)
+    override suspend fun resolve(hoster: Hoster, pageUrl: String): Stream = Extractors.resolve(
+        hoster.name,
+        SourceDomains.rewrite(id, hoster.url),
+        SourceDomains.rewrite(id, pageUrl)
+    )
 
     // AniWorld lists audio and subtitle availability with /genre/ links too.
     private val LANGUAGE_GENRE_SLUGS = setOf("ger", "gerdub", "gersub", "eng", "engdub", "engsub")

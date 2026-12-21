@@ -1,0 +1,528 @@
+package de.nova.player.source
+
+import de.nova.player.core.HttpError
+import de.nova.player.core.Net
+import de.nova.player.core.SourceId
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Keeps one working base address per catalog.
+ *
+ * At app start the current base is checked. If it does not answer or shows a
+ * wrong page, the public domain list page is read (including its script
+ * bundle, which holds the addresses) and the first working address is used.
+ * When a page request fails during use, the known alternatives are tried in
+ * the same way. Old links on a known catalog host are rewritten to the active
+ * base, so saved titles keep working after a domain change.
+ */
+object SourceDomains {
+
+    private data class Site(
+        val label: String,
+        val defaultBase: String,
+        val infoUrl: String,
+        val known: List<String>,
+        val markers: List<String>
+    )
+
+    private val sites: Map<SourceId, Site> = mapOf(
+        SourceId.ANIWORLD to Site(
+            label = "Anime Quelle",
+            defaultBase = "https://aniworld.to",
+            infoUrl = "https://aniworld.domains/",
+            known = listOf(
+                "https://aniworld.to",
+                "https://aniworld.cc",
+                "https://aniworld.io",
+                "https://anicloud.io",
+                "http://186.2.175.111"
+            ),
+            markers = listOf("/anime/", "/genre/", "aniworld", "anicloud")
+        ),
+        SourceId.SERIENSTREAM to Site(
+            label = "Serien Quelle",
+            defaultBase = "https://serienstream.to",
+            infoUrl = "https://serien.domains/",
+            known = listOf(
+                "https://serienstream.to",
+                "https://serienstream.cx",
+                "https://s.to",
+                "http://186.2.175.5"
+            ),
+            markers = listOf("/serie/", "/genre/", "serienstream", "s.to")
+        ),
+        SourceId.FILMO to Site(
+            label = "Film Quelle",
+            defaultBase = "https://filmo.to",
+            infoUrl = "https://filmo.domains/",
+            known = listOf(
+                "https://filmo.to",
+                "http://45.10.243.23"
+            ),
+            markers = listOf("/movies/", "/genres/", "filmo")
+        )
+    )
+
+    private val active = ConcurrentHashMap<SourceId, String>()
+    private val discovered = ConcurrentHashMap<SourceId, List<String>>()
+    private val discoveredAt = ConcurrentHashMap<SourceId, Long>()
+    private val discoveryAttemptAt = ConcurrentHashMap<SourceId, Long>()
+    private val discoveryLocks = ConcurrentHashMap<SourceId, Mutex>()
+
+    @Volatile
+    var onTrace: ((String) -> Unit)? = null
+
+    private const val DISCOVERY_TTL_MS = 6L * 60L * 60L * 1000L
+    private const val DISCOVERY_RETRY_MS = 2L * 60L * 1000L
+    private const val PROBE_TIMEOUT_SECONDS = 15L
+    private const val FALLBACK_TIMEOUT_SECONDS = 15L
+    private const val INFO_TIMEOUT_SECONDS = 12L
+    private const val SCRIPT_TIMEOUT_SECONDS = 15L
+
+    private val infoHosts = setOf(
+        "aniworld.domains", "serien.domains", "filmo.domains"
+    )
+    private val ignoredHosts = setOf(
+        "w3.org", "reactjs.org", "react.dev", "fritz.box",
+        "1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4"
+    )
+    private val brokenMarkers = listOf(
+        "domain steht zum verkauf",
+        "domain zu verkaufen",
+        "domain kaufen",
+        "domain for sale",
+        "domain is for sale",
+        "buy this domain",
+        "this domain is parked",
+        "domain is parked",
+        "parked domain",
+        "website is for sale",
+        "<title>just a moment",
+        "attention required",
+        "cf-chl",
+        "challenge-platform",
+        "checking your browser",
+        "enable javascript and cookies to continue"
+    )
+    private val ipv4 = Regex("""^\d{1,3}(?:\.\d{1,3}){3}$""")
+    private val urlPattern = Regex("""https?://[^\s"'<>`\\]+""")
+    private val scriptPattern =
+        Regex("""<script[^>]+src\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val openLinkPattern =
+        Regex("""class\s*=\s*["'][^"']*\bopen\b""", RegexOption.IGNORE_CASE)
+    private val apiLinkPattern = Regex(""""x"\s*:""")
+
+    private fun site(id: SourceId): Site = sites.getValue(id)
+
+    /** Active base without a trailing slash. */
+    fun base(id: SourceId): String = active[id] ?: site(id).defaultBase
+
+    /** Path and query of a catalog URL, independent of the host it uses. */
+    fun path(url: String): String {
+        val parsed = url.toHttpUrlOrNull() ?: return url
+        val query = parsed.encodedQuery
+        return parsed.encodedPath + if (query == null) "" else "?$query"
+    }
+
+    fun isSourceUrl(id: SourceId, url: String): Boolean {
+        val host = hostOf(url) ?: return false
+        return belongs(id, host)
+    }
+
+    /** Rewrites a URL of this catalog onto its active base. */
+    fun rewrite(id: SourceId, url: String): String =
+        rewriteTo(id, url, base(id), onlySource = true)
+
+    /**
+     * Checks the current domain at app start. If it is not usable, the domain
+     * list page is read and the first working alternative becomes the base.
+     */
+    suspend fun checkAtStart() = coroutineScope {
+        SourceId.entries.map { id ->
+            async(Dispatchers.IO) { checkAtStart(id) }
+        }.awaitAll()
+    }
+
+    suspend fun checkAtStart(id: SourceId) {
+        val current = base(id)
+        val probed = probe(id, current)
+        if (probed != null) {
+            if (!sameOrigin(probed, current)) {
+                setBase(id, probed)
+                log(id, "Domain per Umleitung aktualisiert")
+            } else {
+                log(id, "aktuelle Domain ist gültig")
+            }
+            return
+        }
+        log(id, "aktuelle Domain ist nicht erreichbar")
+        val candidates = (discover(id) + site(id).known).distinctBy { hostOf(it).orEmpty() }
+        val tried = HashSet<String>()
+        for (candidate in candidates) {
+            if (sameOrigin(candidate, current)) continue
+            val key = originOf(candidate) ?: continue
+            if (!tried.add(key)) continue
+            val working = probe(id, candidate)
+            if (working != null) {
+                setBase(id, working)
+                log(id, "gültige Domain aus Domainliste übernommen")
+                return
+            }
+        }
+        log(id, "keine gültige Alternative gefunden")
+    }
+
+    /**
+     * Switches to a working alternative when the current base itself does not
+     * answer, or when [force] is set (for example after a rejected session).
+     * Returns true only when the base really changed.
+     */
+    suspend fun recover(id: SourceId, force: Boolean = false): Boolean {
+        val current = base(id)
+        if (!force && probe(id, current) != null) return false
+        for (candidate in alternatives(id)) {
+            val working = probe(id, candidate)
+            if (working != null) {
+                val before = base(id)
+                setBase(id, working)
+                if (!sameOrigin(before, working)) {
+                    log(id, "Alternative Domain ist erreichbar, Domain gewechselt")
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /** Loads a catalog page. Tries alternatives when the request fails. */
+    suspend fun doc(id: SourceId, url: String, referer: String? = null): Document {
+        val (finalUrl, body) = follow(id, url, referer)
+        return withContext(Dispatchers.IO) { Jsoup.parse(body, finalUrl) }
+    }
+
+    /**
+     * Runs a GET with redirects. On a failed request the remaining catalog
+     * domains are tried, and a working one becomes the active base.
+     */
+    suspend fun follow(
+        id: SourceId,
+        url: String,
+        referer: String? = null,
+        timeoutSeconds: Long? = null
+    ): Pair<String, String> {
+        val out = fetchWithFallback(
+            id = id,
+            url = url,
+            referer = referer,
+            timeoutSeconds = timeoutSeconds,
+            firstResponseOk = { usableFollowResponse(id, url, it.first, it.second, allowBlank = true) },
+            candidateOk = { usableFollowResponse(id, url, it.first, it.second, allowBlank = false) },
+            finalUrl = { it.first },
+            call = { target, ref, timeout -> Net.follow(target, ref, timeout) }
+        )
+        adoptRedirect(id, out.first)
+        return out
+    }
+
+    /** POST with a JSON body, with the same alternative-domain fallback. */
+    suspend fun postJson(
+        id: SourceId,
+        url: String,
+        body: String,
+        referer: String?,
+        csrf: String?,
+        xhr: Boolean = true
+    ): String = fetchWithFallback(
+        id = id,
+        url = url,
+        referer = referer,
+        timeoutSeconds = null,
+        firstResponseOk = { !looksBrokenPage(it) },
+        candidateOk = { apiLinkPattern.containsMatchIn(it) },
+        finalUrl = { null },
+        call = { target, ref, timeout -> Net.postJson(target, body, ref, csrf, xhr, timeout) }
+    )
+
+    private suspend fun <T> fetchWithFallback(
+        id: SourceId,
+        url: String,
+        referer: String?,
+        timeoutSeconds: Long?,
+        firstResponseOk: (T) -> Boolean,
+        candidateOk: (T) -> Boolean,
+        finalUrl: (T) -> String?,
+        call: suspend (String, String?, Long?) -> T
+    ): T {
+        if (!isSourceUrl(id, url)) return call(url, referer, timeoutSeconds)
+        val firstBase = base(id)
+        val firstUrl = rewriteTo(id, url, firstBase, onlySource = true)
+        val firstReferer = referer?.let { rewriteTo(id, it, firstBase, onlySource = true) }
+        try {
+            val out = call(firstUrl, firstReferer, timeoutSeconds)
+            if (!firstResponseOk(out)) throw HttpError(503, firstUrl)
+            return out
+        } catch (c: CancellationException) {
+            throw c
+        } catch (first: Throwable) {
+            val tried = HashSet<String>()
+            originOf(firstUrl)?.let { tried.add(it) }
+            val timeout = timeoutSeconds ?: FALLBACK_TIMEOUT_SECONDS
+            val candidates = ArrayList<String>()
+            // Another request or the startup check may have switched meanwhile.
+            candidates.add(base(id))
+            candidates.addAll(alternatives(id))
+            for (candidate in candidates) {
+                val key = originOf(candidate) ?: continue
+                if (!tried.add(key)) continue
+                val candidateUrl = rewriteTo(id, url, candidate, onlySource = false)
+                val candidateReferer = referer?.let {
+                    rewriteTo(id, it, candidate, onlySource = false)
+                }
+                try {
+                    val out = call(candidateUrl, candidateReferer, timeout)
+                    if (!candidateOk(out)) continue
+                    switchTo(id, candidate, finalUrl(out))
+                    return out
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    continue
+                }
+            }
+            throw first
+        }
+    }
+
+    private suspend fun alternatives(id: SourceId): List<String> {
+        val current = base(id)
+        return (discover(id) + site(id).known)
+            .distinctBy { hostOf(it).orEmpty() }
+            .filter { !sameOrigin(it, current) }
+    }
+
+    private suspend fun probe(id: SourceId, origin: String): String? = try {
+        val url = origin.trimEnd('/') + "/"
+        val (finalUrl, body) = Net.follow(url, null, PROBE_TIMEOUT_SECONDS)
+        val host = hostOf(finalUrl)
+        if (host == null || !belongs(id, host) || !looksValid(id, body) ||
+            looksBrokenPage(body)
+        ) {
+            null
+        } else {
+            originOf(finalUrl)
+        }
+    } catch (c: CancellationException) {
+        throw c
+    } catch (t: Throwable) {
+        null
+    }
+
+    private suspend fun discover(id: SourceId): List<String> {
+        val now = System.currentTimeMillis()
+        val cached = discovered[id]
+        val cachedAt = discoveredAt[id] ?: 0L
+        if (cached != null && now - cachedAt < DISCOVERY_TTL_MS) return cached
+        if (cached == null) {
+            val attempted = discoveryAttemptAt[id]
+            if (attempted != null && now - attempted < DISCOVERY_RETRY_MS) return emptyList()
+        }
+        val lock = discoveryLocks.getOrPut(id) { Mutex() }
+        return lock.withLock {
+            val innerNow = System.currentTimeMillis()
+            val again = discovered[id]
+            val againAt = discoveredAt[id] ?: 0L
+            if (again != null && innerNow - againAt < DISCOVERY_TTL_MS) return@withLock again
+            if (again == null) {
+                val attempted = discoveryAttemptAt[id]
+                if (attempted != null && innerNow - attempted < DISCOVERY_RETRY_MS) {
+                    return@withLock emptyList()
+                }
+            }
+            discoveryAttemptAt[id] = innerNow
+            val found = fetchFromInfo(id)
+            if (found.isNotEmpty()) {
+                discovered[id] = found
+                discoveredAt[id] = innerNow
+            }
+            found
+        }
+    }
+
+    private suspend fun fetchFromInfo(id: SourceId): List<String> {
+        val info = site(id)
+        val html = infoText(info.infoUrl, INFO_TIMEOUT_SECONDS).orEmpty()
+        if (html.isBlank()) return emptyList()
+        val text = StringBuilder(html)
+        val scripts = scriptPattern.findAll(html)
+            .mapNotNull { Net.absolute(info.infoUrl, it.groupValues[1]) }
+            .take(4)
+            .toList()
+        for (script in scripts) {
+            val js = infoText(script, SCRIPT_TIMEOUT_SECONDS) ?: continue
+            text.append('\n').append(js)
+        }
+        return parseOrigins(id, text.toString())
+    }
+
+    private suspend fun infoText(url: String, timeoutSeconds: Long): String? = try {
+        Net.text(url, null, timeoutSeconds)
+    } catch (c: CancellationException) {
+        throw c
+    } catch (t: Throwable) {
+        null
+    }
+
+    /** Extracts catalog origins from the info page and its script bundle. */
+    internal fun parseOrigins(id: SourceId, text: String): List<String> {
+        val found = LinkedHashMap<String, String>()
+        for (match in urlPattern.findAll(text)) {
+            val raw = match.value.trimEnd('.', ',', ';', ')', ']', '}', '\'')
+            val parsed = raw.toHttpUrlOrNull() ?: continue
+            val host = parsed.host.lowercase(Locale.ROOT).removePrefix("www.")
+            if (!familyHost(id, host)) continue
+            val origin = originOf(raw) ?: continue
+            val old = found[host]
+            if (old == null || (origin.startsWith("https://") && !old.startsWith("https://"))) {
+                found[host] = origin
+            }
+        }
+        return found.values.sortedBy { if (it.startsWith("https://")) 0 else 1 }
+    }
+
+    private fun familyHost(id: SourceId, host: String): Boolean {
+        val h = host.lowercase(Locale.ROOT).removePrefix("www.")
+        if (h in infoHosts || h.endsWith(".domains") || h in ignoredHosts) return false
+        if (ipv4.matches(h)) return true
+        return when (id) {
+            SourceId.ANIWORLD -> h.startsWith("aniworld.") || h.startsWith("anicloud.")
+            SourceId.SERIENSTREAM -> h == "s.to" || h.startsWith("serienstream.")
+            SourceId.FILMO -> h.startsWith("filmo.")
+        }
+    }
+
+    private fun belongs(id: SourceId, host: String): Boolean {
+        val h = host.lowercase(Locale.ROOT).removePrefix("www.")
+        if (h in infoHosts || h.endsWith(".domains")) return false
+        if (site(id).known.any { hostOf(it) == h }) return true
+        if (discovered[id].orEmpty().any { hostOf(it) == h }) return true
+        return when (id) {
+            SourceId.ANIWORLD -> h.startsWith("aniworld.") || h.startsWith("anicloud.")
+            SourceId.SERIENSTREAM -> h == "s.to" || h.startsWith("serienstream.")
+            SourceId.FILMO -> h.startsWith("filmo.")
+        }
+    }
+
+    private fun looksValid(id: SourceId, body: String): Boolean {
+        if (body.length < 20) return false
+        val lower = body.lowercase(Locale.ROOT)
+        return site(id).markers.any { lower.contains(it) }
+    }
+
+    private fun looksBrokenPage(body: String): Boolean {
+        val lower = body.lowercase(Locale.ROOT)
+        return brokenMarkers.any { lower.contains(it) }
+    }
+
+    private fun usableFollowResponse(
+        id: SourceId,
+        requestUrl: String,
+        finalUrl: String,
+        body: String,
+        allowBlank: Boolean
+    ): Boolean {
+        if (looksBrokenPage(body)) return false
+        val intermediate = isIntermediatePath(requestUrl)
+        val finalHost = hostOf(finalUrl)
+        if (finalHost == null || !belongs(id, finalHost)) {
+            return intermediate && body.isNotBlank()
+        }
+        if (body.isBlank()) return allowBlank
+        if (intermediate || openLinkPattern.containsMatchIn(body)) return true
+        val trimmed = body.trimStart().lowercase(Locale.ROOT)
+        val fullPage = trimmed.startsWith("<!doctype") || trimmed.startsWith("<html")
+        return !fullPage || looksValid(id, body)
+    }
+
+    /** Filmo's /n/ endpoint can redirect to an external player or open-link page. */
+    private fun isIntermediatePath(url: String): Boolean =
+        url.toHttpUrlOrNull()?.encodedPath?.startsWith("/n/") == true
+
+    private fun adoptRedirect(id: SourceId, finalUrl: String) {
+        val host = hostOf(finalUrl) ?: return
+        if (!belongs(id, host)) return
+        val origin = originOf(finalUrl) ?: return
+        if (sameOrigin(origin, base(id))) return
+        setBase(id, origin)
+        log(id, "Domain per Umleitung aktualisiert")
+    }
+
+    private fun switchTo(id: SourceId, candidate: String, finalUrl: String?) {
+        val finalHost = finalUrl?.let { hostOf(it) }
+        val origin = if (finalUrl != null && finalHost != null && belongs(id, finalHost)) {
+            originOf(finalUrl) ?: candidate
+        } else {
+            candidate
+        }
+        val before = base(id)
+        setBase(id, origin)
+        if (!sameOrigin(origin, before)) {
+            log(id, "Alternative Domain ist erreichbar, Domain gewechselt")
+        }
+    }
+
+    private fun setBase(id: SourceId, origin: String) {
+        val normalized = originOf(origin) ?: origin.trimEnd('/')
+        synchronized(this) {
+            if (!sameOrigin(normalized, base(id))) active[id] = normalized
+        }
+    }
+
+    private fun rewriteTo(id: SourceId, url: String, origin: String, onlySource: Boolean): String {
+        if (onlySource && !isSourceUrl(id, url)) return url
+        val parsed = url.toHttpUrlOrNull() ?: return url
+        val path = parsed.encodedPath
+        val query = parsed.encodedQuery?.let { "?$it" }.orEmpty()
+        val fragment = parsed.encodedFragment?.let { "#$it" }.orEmpty()
+        return origin.trimEnd('/') + path + query + fragment
+    }
+
+    private fun hostOf(url: String): String? =
+        url.toHttpUrlOrNull()?.host?.lowercase(Locale.ROOT)?.removePrefix("www.")
+
+    private fun originOf(url: String): String? {
+        val parsed = url.toHttpUrlOrNull() ?: return null
+        val port = if (parsed.port == HttpUrl.defaultPort(parsed.scheme)) "" else ":${parsed.port}"
+        val host = parsed.host.lowercase(Locale.ROOT).removePrefix("www.")
+        return "${parsed.scheme}://$host$port"
+    }
+
+    private fun sameOrigin(first: String, second: String): Boolean =
+        originOf(first) != null && originOf(first) == originOf(second)
+
+    private fun log(id: SourceId, message: String) {
+        val line = "${site(id).label}: $message"
+        onTrace?.let { handler -> runCatching { handler(line) } }
+    }
+
+    internal fun resetForTests() {
+        active.clear()
+        discovered.clear()
+        discoveredAt.clear()
+        discoveryAttemptAt.clear()
+        discoveryLocks.clear()
+        onTrace = null
+    }
+}

@@ -78,7 +78,9 @@ object Net {
     }
 
     private val safeTraceHosts = setOf(
-        "aniworld.to", "serienstream.to", "filmo.to",
+        "aniworld.to", "aniworld.cc", "aniworld.io", "anicloud.io", "aniworld.domains",
+        "serienstream.to", "serienstream.cx", "s.to", "serien.domains",
+        "filmo.to", "filmo.domains",
         "api.themoviedb.org", "api.mdblist.com", "kitsu.io",
         "v3.sg.media-imdb.com", "api.graphql.imdb.com",
         "raw.githubusercontent.com", "api.github.com"
@@ -87,9 +89,11 @@ object Net {
     /** Host and path for known data sites; other hosts only by name, so no stream token leaks. */
     private fun traceLabel(request: Request): String {
         val host = request.url.host
-        val path = if (host in safeTraceHosts || host.endsWith(".aniworld.to") ||
-            host.endsWith(".serienstream.to") || host.endsWith(".filmo.to")
-        ) request.url.encodedPath else ""
+        val knownSource = host.startsWith("aniworld.") || host.startsWith("anicloud.") ||
+            host.startsWith("serienstream.") || host.startsWith("filmo.") || host == "s.to" ||
+            host.endsWith(".aniworld.to") || host.endsWith(".serienstream.to") ||
+            host.endsWith(".filmo.to")
+        val path = if (host in safeTraceHosts || knownSource) request.url.encodedPath else ""
         return "${request.method} $host$path"
     }
 
@@ -139,6 +143,9 @@ object Net {
 
     /** Test seam: a reader can answer server calls from saved pages. */
     var transport: (suspend (String) -> String)? = null
+
+    /** Test seam for a followed request with its final URL. */
+    var followTransport: (suspend (String) -> Pair<String, String>)? = null
 
     /** Test seam for redirect lookups without following redirects. */
     var redirectTransport: (suspend (String) -> Pair<Int, String?>)? = null
@@ -256,9 +263,19 @@ object Net {
         withContext(Dispatchers.IO) { Jsoup.parse(text(url, referer), url) }
 
     /** Follows the response chain and reports the final URL, which hosters rely on. */
-    suspend fun follow(url: String, referer: String? = null): Pair<String, String> {
+    suspend fun follow(
+        url: String,
+        referer: String? = null,
+        timeoutSeconds: Long? = null
+    ): Pair<String, String> {
+        followTransport?.let { return it(url) }
         transport?.let { return url to it(url) }
-        val result = execute(request(url, referer))
+        val http = if (timeoutSeconds == null) client else client.newBuilder()
+            .callTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .build()
+        val result = execute(request(url, referer), http)
         return result.url to result.body
     }
 
@@ -267,7 +284,8 @@ object Net {
         body: String,
         referer: String?,
         csrf: String?,
-        xhr: Boolean = true
+        xhr: Boolean = true,
+        timeoutSeconds: Long? = null
     ): String {
         transport?.let { return it(url) }
         val request = Request.Builder()
@@ -283,7 +301,12 @@ object Net {
                 if (xhr) header("X-Requested-With", "XMLHttpRequest")
             }
             .build()
-        return execute(request).body
+        val http = if (timeoutSeconds == null) client else client.newBuilder()
+            .callTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .build()
+        return execute(request, http).body
     }
 
     suspend fun postForm(url: String, fields: Map<String, String>, referer: String?): String {

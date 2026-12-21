@@ -22,10 +22,11 @@ import org.jsoup.nodes.Element
 class FilmoSource : ContentSource {
     override val id = SourceId.FILMO
     override val kind = Kind.MOVIE
-    override val base = "https://filmo.to"
+    override val base: String get() = SourceDomains.base(id)
 
     private fun trim(url: String): String {
-        val slug = url.substringAfter("/movies/").trim('/').substringBefore("/").substringBefore("?")
+        val slug = SourceDomains.path(url).substringAfter("/movies/")
+            .trim('/').substringBefore("/").substringBefore("?")
         return "$base/movies/$slug"
     }
 
@@ -33,19 +34,20 @@ class FilmoSource : ContentSource {
 
     private fun cards(doc: Element) = Cards.parse(doc, base, "/movies/", id, kind, ::trim)
 
-    override suspend fun popular(): List<Card> = cards(Net.doc("$base/popular"))
+    override suspend fun popular(): List<Card> =
+        cards(SourceDomains.doc(id, "$base/popular"))
 
     // The popular page groups its covers under headings like "Top Kinofilme".
     // Each heading links to its own page, which holds the whole list.
     override suspend fun popularRows(): List<PopularRow> =
-        Cards.rows(Net.doc("$base/popular"), "div.video-row", "h3", ::cards) { block ->
+        Cards.rows(SourceDomains.doc(id, "$base/popular"), "div.video-row", "h3", ::cards) { block ->
             block.selectFirst("a[href*=/collections/]")?.attr("href")
                 ?.let { Net.absolute(base, it) }
         }.map { it.copy(name = neutral(it.name)) }
 
     override suspend fun popularPage(row: PopularRow, page: Int): List<Card> {
         val url = row.moreUrl ?: return emptyList()
-        return cards(Net.doc(Cards.withPage(url, page)))
+        return cards(SourceDomains.doc(id, Cards.withPage(url, page)))
     }
 
     // One heading of the site names its own brands. The app shows no site name.
@@ -55,7 +57,7 @@ class FilmoSource : ContentSource {
     }
 
     override suspend fun catalog(page: Int): List<Card> =
-        cards(Net.doc("$base/movies?page=${page.coerceAtLeast(1)}"))
+        cards(SourceDomains.doc(id, "$base/movies?page=${page.coerceAtLeast(1)}"))
 
     // The letter pages of the site mix titles of all letters. The catalog
     // sorted by title is clean, so the letter list is cut out of it here.
@@ -72,10 +74,10 @@ class FilmoSource : ContentSource {
         else letterKey(title) == letter.lowercase().first()
 
     private suspend fun sortedPage(page: Int): List<Card> =
-        cards(Net.doc("$base/movies?sort=title_asc&page=$page"))
+        cards(SourceDomains.doc(id, "$base/movies?sort=title_asc&page=$page"))
 
     private suspend fun totalSortedPages(): Int {
-        val doc = Net.doc("$base/movies?sort=title_asc")
+        val doc = SourceDomains.doc(id, "$base/movies?sort=title_asc")
         return doc.select("a[href*=page=]")
             .mapNotNull {
                 Regex("""[?&]page=(\d+)""").find(it.attr("href"))?.groupValues?.get(1)?.toIntOrNull()
@@ -118,7 +120,7 @@ class FilmoSource : ContentSource {
     }
 
     override suspend fun genres(): List<Genre> {
-        val doc = Net.doc("$base/genres")
+        val doc = SourceDomains.doc(id, "$base/genres")
         val list = Cards.genres(doc, base, "/genres/")
         return list.ifEmpty { fallbackGenres }
     }
@@ -126,17 +128,18 @@ class FilmoSource : ContentSource {
     override suspend fun byGenre(slug: String, page: Int): List<Card> {
         val p = page.coerceAtLeast(1)
         val url = if (p == 1) "$base/genres/$slug" else "$base/genres/$slug?page=$p"
-        return cards(Net.doc(url))
+        return cards(SourceDomains.doc(id, url))
     }
 
     override suspend fun searchWithPeople(query: String): SearchHits {
         if (query.isBlank()) return SearchHits()
         val url = "$base/search?q=" + java.net.URLEncoder.encode(query.trim(), "UTF-8")
-        val doc = Net.doc(url)
+        val doc = SourceDomains.doc(id, url)
         return SearchHits(cards(doc), people(doc))
     }
 
-    override suspend fun personWorks(url: String): List<Card> = cards(Net.doc(url))
+    override suspend fun personWorks(url: String): List<Card> =
+        cards(SourceDomains.doc(id, url))
 
     private fun people(doc: Element): List<PersonHit> {
         val out = LinkedHashMap<String, PersonHit>()
@@ -147,7 +150,7 @@ class FilmoSource : ContentSource {
     }
 
     override suspend fun details(url: String): Details {
-        val doc = Net.doc(url)
+        val doc = SourceDomains.doc(id, url)
         val title = doc.selectFirst("h1")?.text()?.trim().orEmpty()
         val synopsis = doc.selectFirst("p.movie-detail-synopsis")?.text()
             ?: doc.selectFirst("meta[name=description]")?.attr("content")
@@ -184,7 +187,7 @@ class FilmoSource : ContentSource {
     }
 
     override suspend fun hosters(pageUrl: String): List<Hoster> {
-        val doc = Net.doc(pageUrl)
+        val doc = SourceDomains.doc(id, pageUrl)
         val csrf = doc.selectFirst("meta[name=csrf-token]")?.attr("content").orEmpty()
         val out = ArrayList<Hoster>()
         for (row in doc.select("div.provider-row")) {
@@ -207,24 +210,53 @@ class FilmoSource : ContentSource {
         return out.distinctBy { it.trackLabel + "|" + it.name }
     }
 
+    private data class ResolveTarget(val url: String, val referer: String)
+
     override suspend fun resolve(hoster: Hoster, pageUrl: String): Stream {
+        val page = SourceDomains.rewrite(id, pageUrl)
+        val target = try {
+            resolveTarget(hoster, page)
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            // A token and its session belong to one domain. After a domain
+            // switch, load the page and its hoster tokens once more.
+            if (!SourceDomains.recover(id, force = true)) throw t
+            val fresh = try {
+                hosters(page)
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (e: Throwable) {
+                throw t
+            }
+            val again = fresh.firstOrNull {
+                it.name == hoster.name && it.trackLabel == hoster.trackLabel
+            } ?: fresh.firstOrNull { it.name.equals(hoster.name, ignoreCase = true) }
+                ?: throw t
+            resolveTarget(again, page)
+        }
+        return Extractors.resolve(hoster.name, target.url, target.referer)
+    }
+
+    private suspend fun resolveTarget(hoster: Hoster, pageUrl: String): ResolveTarget {
         val token = hoster.url.substringBefore("|")
         val csrf = hoster.url.substringAfter("|", "")
-        val json = Net.postJson("$base/n", """{"p":"$token"}""", pageUrl, csrf)
+        val page = SourceDomains.rewrite(id, pageUrl)
+        val json = SourceDomains.postJson(id, "$base/n", """{"p":"$token"}""", page, csrf)
         val x = Regex(""""x"\s*:\s*"([^"]+)"""").find(json)?.groupValues?.get(1)
             ?: throw IllegalStateException("Kein Abspiel-Link auf dieser Seite.")
-        var (target, body) = Net.follow("$base/n/$x", pageUrl)
-        if (target.contains("filmo.to")) {
+        var (target, body) = SourceDomains.follow(id, "$base/n/$x", page)
+        if (SourceDomains.isSourceUrl(id, target)) {
             // Byse shows a small page with an "open" link to its embed domain.
             val open = Jsoup.parse(body).selectFirst("a.open")?.attr("href")
                 ?.trim()
                 ?.let { Net.absolute(target, it) }
-            if (open.isNullOrBlank() || open.contains("filmo.to")) {
+            if (open.isNullOrBlank() || SourceDomains.isSourceUrl(id, open)) {
                 throw IllegalStateException("Die Weiterleitung hat nicht geklappt.")
             }
             target = open
         }
-        return Extractors.resolve(hoster.name, target, pageUrl)
+        return ResolveTarget(target, page)
     }
 
     private fun field(doc: Document, label: String): String? {
