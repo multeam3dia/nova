@@ -969,6 +969,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.75 (21.12.2026)
+
+- Downloads fortsetzen: Wartende und angefangene Downloads werden gespeichert. Nach einem App-Abbruch erscheinen sie beim nächsten Start wieder unter „Meine Liste“ im Reiter „Offline“ und laufen automatisch weiter. Angefangene Folgen werden ab dem letzten fertigen Abschnitt fortgesetzt, Filme und andere einzelne Dateien ab der zuletzt geschriebenen Stelle. Unterstützt der Anbieter das Fortsetzen nicht, startet der Download neu. Unfertige Reste alter Läufe werden aufgeräumt; Dateien, die zu gespeicherten Aufgaben gehören, bleiben erhalten.
+- Fortschritt: Im Reiter „Offline“ steht jeder laufende Download mit Prozentzahl und Balken. Wartende Downloads zeigen „Wartet“, fehlgeschlagene die Fehlermeldung. Ist die Gesamtgröße unbekannt, läuft der Balken ohne Prozentzahl. Fehlgeschlagene Downloads bleiben nach einem Neustart sichtbar und lassen sich entfernen oder neu starten.
+- Speicher: Beim Fortsetzen wird die unfertige Datei in `Movies/Nova` direkt weiterbeschrieben, über die Mediathek ab Android 10 oder die `.part`-Datei auf älteren Geräten. Es entsteht keine zweite Kopie.
+
 ## Stand 0.9.74 (21.12.2026)
 
 - Downloads: Filme und Folgen lassen sich in Nova offline speichern. Die Dateien liegen frei zugänglich unter `Movies/Nova` mit Unterordnern je Titel und Staffel. Folgen heißen wie in der Oberfläche mit Staffel, Episode und Titel, Filme mit ihrem Titel.

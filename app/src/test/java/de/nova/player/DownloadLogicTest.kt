@@ -7,10 +7,12 @@ import de.nova.player.core.SourceId
 import de.nova.player.data.DownloadChoice
 import de.nova.player.data.DownloadEntry
 import de.nova.player.data.DownloadLogic
+import de.nova.player.data.DownloadPartial
 import de.nova.player.data.DownloadRequest
 import de.nova.player.data.DownloadState
 import de.nova.player.data.OfflineException
 import de.nova.player.data.OfflineRow
+import de.nova.player.data.QueuedDownload
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -245,5 +247,54 @@ class DownloadLogicTest {
         assertEquals("Speicher voll.", DownloadLogic.errorMessage(OfflineException("Speicher voll.")))
         val generic = DownloadLogic.errorMessage(IllegalStateException("https://secret.test/x"))
         assertFalse(generic.contains("secret"))
+    }
+
+    @Test
+    fun restoredTasksKeepOrderAndRestartRunning() {
+        val requests = (1..6).map { i -> request(key = "k$i", title = "Folge $i") }
+        val partial = DownloadPartial("content://partial/1", bytes = 50, tag = "same")
+        val saved = listOf(
+            QueuedDownload(requests[3], sequence = 40, state = DownloadState.Running(55)),
+            QueuedDownload(requests[0], sequence = 10, state = DownloadState.Queued, partial = partial),
+            QueuedDownload(requests[1], sequence = 20, state = DownloadState.Failed("Netz weg")),
+            QueuedDownload(requests[2], sequence = 30, state = DownloadState.Running(null)),
+            QueuedDownload(requests[4], sequence = 50, state = DownloadState.Queued),
+            QueuedDownload(requests[4], sequence = 60, state = DownloadState.Queued)
+        )
+        val restored = DownloadLogic.restoredTasks(saved, activeKeys = setOf("k5"))
+        assertEquals(listOf("k1", "k2", "k3", "k4"), restored.map { it.request.key })
+        assertEquals(listOf(10L, 20L, 30L, 40L), restored.map { it.sequence })
+        assertEquals(DownloadState.Queued, restored[0].state)
+        val failed = restored[1].state
+        assertTrue(failed is DownloadState.Failed && failed.message == "Netz weg")
+        assertEquals(DownloadState.Queued, restored[2].state)
+        assertEquals(DownloadState.Queued, restored[3].state)
+        assertEquals(partial, restored[0].partial)
+        assertTrue(DownloadLogic.restoredTasks(emptyList(), emptySet()).isEmpty())
+    }
+
+    @Test
+    fun resumeHelpersOnlyAcceptMatchingPartial() {
+        val partial = DownloadPartial("content://partial/1", bytes = 100, segmentsDone = 2, tag = "t")
+        assertEquals(2, DownloadLogic.hlsResumeStep(partial, "t", 5, 100))
+        assertEquals(5, DownloadLogic.hlsResumeStep(partial.copy(segmentsDone = 5), "t", 5, 100))
+        assertEquals(0, DownloadLogic.hlsResumeStep(partial, "andere", 5, 100))
+        assertEquals(0, DownloadLogic.hlsResumeStep(partial, "t", 5, 99))
+        assertEquals(0, DownloadLogic.hlsResumeStep(partial.copy(segmentsDone = 6), "t", 5, 100))
+        assertEquals(0, DownloadLogic.hlsResumeStep(partial.copy(uri = null), "t", 5, 100))
+        assertEquals(120L, DownloadLogic.progressiveResumeBytes(partial, "t", 120))
+        assertEquals(0L, DownloadLogic.progressiveResumeBytes(partial, "t", 99))
+        assertEquals(0L, DownloadLogic.progressiveResumeBytes(partial, "andere", 100))
+        assertEquals(0L, DownloadLogic.progressiveResumeBytes(partial.copy(bytes = 0), "t", 100))
+        assertEquals(100L, DownloadLogic.contentRangeStart("bytes 100-199/200"))
+        assertNull(DownloadLogic.contentRangeStart("bytes */200"))
+        assertEquals(
+            "https://example.test/a.m3u8|5|true|true",
+            DownloadLogic.hlsTag("https://example.test/a.m3u8?token=1", 5, true, true)
+        )
+        assertEquals(
+            "https://example.test/film.mp4|mp4|video/mp4",
+            DownloadLogic.progressiveTag("https://example.test/film.mp4?t=2", "mp4", "video/mp4")
+        )
     }
 }

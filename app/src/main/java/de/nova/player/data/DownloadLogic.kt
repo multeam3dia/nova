@@ -11,6 +11,14 @@ import java.util.Locale
 /** A download error with a text that is safe to show in the app. */
 class OfflineException(message: String) : Exception(message)
 
+/** Saved state of an unfinished destination file that can be continued. */
+data class DownloadPartial(
+    val uri: String? = null,
+    val bytes: Long = 0L,
+    val segmentsDone: Int = 0,
+    val tag: String = ""
+)
+
 /** Public folder for offline files: Movies/Nova. */
 const val OFFLINE_FOLDER = "Nova"
 
@@ -51,7 +59,9 @@ data class DownloadRequest(
 
 data class DownloadTask(
     val request: DownloadRequest,
-    val state: DownloadState
+    val state: DownloadState,
+    val sequence: Long = 0L,
+    val partial: DownloadPartial = DownloadPartial()
 )
 
 sealed interface DownloadState {
@@ -59,6 +69,14 @@ sealed interface DownloadState {
     data class Running(val percent: Int?) : DownloadState
     data class Failed(val message: String) : DownloadState
 }
+
+/** One task loaded from the saved download queue after an app restart. */
+data class QueuedDownload(
+    val request: DownloadRequest,
+    val sequence: Long,
+    val state: DownloadState,
+    val partial: DownloadPartial = DownloadPartial()
+)
 
 /** The three download choices of one episode. */
 enum class DownloadChoice {
@@ -302,6 +320,73 @@ object DownloadLogic {
         DownloadState.Queued -> "Wartet"
         is DownloadState.Running -> state.percent?.let { "Wird geladen … $it %" } ?: "Wird geladen …"
         is DownloadState.Failed -> "Fehler: ${state.message}"
+    }
+
+    /**
+     * Tasks that were waiting or running before the app closed. Running tasks
+     * start again, failed ones stay failed until the user removes or retries
+     * them. Keys that are already active are not added twice.
+     */
+    fun restoredTasks(
+        saved: List<QueuedDownload>,
+        activeKeys: Set<String>
+    ): List<DownloadTask> = saved
+        .asSequence()
+        .sortedBy { it.sequence }
+        .filter { it.request.key !in activeKeys }
+        .distinctBy { it.request.key }
+        .map { item ->
+            val state = if (item.state is DownloadState.Failed) {
+                item.state
+            } else {
+                DownloadState.Queued
+            }
+            DownloadTask(item.request, state, item.sequence, item.partial)
+        }
+        .toList()
+
+    /** Identifies one HLS stream so an old partial file never mixes with a new stream. */
+    fun hlsTag(finalUrl: String, totalSteps: Int, hasInit: Boolean, fmp4: Boolean): String {
+        val base = finalUrl.substringBefore('?').substringBefore('#')
+        return "$base|$totalSteps|$hasInit|$fmp4"
+    }
+
+    /** Identifies one progressive stream so a resume only appends to the same file. */
+    fun progressiveTag(url: String, extension: String, mime: String): String {
+        val base = url.substringBefore('?').substringBefore('#')
+        return "$base|$extension|$mime"
+    }
+
+    /** Number of completed HLS steps that can be skipped, or 0 to start again. */
+    fun hlsResumeStep(
+        partial: DownloadPartial,
+        tag: String,
+        totalSteps: Int,
+        existingBytes: Long
+    ): Int {
+        if (partial.uri == null || partial.tag != tag) return 0
+        if (partial.segmentsDone !in 1..totalSteps) return 0
+        if (partial.bytes <= 0L || existingBytes != partial.bytes) return 0
+        return partial.segmentsDone
+    }
+
+    /** Byte offset for a progressive resume, or 0 to start again. */
+    fun progressiveResumeBytes(
+        partial: DownloadPartial,
+        tag: String,
+        existingBytes: Long
+    ): Long {
+        if (partial.uri == null || partial.tag != tag) return 0L
+        if (partial.bytes <= 0L || existingBytes < partial.bytes) return 0L
+        return existingBytes
+    }
+
+    /** Start byte of an HTTP Content-Range header like "bytes 100-199/200". */
+    fun contentRangeStart(header: String?): Long? {
+        val value = header?.trim() ?: return null
+        val match = Regex("""bytes\s+(\d+)-\d+/(\d+|\*)""", RegexOption.IGNORE_CASE)
+            .find(value) ?: return null
+        return match.groupValues[1].toLongOrNull()
     }
 
     fun errorMessage(t: Throwable): String =

@@ -8,8 +8,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [ProgressEntity::class, WatchEntity::class, DownloadEntity::class],
-    version = 3,
+    entities = [ProgressEntity::class, WatchEntity::class, DownloadEntity::class, DownloadQueueEntity::class],
+    version = 4,
     exportSchema = true
 )
 abstract class NovaDatabase : RoomDatabase() {
@@ -57,6 +57,33 @@ abstract class NovaDatabase : RoomDatabase() {
             }
         }
 
+        // Version 4 saves waiting and started downloads across app restarts.
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `download_queue` (" +
+                        "`key` TEXT NOT NULL, " +
+                        "`showTitle` TEXT NOT NULL, " +
+                        "`title` TEXT NOT NULL, " +
+                        "`kind` TEXT NOT NULL, " +
+                        "`source` TEXT NOT NULL, " +
+                        "`poster` TEXT, " +
+                        "`season` INTEGER NOT NULL, " +
+                        "`number` INTEGER NOT NULL, " +
+                        "`seasonLabel` TEXT NOT NULL, " +
+                        "`pageUrl` TEXT NOT NULL, " +
+                        "`sequence` INTEGER NOT NULL, " +
+                        "`state` TEXT NOT NULL, " +
+                        "`message` TEXT, " +
+                        "`partialUri` TEXT, " +
+                        "`partialBytes` INTEGER NOT NULL, " +
+                        "`partialSegments` INTEGER NOT NULL, " +
+                        "`partialTag` TEXT NOT NULL, " +
+                        "PRIMARY KEY(`key`))"
+                )
+            }
+        }
+
         @Volatile
         private var instance: NovaDatabase? = null
 
@@ -66,7 +93,8 @@ abstract class NovaDatabase : RoomDatabase() {
                     context.applicationContext,
                     NovaDatabase::class.java,
                     NAME
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .build().also { instance = it }
             }
     }
 }

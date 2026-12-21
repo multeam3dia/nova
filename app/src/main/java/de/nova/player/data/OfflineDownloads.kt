@@ -6,6 +6,7 @@ import de.nova.player.core.Kind
 import de.nova.player.core.Net
 import de.nova.player.core.SourceId
 import de.nova.player.data.db.DownloadEntity
+import de.nova.player.data.db.DownloadQueueEntity
 import de.nova.player.data.db.NovaDatabase
 import de.nova.player.player.PlaybackChoice
 import de.nova.player.source.Sources
@@ -15,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -31,6 +33,8 @@ import okhttp3.Response
  * Downloads episodes and films into Movies/Nova, one after the other. The
  * bytes go directly into the pending destination file, so only one copy of a
  * film exists at any time and "Cache leeren" cannot touch a running download.
+ * Waiting tasks and unfinished destination files survive an app restart and
+ * continue automatically.
  */
 class OfflineDownloads(
     private val context: Context,
@@ -40,10 +44,14 @@ class OfflineDownloads(
     private val dao = NovaDatabase.get(context).downloadDao()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queueLock = Any()
-    private val queue = ArrayDeque<DownloadRequest>()
+    private val queue = ArrayDeque<DownloadTask>()
     private var worker: Job? = null
     private var currentJob: Job? = null
     private var currentKey: String? = null
+    private var ready = false
+    private var sequence = 0L
+    private val cancelledBeforeReady = HashSet<String>()
+    private val persistOps = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
     private val _entries = MutableStateFlow<Map<String, DownloadEntry>>(emptyMap())
     val entries: StateFlow<Map<String, DownloadEntry>> = _entries.asStateFlow()
@@ -57,8 +65,44 @@ class OfflineDownloads(
                 _entries.value = rows.associate { it.key to it.toDomain() }
             }
         }
-        // Pending MediaStore entries from a killed process are removed.
-        scope.launch { PublicStorage.cleanupPending(context) }
+        // One consumer keeps the order of saved queue changes. It starts at
+        // once so a new download is saved without waiting for cleanup.
+        scope.launch {
+            for (op in persistOps) runCatching { op() }
+        }
+        scope.launch {
+            val rows = runCatching { dao.queueRows() }.getOrDefault(emptyList())
+            val keep = rows.mapNotNull { it.partialUri }.toSet()
+            runCatching { PublicStorage.cleanupPending(context, keep) }
+            val completed = runCatching { dao.all() }
+                .getOrDefault(emptyList())
+                .mapTo(HashSet()) { it.key }
+            rows.filter { it.key in completed }.forEach { row ->
+                runCatching { dao.deleteQueue(row.key) }
+            }
+            val saved = rows
+                .filter { it.key !in completed }
+                .mapNotNull { row -> runCatching { row.toQueued() }.getOrNull() }
+            synchronized(queueLock) {
+                sequence = maxOf(sequence, rows.maxOfOrNull { it.sequence } ?: 0L)
+                val occupied = buildSet {
+                    addAll(completed)
+                    addAll(_entries.value.keys)
+                    addAll(_tasks.value.map { it.request.key })
+                    addAll(queue.map { it.request.key })
+                    addAll(cancelledBeforeReady)
+                }
+                val restored = DownloadLogic.restoredTasks(saved, occupied)
+                if (restored.isNotEmpty()) {
+                    _tasks.value = restored + _tasks.value
+                    restored.filter { it.state is DownloadState.Queued }.asReversed()
+                        .forEach { task -> queue.addFirst(task) }
+                }
+                cancelledBeforeReady.clear()
+                ready = true
+            }
+            ensureWorker()
+        }
         // Files deleted outside Nova leave the Offline list.
         scope.launch {
             val rows = runCatching { dao.all() }.getOrNull().orEmpty()
@@ -87,12 +131,18 @@ class OfflineDownloads(
             var added = false
             for (request in requests) {
                 if (request.key in known || request.key in active) continue
-                if (queue.any { it.key == request.key }) continue
+                if (queue.any { it.request.key == request.key }) continue
+                sequence += 1
+                val task = DownloadTask(request, DownloadState.Queued, sequence)
                 updateTasks {
-                    it.filterNot { task -> task.request.key == request.key } +
-                        DownloadTask(request, DownloadState.Queued)
+                    it.filterNot { old -> old.request.key == request.key } + task
                 }
-                queue.addLast(request)
+                queue.addLast(task)
+                persist {
+                    dao.upsertQueue(
+                        request.toQueueEntity(sequence, STATE_QUEUED, DownloadPartial(), null)
+                    )
+                }
                 added = true
             }
             if (added) ensureWorker()
@@ -102,15 +152,23 @@ class OfflineDownloads(
     /** Cancels a queued or running download, or removes a failed entry. */
     fun cancel(key: String) {
         var job: Job? = null
+        var partialUri: String? = null
         synchronized(queueLock) {
-            queue.removeAll { it.key == key }
+            if (!ready) cancelledBeforeReady.add(key)
+            queue.removeAll { it.request.key == key }
             val task = _tasks.value.firstOrNull { it.request.key == key }
+            partialUri = task?.partial?.uri
             if (currentKey == key && task?.state is DownloadState.Running) {
                 job = currentJob
             }
             updateTasks { list -> list.filterNot { it.request.key == key } }
         }
+        persist { dao.deleteQueue(key) }
         job?.cancel()
+        val stalePartial = partialUri
+        if (job == null && stalePartial != null) {
+            scope.launch { PublicStorage.deletePartial(context, stalePartial) }
+        }
     }
 
     /** Deletes saved files and their Offline entries. */
@@ -140,99 +198,194 @@ class OfflineDownloads(
     }
 
     private fun ensureWorker() {
-        if (worker?.isActive == true) return
-        worker = scope.launch {
-            while (true) {
-                val next = synchronized(queueLock) { queue.removeFirstOrNull() } ?: break
-                if (_entries.value.containsKey(next.key)) {
-                    updateTasks { list -> list.filterNot { it.request.key == next.key } }
-                    continue
-                }
-                var taskJob: Job? = null
-                synchronized(queueLock) {
-                    // A cancel may have removed the task right after it left the queue.
-                    if (_tasks.value.any { it.request.key == next.key }) {
-                        currentKey = next.key
+        synchronized(queueLock) {
+            if (!ready || worker?.isActive == true) return
+            worker = scope.launch {
+                while (true) {
+                    val nextTask = synchronized(queueLock) { queue.removeFirstOrNull() } ?: break
+                    val next = nextTask.request
+                    if (_entries.value.containsKey(next.key)) {
                         updateTasks { list ->
-                            list.map {
-                                if (it.request.key == next.key) {
-                                    it.copy(state = DownloadState.Running(null))
-                                } else it
+                            list.filterNot {
+                                it.request.key == next.key && it.sequence == nextTask.sequence
                             }
                         }
-                        taskJob = launch {
-                            var published: PublicStorage.Published? = null
-                            try {
-                                val result = downloadOne(next) { percent ->
-                                    updateTasks { list ->
-                                        list.map {
-                                            if (it.request.key == next.key &&
-                                                it.state is DownloadState.Running
-                                            ) {
-                                                it.copy(state = DownloadState.Running(percent))
-                                            } else it
-                                        }
-                                    }
-                                }
-                                published = result
-                                currentCoroutineContext().ensureActive()
-                                val entry = next.toEntry(result, System.currentTimeMillis())
-                                dao.upsert(entry.toEntity())
-                                // The user may have cancelled while the database was saving.
-                                val keep = synchronized(queueLock) {
-                                    val wanted = _tasks.value.any {
-                                        it.request.key == next.key
-                                    }
-                                    if (wanted) {
-                                        updateTasks { list ->
-                                            list.filterNot { it.request.key == next.key }
-                                        }
-                                    }
-                                    wanted
-                                }
-                                if (!keep) {
-                                    throw CancellationException("Download abgebrochen.")
-                                }
-                                _entries.value = _entries.value + (entry.key to entry)
-                                Diagnose.log(
-                                    "Download",
-                                    "Fertig: Art=${next.kind.name}, Staffel=${next.season}, " +
-                                        "Folge=${next.number}, Größe=${entry.sizeBytes}"
-                                )
-                            } catch (c: CancellationException) {
-                                withContext(NonCancellable) {
-                                    published?.let {
-                                        PublicStorage.deletePublished(context, it)
-                                    }
-                                    runCatching { dao.delete(next.key) }
-                                }
-                                throw c
-                            } catch (t: Throwable) {
-                                published?.let { PublicStorage.deletePublished(context, it) }
-                                val message = DownloadLogic.errorMessage(t)
-                                Diagnose.record(
-                                    "Download",
-                                    "Fehlgeschlagen: Art=${next.kind.name}, " +
-                                        "Staffel=${next.season}, Folge=${next.number}",
-                                    t
-                                )
-                                updateTasks { list ->
-                                    list.map {
-                                        if (it.request.key == next.key) {
-                                            it.copy(state = DownloadState.Failed(message))
-                                        } else it
-                                    }
-                                }
-                            }
-                        }
-                        currentJob = taskJob
+                        persist { dao.deleteQueue(next.key) }
+                        continue
                     }
-                }
-                taskJob?.join()
-                synchronized(queueLock) {
-                    if (currentKey == next.key) {
-                        currentKey = null
-                        currentJob = null
+                    var taskJob: Job? = null
+                    synchronized(queueLock) {
+                        // A cancel may have removed the task right after it left the queue.
+                        val current = _tasks.value.firstOrNull {
+                            it.request.key == next.key && it.sequence == nextTask.sequence
+                        }
+                        if (current != null) {
+                            currentKey = next.key
+                            updateTasks { list ->
+                                list.map {
+                                    if (it.request.key == next.key &&
+                                        it.sequence == nextTask.sequence
+                                    ) {
+                                        it.copy(state = DownloadState.Running(null))
+                                    } else it
+                                }
+                            }
+                            persist {
+                                dao.upsertQueue(
+                                    next.toQueueEntity(
+                                        nextTask.sequence,
+                                        STATE_RUNNING,
+                                        nextTask.partial,
+                                        null
+                                    )
+                                )
+                            }
+                            taskJob = launch {
+                                var partial = nextTask.partial
+                                var published: PublicStorage.Published? = null
+                                try {
+                                    val result = downloadOne(
+                                        next,
+                                        partial,
+                                        onProgress = { percent ->
+                                            updateTasks { list ->
+                                                list.map {
+                                                    if (it.request.key == next.key &&
+                                                        it.sequence == nextTask.sequence &&
+                                                        it.state is DownloadState.Running
+                                                    ) {
+                                                        it.copy(state = DownloadState.Running(percent))
+                                                    } else it
+                                                }
+                                            }
+                                        },
+                                        onPartial = { updated ->
+                                            partial = updated
+                                            persist {
+                                                dao.upsertQueue(
+                                                    next.toQueueEntity(
+                                                        nextTask.sequence,
+                                                        STATE_RUNNING,
+                                                        updated,
+                                                        null
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    )
+                                    published = result
+                                    currentCoroutineContext().ensureActive()
+                                    val entry = next.toEntry(result, System.currentTimeMillis())
+                                    dao.upsert(entry.toEntity())
+                                    // The user may have cancelled while the database was saving.
+                                    val keep = synchronized(queueLock) {
+                                        val wanted = _tasks.value.any {
+                                            it.request.key == next.key &&
+                                                it.sequence == nextTask.sequence
+                                        }
+                                        if (wanted) {
+                                            persist { dao.deleteQueue(next.key) }
+                                            _entries.value = _entries.value + (entry.key to entry)
+                                            updateTasks { list ->
+                                                list.filterNot {
+                                                    it.request.key == next.key &&
+                                                        it.sequence == nextTask.sequence
+                                                }
+                                            }
+                                        }
+                                        wanted
+                                    }
+                                    if (!keep) {
+                                        throw CancellationException("Download abgebrochen.")
+                                    }
+                                    Diagnose.log(
+                                        "Download",
+                                        "Fertig: Art=${next.kind.name}, Staffel=${next.season}, " +
+                                            "Folge=${next.number}, Größe=${entry.sizeBytes}"
+                                    )
+                                } catch (c: CancellationException) {
+                                    val replaced = synchronized(queueLock) {
+                                        _tasks.value.any {
+                                            it.request.key == next.key &&
+                                                it.sequence != nextTask.sequence
+                                        }
+                                    }
+                                    withContext(NonCancellable) {
+                                        published?.let {
+                                            PublicStorage.deletePublished(context, it)
+                                        }
+                                        runCatching { dao.delete(next.key) }
+                                        partial.uri?.let { uri ->
+                                            PublicStorage.deletePartial(context, uri)
+                                        }
+                                    }
+                                    if (!replaced) persist { dao.deleteQueue(next.key) }
+                                    throw c
+                                } catch (t: Throwable) {
+                                    published?.let { PublicStorage.deletePublished(context, it) }
+                                    val message = DownloadLogic.errorMessage(t)
+                                    Diagnose.record(
+                                        "Download",
+                                        "Fehlgeschlagen: Art=${next.kind.name}, " +
+                                            "Staffel=${next.season}, Folge=${next.number}",
+                                        t
+                                    )
+                                    var saveFailed = false
+                                    var replaced = false
+                                    var deleteRow = false
+                                    synchronized(queueLock) {
+                                        val wanted = _tasks.value.any {
+                                            it.request.key == next.key &&
+                                                it.sequence == nextTask.sequence
+                                        }
+                                        if (wanted) {
+                                            updateTasks { list ->
+                                                list.map {
+                                                    if (it.request.key == next.key &&
+                                                        it.sequence == nextTask.sequence
+                                                    ) {
+                                                        it.copy(
+                                                            state = DownloadState.Failed(message)
+                                                        )
+                                                    } else it
+                                                }
+                                            }
+                                            persist {
+                                                dao.upsertQueue(
+                                                    next.toQueueEntity(
+                                                        nextTask.sequence,
+                                                        STATE_FAILED,
+                                                        DownloadPartial(),
+                                                        message
+                                                    )
+                                                )
+                                            }
+                                            saveFailed = true
+                                        } else {
+                                            replaced = _tasks.value.any {
+                                                it.request.key == next.key &&
+                                                    it.sequence != nextTask.sequence
+                                            }
+                                            deleteRow = !replaced
+                                        }
+                                    }
+                                    partial.uri?.let { uri ->
+                                        PublicStorage.deletePartial(context, uri)
+                                    }
+                                    if (!saveFailed && deleteRow) {
+                                        persist { dao.deleteQueue(next.key) }
+                                    }
+                                }
+                            }
+                            currentJob = taskJob
+                        }
+                    }
+                    taskJob?.join()
+                    synchronized(queueLock) {
+                        if (currentKey == next.key) {
+                            currentKey = null
+                            currentJob = null
+                        }
                     }
                 }
             }
@@ -241,7 +394,9 @@ class OfflineDownloads(
 
     private suspend fun downloadOne(
         request: DownloadRequest,
-        onProgress: (Int?) -> Unit
+        partial: DownloadPartial,
+        onProgress: (Int?) -> Unit,
+        onPartial: (DownloadPartial) -> Unit
     ): PublicStorage.Published {
         val source = Sources.byId(request.source)
         val prefs = settings.flow.first()
@@ -262,9 +417,24 @@ class OfflineDownloads(
                 }
                 return if (looksLikeHls(stream.url)) {
                     val (finalUrl, text) = fetchText(stream.url, headers)
-                    writeHls(request, headers, finalUrl, text, onProgress)
+                    writeHls(
+                        request,
+                        headers,
+                        finalUrl,
+                        text,
+                        partial,
+                        onProgress,
+                        onPartial
+                    )
                 } else {
-                    downloadProgressive(request, stream.url, headers, onProgress)
+                    downloadProgressive(
+                        request,
+                        stream.url,
+                        headers,
+                        partial,
+                        onProgress,
+                        onPartial
+                    )
                 }
             } catch (c: CancellationException) {
                 throw c
@@ -289,7 +459,9 @@ class OfflineDownloads(
         headers: Map<String, String>,
         finalUrl: String,
         text: String,
-        onProgress: (Int?) -> Unit
+        partial: DownloadPartial,
+        onProgress: (Int?) -> Unit,
+        onPartial: (DownloadPartial) -> Unit
     ): PublicStorage.Published {
         var media: HlsPlaylist.Media? = null
         var currentUrl = finalUrl
@@ -317,28 +489,74 @@ class OfflineDownloads(
         if (list.byteRange) throw OfflineException("Dieser Stream lässt sich nicht speichern.")
         if (!list.complete) throw OfflineException("Die Wiedergabeliste ist unvollständig.")
         if (list.segments.isEmpty()) throw OfflineException("Kein Stream gefunden.")
-        val (extension, mime) = DownloadLogic.extensionFor(finalUrl, hls = true, fmp4 = list.fmp4)
-        val output = PublicStorage.open(
-            context,
-            DownloadLogic.folderPath(request),
-            DownloadLogic.fileBase(request),
-            extension,
-            mime
+        val items = buildList {
+            list.initUrl?.let { add(it) }
+            addAll(list.segments)
+        }
+        val total = items.size
+        val tag = DownloadLogic.hlsTag(
+            currentUrl,
+            total,
+            list.initUrl != null,
+            list.fmp4
         )
-        try {
-            val total = list.segments.size + if (list.initUrl != null) 1 else 0
-            var done = 0
-            onProgress(0)
-            list.initUrl?.let { initUrl ->
-                currentCoroutineContext().ensureActive()
-                output.write(fetchBytes(initUrl, headers))
-                done++
-                onProgress(done * 100 / total)
+        val (extension, mime) = DownloadLogic.extensionFor(finalUrl, hls = true, fmp4 = list.fmp4)
+        var done = 0
+        var existing: PublicStorage.PartialFile? = null
+        if (partial.uri != null) {
+            val info = PublicStorage.inspectPartial(context, partial.uri)
+            val step = if (info != null) {
+                DownloadLogic.hlsResumeStep(partial, tag, total, info.bytes)
+            } else {
+                0
             }
-            for (segment in list.segments) {
+            if (step > 0) {
+                existing = info
+                done = step
+            } else {
+                PublicStorage.deletePartial(context, partial.uri)
+            }
+        }
+        var output: PublicStorage.Output
+        if (existing != null) {
+            val reopened = PublicStorage.reopenPartial(
+                context,
+                existing,
+                DownloadLogic.folderPath(request),
+                DownloadLogic.fileBase(request),
+                extension,
+                mime
+            )
+            if (reopened != null) {
+                output = reopened
+            } else {
+                PublicStorage.deletePartial(context, existing.uri)
+                done = 0
+                output = PublicStorage.open(
+                    context,
+                    DownloadLogic.folderPath(request),
+                    DownloadLogic.fileBase(request),
+                    extension,
+                    mime
+                )
+            }
+        } else {
+            output = PublicStorage.open(
+                context,
+                DownloadLogic.folderPath(request),
+                DownloadLogic.fileBase(request),
+                extension,
+                mime
+            )
+        }
+        try {
+            if (total > 0) onProgress(done * 100 / total)
+            for (index in done until items.size) {
                 currentCoroutineContext().ensureActive()
-                output.write(fetchBytes(segment, headers))
-                done++
+                output.write(fetchBytes(items[index], headers))
+                output.flush()
+                done = index + 1
+                onPartial(DownloadPartial(output.partialUri, output.bytesWritten, done, tag))
                 onProgress(done * 100 / total)
             }
             currentCoroutineContext().ensureActive()
@@ -353,66 +571,189 @@ class OfflineDownloads(
         }
     }
 
+    private class RangeUnusable : Exception()
+
     private suspend fun downloadProgressive(
         request: DownloadRequest,
         url: String,
         headers: Map<String, String>,
-        onProgress: (Int?) -> Unit
-    ): PublicStorage.Published = streamRequest(url, headers) { response ->
-        val body = response.body ?: throw OfflineException("Die Datei ist leer.")
-        val source = body.source()
-        runCatching { source.request(16) }
-        val peek = source.peek()
-        val headSize = minOf(16, peek.buffer.size)
-        val head = if (headSize > 0) peek.readByteArray(headSize) else ByteArray(0)
-        if (HlsPlaylist.isPlaylist(String(head, Charsets.UTF_8))) {
-            val text = body.string()
-            writeHls(
-                request,
-                headers,
-                response.request.url.toString(),
-                text,
-                onProgress
-            )
-        } else {
-            val (extension, mime) = DownloadLogic.extensionFor(url, hls = false)
-            val output = PublicStorage.open(
-                context,
-                DownloadLogic.folderPath(request),
-                DownloadLogic.fileBase(request),
-                extension,
-                mime
-            )
+        partial: DownloadPartial,
+        onProgress: (Int?) -> Unit,
+        onPartial: (DownloadPartial) -> Unit
+    ): PublicStorage.Published {
+        val (extension, mime) = DownloadLogic.extensionFor(url, hls = false)
+        val tag = DownloadLogic.progressiveTag(url, extension, mime)
+        var existing: PublicStorage.PartialFile? = null
+        var offset = 0L
+        if (partial.uri != null) {
+            val info = PublicStorage.inspectPartial(context, partial.uri)
+            offset = if (info != null) {
+                DownloadLogic.progressiveResumeBytes(partial, tag, info.bytes)
+            } else {
+                0L
+            }
+            if (offset > 0L && info != null) {
+                existing = info
+            } else {
+                PublicStorage.deletePartial(context, partial.uri)
+            }
+        }
+        var retried = false
+        while (true) {
+            val useExisting = existing
+            val useOffset = offset
+            val requestHeaders = if (useOffset > 0L) {
+                headers + ("Range" to "bytes=$useOffset-")
+            } else {
+                headers
+            }
             try {
-                val length = body.contentLength()
-                var done = 0L
-                var last = -1
-                onProgress(null)
-                val buffer = ByteArray(64 * 1024)
-                body.byteStream().use { input ->
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        output.write(buffer, 0, read)
-                        done += read
-                        if (length > 0L) {
-                            val percent = ((done * 100) / length).toInt().coerceIn(0, 100)
-                            if (percent != last) {
-                                last = percent
-                                onProgress(percent)
+                return streamRequest(url, requestHeaders) { response ->
+                    val body = response.body ?: throw OfflineException("Die Datei ist leer.")
+                    val source = body.source()
+                    runCatching { source.request(16) }
+                    val peek = source.peek()
+                    val headSize = minOf(16, peek.buffer.size)
+                    val head = if (headSize > 0) peek.readByteArray(headSize) else ByteArray(0)
+                    if (HlsPlaylist.isPlaylist(String(head, Charsets.UTF_8))) {
+                        useExisting?.uri?.let { PublicStorage.deletePartial(context, it) }
+                        val text = body.string()
+                        writeHls(
+                            request,
+                            headers,
+                            response.request.url.toString(),
+                            text,
+                            DownloadPartial(),
+                            onProgress,
+                            onPartial
+                        )
+                    } else {
+                        var resumeOffset = useOffset
+                        var existingFile = useExisting
+                        if (resumeOffset > 0L && existingFile != null) {
+                            if (response.code != 206) {
+                                PublicStorage.deletePartial(context, existingFile.uri)
+                                existingFile = null
+                                resumeOffset = 0L
+                            } else {
+                                val start = DownloadLogic.contentRangeStart(
+                                    response.header("Content-Range")
+                                )
+                                if (start != resumeOffset) throw RangeUnusable()
                             }
+                        } else {
+                            existingFile = null
+                            resumeOffset = 0L
+                        }
+                        val output = if (resumeOffset > 0L && existingFile != null) {
+                            PublicStorage.reopenPartial(
+                                context,
+                                existingFile,
+                                DownloadLogic.folderPath(request),
+                                DownloadLogic.fileBase(request),
+                                extension,
+                                mime
+                            ) ?: throw RangeUnusable()
+                        } else {
+                            PublicStorage.open(
+                                context,
+                                DownloadLogic.folderPath(request),
+                                DownloadLogic.fileBase(request),
+                                extension,
+                                mime
+                            )
+                        }
+                        try {
+                            val length = body.contentLength()
+                            val startBytes = output.bytesWritten
+                            val total = if (resumeOffset > 0L && length >= 0L) {
+                                startBytes + length
+                            } else {
+                                length
+                            }
+                            var done = startBytes
+                            var last = -1
+                            onProgress(
+                                if (total > 0L) {
+                                    ((done * 100) / total).toInt().coerceIn(0, 100)
+                                } else {
+                                    null
+                                }
+                            )
+                            val buffer = ByteArray(64 * 1024)
+                            var lastFlushBytes = startBytes
+                            var lastFlushTime = System.currentTimeMillis()
+                            body.byteStream().use { input ->
+                                while (true) {
+                                    currentCoroutineContext().ensureActive()
+                                    val read = input.read(buffer)
+                                    if (read < 0) break
+                                    output.write(buffer, 0, read)
+                                    done += read
+                                    if (total > 0L) {
+                                        val percent =
+                                            ((done * 100) / total).toInt().coerceIn(0, 100)
+                                        if (percent != last) {
+                                            last = percent
+                                            onProgress(percent)
+                                        }
+                                    }
+                                    val now = System.currentTimeMillis()
+                                    val changed = output.bytesWritten > lastFlushBytes
+                                    if (changed && (output.bytesWritten - lastFlushBytes >=
+                                            1024L * 1024L || now - lastFlushTime >= 2000L)
+                                    ) {
+                                        output.flush()
+                                        lastFlushBytes = output.bytesWritten
+                                        lastFlushTime = now
+                                        onPartial(
+                                            DownloadPartial(
+                                                output.partialUri,
+                                                output.bytesWritten,
+                                                0,
+                                                tag
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            currentCoroutineContext().ensureActive()
+                            if (output.bytesWritten <= 0L) {
+                                throw OfflineException("Die Datei ist leer.")
+                            }
+                            if (output.bytesWritten > lastFlushBytes) {
+                                output.flush()
+                                lastFlushBytes = output.bytesWritten
+                                onPartial(
+                                    DownloadPartial(
+                                        output.partialUri,
+                                        output.bytesWritten,
+                                        0,
+                                        tag
+                                    )
+                                )
+                            }
+                            output.commit()
+                        } catch (c: CancellationException) {
+                            output.abort()
+                            throw c
+                        } catch (t: Throwable) {
+                            output.abort()
+                            throw t
                         }
                     }
                 }
-                currentCoroutineContext().ensureActive()
-                if (output.bytesWritten <= 0L) throw OfflineException("Die Datei ist leer.")
-                output.commit()
             } catch (c: CancellationException) {
-                output.abort()
                 throw c
             } catch (t: Throwable) {
-                output.abort()
+                val unusable = t is RangeUnusable || (t is HttpError && t.code == 416)
+                if (useOffset > 0L && !retried && unusable) {
+                    useExisting?.uri?.let { PublicStorage.deletePartial(context, it) }
+                    existing = null
+                    offset = 0L
+                    retried = true
+                    continue
+                }
                 throw t
             }
         }
@@ -479,6 +820,11 @@ class OfflineDownloads(
         }
     }
 
+    /** Queues one save operation; the single consumer keeps their order. */
+    private fun persist(op: suspend () -> Unit) {
+        persistOps.trySend(op)
+    }
+
     private fun DownloadRequest.toEntry(published: PublicStorage.Published, now: Long) = DownloadEntry(
         key = key,
         showTitle = showTitle,
@@ -536,7 +882,64 @@ class OfflineDownloads(
         addedAt = addedAt
     )
 
+    private fun DownloadRequest.toQueueEntity(
+        sequence: Long,
+        state: String,
+        partial: DownloadPartial,
+        message: String?
+    ) = DownloadQueueEntity(
+        key = key,
+        showTitle = showTitle,
+        title = title,
+        kind = kind.name,
+        source = source.name,
+        poster = poster,
+        season = season,
+        number = number,
+        seasonLabel = seasonLabel,
+        pageUrl = pageUrl,
+        sequence = sequence,
+        state = state,
+        message = message,
+        partialUri = partial.uri,
+        partialBytes = partial.bytes,
+        partialSegments = partial.segmentsDone,
+        partialTag = partial.tag
+    )
+
+    private fun DownloadQueueEntity.toQueued(): QueuedDownload {
+        val request = DownloadRequest(
+            key = key,
+            showTitle = showTitle,
+            title = title,
+            kind = runCatching { Kind.valueOf(kind) }.getOrDefault(Kind.ANIME),
+            source = runCatching { SourceId.valueOf(source) }.getOrDefault(SourceId.ANIWORLD),
+            poster = poster,
+            season = season,
+            number = number,
+            seasonLabel = seasonLabel,
+            pageUrl = pageUrl
+        )
+        val restored = if (state == STATE_FAILED) {
+            DownloadState.Failed(
+                message?.takeIf { it.isNotBlank() } ?: "Download fehlgeschlagen."
+            )
+        } else {
+            DownloadState.Queued
+        }
+        val partial = DownloadPartial(
+            uri = partialUri,
+            bytes = partialBytes,
+            segmentsDone = partialSegments,
+            tag = partialTag
+        )
+        return QueuedDownload(request, sequence, restored, partial)
+    }
+
     companion object {
+        private const val STATE_QUEUED = "QUEUED"
+        private const val STATE_RUNNING = "RUNNING"
+        private const val STATE_FAILED = "FAILED"
         private val STORAGE_ERRORS = setOf(
             "Speicherberechtigung fehlt.",
             "Die Datei konnte nicht gespeichert werden."

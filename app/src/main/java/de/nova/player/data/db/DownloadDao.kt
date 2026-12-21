@@ -19,4 +19,13 @@ interface DownloadDao {
 
     @Query("DELETE FROM downloads WHERE `key` = :key")
     suspend fun delete(key: String)
+
+    @Query("SELECT * FROM download_queue ORDER BY sequence ASC")
+    suspend fun queueRows(): List<DownloadQueueEntity>
+
+    @Upsert
+    suspend fun upsertQueue(entry: DownloadQueueEntity)
+
+    @Query("DELETE FROM download_queue WHERE `key` = :key")
+    suspend fun deleteQueue(key: String)
 }

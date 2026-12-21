@@ -72,7 +72,7 @@ fun LazyListScope.offlineItems(
     if (tasks.isNotEmpty()) {
         item(key = "offline-tasks-title", contentType = "title") {
             Text(
-                text = "In Arbeit",
+                text = "Downloads",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -215,15 +215,25 @@ private fun DownloadTaskRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 2.dp)
                 )
-                if (state is DownloadState.Running && state.percent != null) {
-                    LinearProgressIndicator(
-                        progress = { state.percent / 100f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp)
-                            .height(3.dp),
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                if (state is DownloadState.Running) {
+                    if (state.percent != null) {
+                        LinearProgressIndicator(
+                            progress = { state.percent / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp)
+                                .height(3.dp),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp)
+                                .height(3.dp),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
         }

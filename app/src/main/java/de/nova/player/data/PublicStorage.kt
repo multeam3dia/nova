@@ -2,13 +2,17 @@ package de.nova.player.data
 
 import android.Manifest
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import android.system.Os
+import android.system.OsConstants
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -18,7 +22,8 @@ import java.io.OutputStream
  * Writes downloads directly into the public Movies/Nova folder. Android 10
  * and up uses a pending MediaStore item, older versions write a .part file
  * next to the target and rename it when the download is complete. No second
- * copy is needed.
+ * copy is needed. Pending items and .part files can be reopened to continue
+ * after an app restart.
  */
 object PublicStorage {
 
@@ -30,14 +35,25 @@ object PublicStorage {
         val sizeBytes: Long
     )
 
+    /** An unfinished destination found on disk or in MediaStore. */
+    data class PartialFile(
+        val uri: String,
+        val bytes: Long,
+        val fileName: String?,
+        val mime: String?,
+        val folder: String?
+    )
+
     /** One open destination. Only one of commit or abort is kept. */
     class Output internal constructor(
+        val partialUri: String,
         private val stream: OutputStream,
         private val finalize: (Long) -> Published,
-        private val discard: () -> Unit
+        private val discard: () -> Unit,
+        initialBytes: Long = 0L
     ) {
         private var done = false
-        private var bytes = 0L
+        private var bytes = initialBytes
 
         val bytesWritten: Long get() = bytes
 
@@ -53,6 +69,15 @@ object PublicStorage {
                 throw OfflineException("Die Datei konnte nicht gespeichert werden.")
             }
             bytes += length
+        }
+
+        fun flush() {
+            if (done) throw OfflineException("Die Datei konnte nicht gespeichert werden.")
+            try {
+                stream.flush()
+            } catch (t: Throwable) {
+                throw OfflineException("Die Datei konnte nicht gespeichert werden.")
+            }
         }
 
         fun commit(): Published {
@@ -88,7 +113,7 @@ object PublicStorage {
             PackageManager.PERMISSION_GRANTED
     }
 
-    /** Opens the final destination in Movies/Nova and returns a writer for it. */
+    /** Opens a new final destination in Movies/Nova and returns a writer for it. */
     fun open(
         context: Context,
         folder: String,
@@ -103,6 +128,94 @@ object PublicStorage {
             openModern(context, folder, baseName, extension, mime)
         } else {
             openLegacy(folder, baseName, extension, mime)
+        }
+    }
+
+    /** Reads the current state of an unfinished destination, or null if it is gone. */
+    fun inspectPartial(context: Context, uriString: String): PartialFile? {
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
+        if (uri.scheme == "content") {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+            val resolver = context.contentResolver
+            var pending = false
+            var owned = false
+            var sizeFromDb = 0L
+            var fileName: String? = null
+            var mime: String? = null
+            var folder = OFFLINE_FOLDER
+            runCatching {
+                val columns = arrayOf(
+                    MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.SIZE,
+                    MediaStore.MediaColumns.MIME_TYPE,
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                    MediaStore.MediaColumns.IS_PENDING,
+                    MediaStore.MediaColumns.OWNER_PACKAGE_NAME
+                )
+                resolver.query(uri, columns, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        pending = cursor.getInt(4) == 1
+                        val owner = cursor.getString(5)
+                        owned = owner == null || owner == context.packageName
+                        sizeFromDb = cursor.getLong(1).coerceAtLeast(0L)
+                        fileName = cursor.getString(0)
+                        mime = cursor.getString(2)
+                        val relative = cursor.getString(3).orEmpty().trimEnd('/')
+                        folder = relative
+                            .removePrefix("${Environment.DIRECTORY_MOVIES}/")
+                            .ifEmpty { OFFLINE_FOLDER }
+                    }
+                }
+            }
+            if (!pending || !owned) return null
+            // The MediaStore SIZE column may lag while the file is open. Ask
+            // the file descriptor for the real length instead.
+            val actual = runCatching {
+                resolver.openFileDescriptor(uri, "r")?.use { it.statSize }
+            }.getOrNull()
+            val bytes = actual?.takeIf { it >= 0L } ?: sizeFromDb
+            return PartialFile(
+                uri = uri.toString(),
+                bytes = bytes,
+                fileName = fileName,
+                mime = mime,
+                folder = folder
+            )
+        }
+        if (uri.scheme == "file") {
+            val file = uri.path?.let { File(it) } ?: return null
+            if (!file.isFile) return null
+            return PartialFile(
+                uri = uri.toString(),
+                bytes = file.length(),
+                fileName = null,
+                mime = null,
+                folder = null
+            )
+        }
+        return null
+    }
+
+    /** Reopens a saved partial destination to append more bytes. Null if this fails. */
+    fun reopenPartial(
+        context: Context,
+        existing: PartialFile,
+        folder: String,
+        baseName: String,
+        extension: String,
+        mime: String
+    ): Output? {
+        if (!hasPermission(context)) {
+            throw OfflineException("Speicherberechtigung fehlt.")
+        }
+        val uri = runCatching { Uri.parse(existing.uri) }.getOrNull() ?: return null
+        return if (uri.scheme == "content") {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+            reopenModern(context, existing, uri, folder, baseName, extension, mime)
+        } else if (uri.scheme == "file") {
+            reopenLegacy(uri, folder, baseName, extension, mime)
+        } else {
+            null
         }
     }
 
@@ -131,8 +244,46 @@ object PublicStorage {
             runCatching { resolver.delete(uri, null, null) }
             throw OfflineException("Die Datei konnte nicht gespeichert werden.")
         }
+        return modernOutput(resolver, uri, folder, fileName, mime, raw, 0L)
+    }
+
+    private fun reopenModern(
+        context: Context,
+        existing: PartialFile,
+        uri: Uri,
+        folder: String,
+        baseName: String,
+        extension: String,
+        mime: String
+    ): Output? {
+        val resolver = context.contentResolver
+        val pfd = runCatching { resolver.openFileDescriptor(uri, "rw") }.getOrNull() ?: return null
+        val fd = pfd.fileDescriptor
+        val position = existing.bytes
+        val seek = runCatching { Os.lseek(fd, position, OsConstants.SEEK_SET) }.getOrNull()
+        if (seek == null) {
+            runCatching { pfd.close() }
+            return null
+        }
+        val raw = ParcelFileDescriptor.AutoCloseOutputStream(pfd)
+        val finalFolder = existing.folder ?: folder
+        val finalName = existing.fileName ?: "$baseName.$extension"
+        val finalMime = existing.mime ?: mime
+        return modernOutput(resolver, uri, finalFolder, finalName, finalMime, raw, position)
+    }
+
+    private fun modernOutput(
+        resolver: ContentResolver,
+        uri: Uri,
+        folder: String,
+        fileName: String,
+        mime: String,
+        raw: OutputStream,
+        initialBytes: Long
+    ): Output {
         val discard: () -> Unit = { runCatching { resolver.delete(uri, null, null) } }
         return Output(
+            partialUri = uri.toString(),
             stream = BufferedOutputStream(raw),
             finalize = { size ->
                 val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
@@ -149,52 +300,9 @@ object PublicStorage {
                     sizeBytes = size
                 )
             },
-            discard = discard
+            discard = discard,
+            initialBytes = initialBytes
         )
-    }
-
-    /** Deletes pending MediaStore items left behind when the app process was killed. */
-    fun cleanupPending(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        val resolver = context.contentResolver
-        val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        val uris = ArrayList<Uri>()
-        runCatching {
-            resolver.query(
-                collection,
-                arrayOf(MediaStore.MediaColumns._ID),
-                "${MediaStore.MediaColumns.IS_PENDING} = 1 AND " +
-                    "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND " +
-                    "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?",
-                arrayOf("${Environment.DIRECTORY_MOVIES}/$OFFLINE_FOLDER/%", context.packageName),
-                null
-            )?.use { cursor ->
-                while (cursor.moveToNext()) {
-                    val id = cursor.getLong(0)
-                    uris.add(android.content.ContentUris.withAppendedId(collection, id))
-                }
-            }
-        }
-        uris.forEach { uri -> runCatching { resolver.delete(uri, null, null) } }
-    }
-
-    private fun existingNames(resolver: ContentResolver, relativeDir: String): Set<String> {
-        val names = HashSet<String>()
-        val dir = if (relativeDir.endsWith("/")) relativeDir else "$relativeDir/"
-        runCatching {
-            resolver.query(
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
-                "${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
-                arrayOf(dir),
-                null
-            )?.use { cursor ->
-                while (cursor.moveToNext()) {
-                    cursor.getString(0)?.let { names.add(it) }
-                }
-            }
-        }
-        return names
     }
 
     private fun openLegacy(
@@ -216,8 +324,40 @@ object PublicStorage {
         if (raw == null) {
             throw OfflineException("Die Datei konnte nicht gespeichert werden.")
         }
+        return legacyOutput(part, target, folder, fileName, mime, raw, 0L)
+    }
+
+    private fun reopenLegacy(
+        uri: Uri,
+        folder: String,
+        baseName: String,
+        extension: String,
+        mime: String
+    ): Output? {
+        val part = uri.path?.let { File(it) } ?: return null
+        if (!part.isFile) return null
+        val baseDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
+        val dir = File(baseDir, folder)
+        if (!dir.exists() && !dir.mkdirs()) return null
+        val taken = dir.list()?.toSet().orEmpty()
+        val fileName = DownloadLogic.uniqueFileName(baseName, extension, taken::contains)
+        val target = File(dir, fileName)
+        val raw = runCatching { FileOutputStream(part, true) }.getOrNull() ?: return null
+        return legacyOutput(part, target, folder, fileName, mime, raw, part.length())
+    }
+
+    private fun legacyOutput(
+        part: File,
+        target: File,
+        folder: String,
+        fileName: String,
+        mime: String,
+        raw: OutputStream,
+        initialBytes: Long
+    ): Output {
         val discard: () -> Unit = { runCatching { part.delete() } }
         return Output(
+            partialUri = Uri.fromFile(part).toString(),
             stream = BufferedOutputStream(raw),
             finalize = { size ->
                 if (target.exists() || !part.renameTo(target)) {
@@ -232,8 +372,89 @@ object PublicStorage {
                     sizeBytes = size
                 )
             },
-            discard = discard
+            discard = discard,
+            initialBytes = initialBytes
         )
+    }
+
+    /**
+     * Deletes pending MediaStore items or .part files left behind when the app
+     * process was killed. Referenced partial files of saved tasks are kept.
+     */
+    fun cleanupPending(context: Context, keep: Set<String> = emptySet()) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            cleanupLegacyParts(keep)
+            return
+        }
+        val resolver = context.contentResolver
+        val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val uris = ArrayList<Uri>()
+        runCatching {
+            resolver.query(
+                collection,
+                arrayOf(MediaStore.MediaColumns._ID),
+                "${MediaStore.MediaColumns.IS_PENDING} = 1 AND " +
+                    "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND " +
+                    "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?",
+                arrayOf("${Environment.DIRECTORY_MOVIES}/$OFFLINE_FOLDER/%", context.packageName),
+                null
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(0)
+                    val uri = ContentUris.withAppendedId(collection, id)
+                    if (uri.toString() !in keep) uris.add(uri)
+                }
+            }
+        }
+        uris.forEach { uri -> runCatching { resolver.delete(uri, null, null) } }
+    }
+
+    /** Removes incomplete .part files from older Android versions after a crash. */
+    private fun cleanupLegacyParts(keep: Set<String>) {
+        val movies = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
+        val root = File(movies, OFFLINE_FOLDER)
+        if (!root.exists()) return
+        runCatching {
+            root.walkTopDown().forEach { file ->
+                if (file.isFile && file.name.startsWith(".nova-") &&
+                    file.name.endsWith(".part")
+                ) {
+                    val uri = Uri.fromFile(file).toString()
+                    if (uri !in keep) runCatching { file.delete() }
+                }
+            }
+        }
+    }
+
+    /** Deletes one unfinished destination. */
+    fun deletePartial(context: Context, uriString: String) {
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return
+        if (uri.scheme == "content") {
+            runCatching { context.contentResolver.delete(uri, null, null) }
+        } else if (uri.scheme == "file") {
+            val file = uri.path?.let { File(it) } ?: return
+            runCatching { file.delete() }
+            pruneEmptyFolders(file.parentFile)
+        }
+    }
+
+    private fun existingNames(resolver: ContentResolver, relativeDir: String): Set<String> {
+        val names = HashSet<String>()
+        val dir = if (relativeDir.endsWith("/")) relativeDir else "$relativeDir/"
+        runCatching {
+            resolver.query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                "${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
+                arrayOf(dir),
+                null
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    cursor.getString(0)?.let { names.add(it) }
+                }
+            }
+        }
+        return names
     }
 
     /** Removes a file after a cancelled download that was already committed. */
