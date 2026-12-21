@@ -969,6 +969,10 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.76 (21.12.2026)
+
+- Downloads fortsetzen: Unfertige Serien-Downloads setzen nach einem Absturz auch dann fort, wenn ein Abschnitt schon geschrieben, aber noch nicht gespeichert war. Die unfertige Datei in `Movies/Nova` wird dabei auf den zuletzt gespeicherten Stand gekürzt und ab dem letzten gesicherten Abschnitt weitergeladen, statt komplett von vorn zu beginnen. Kürzt der Speicher die Datei nicht, startet der Download sicher neu.
+
 ## Stand 0.9.75 (21.12.2026)
 
 - Downloads fortsetzen: Wartende und angefangene Downloads werden gespeichert. Nach einem App-Abbruch erscheinen sie beim nächsten Start wieder unter „Meine Liste“ im Reiter „Offline“ und laufen automatisch weiter. Angefangene Folgen werden ab dem letzten fertigen Abschnitt fortgesetzt, Filme und andere einzelne Dateien ab der zuletzt geschriebenen Stelle. Unterstützt der Anbieter das Fortsetzen nicht, startet der Download neu. Unfertige Reste alter Läufe werden aufgeräumt; Dateien, die zu gespeicherten Aufgaben gehören, bleiben erhalten.

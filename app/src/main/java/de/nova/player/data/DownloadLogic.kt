@@ -357,17 +357,25 @@ object DownloadLogic {
         return "$base|$extension|$mime"
     }
 
-    /** Number of completed HLS steps that can be skipped, or 0 to start again. */
-    fun hlsResumeStep(
+    /**
+     * Plan for continuing an HLS file. When the file is longer than the saved
+     * state (a crash after writing a segment but before saving it), the extra
+     * bytes are cut off at [truncateTo] and the download continues from there.
+     */
+    data class HlsResume(val step: Int, val truncateTo: Long? = null)
+
+    /** Returns null when the partial file cannot be continued safely. */
+    fun hlsResume(
         partial: DownloadPartial,
         tag: String,
         totalSteps: Int,
         existingBytes: Long
-    ): Int {
-        if (partial.uri == null || partial.tag != tag) return 0
-        if (partial.segmentsDone !in 1..totalSteps) return 0
-        if (partial.bytes <= 0L || existingBytes != partial.bytes) return 0
-        return partial.segmentsDone
+    ): HlsResume? {
+        if (partial.uri == null || partial.tag != tag) return null
+        if (partial.segmentsDone !in 1..totalSteps) return null
+        if (partial.bytes <= 0L || existingBytes < partial.bytes) return null
+        val truncateTo = if (existingBytes > partial.bytes) partial.bytes else null
+        return HlsResume(partial.segmentsDone, truncateTo)
     }
 
     /** Byte offset for a progressive resume, or 0 to start again. */

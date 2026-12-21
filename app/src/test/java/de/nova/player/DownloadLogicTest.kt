@@ -276,12 +276,20 @@ class DownloadLogicTest {
     @Test
     fun resumeHelpersOnlyAcceptMatchingPartial() {
         val partial = DownloadPartial("content://partial/1", bytes = 100, segmentsDone = 2, tag = "t")
-        assertEquals(2, DownloadLogic.hlsResumeStep(partial, "t", 5, 100))
-        assertEquals(5, DownloadLogic.hlsResumeStep(partial.copy(segmentsDone = 5), "t", 5, 100))
-        assertEquals(0, DownloadLogic.hlsResumeStep(partial, "andere", 5, 100))
-        assertEquals(0, DownloadLogic.hlsResumeStep(partial, "t", 5, 99))
-        assertEquals(0, DownloadLogic.hlsResumeStep(partial.copy(segmentsDone = 6), "t", 5, 100))
-        assertEquals(0, DownloadLogic.hlsResumeStep(partial.copy(uri = null), "t", 5, 100))
+        assertEquals(DownloadLogic.HlsResume(2), DownloadLogic.hlsResume(partial, "t", 5, 100))
+        assertEquals(
+            DownloadLogic.HlsResume(5),
+            DownloadLogic.hlsResume(partial.copy(segmentsDone = 5), "t", 5, 100)
+        )
+        assertEquals(
+            DownloadLogic.HlsResume(2, truncateTo = 100),
+            DownloadLogic.hlsResume(partial, "t", 5, 140)
+        )
+        assertNull(DownloadLogic.hlsResume(partial, "andere", 5, 100))
+        assertNull(DownloadLogic.hlsResume(partial, "t", 5, 99))
+        assertNull(DownloadLogic.hlsResume(partial.copy(segmentsDone = 6), "t", 5, 100))
+        assertNull(DownloadLogic.hlsResume(partial.copy(uri = null), "t", 5, 100))
+        assertNull(DownloadLogic.hlsResume(partial.copy(bytes = 0), "t", 5, 100))
         assertEquals(120L, DownloadLogic.progressiveResumeBytes(partial, "t", 120))
         assertEquals(0L, DownloadLogic.progressiveResumeBytes(partial, "t", 99))
         assertEquals(0L, DownloadLogic.progressiveResumeBytes(partial, "andere", 100))

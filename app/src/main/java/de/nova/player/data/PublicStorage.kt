@@ -17,6 +17,7 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
+import java.io.RandomAccessFile
 
 /**
  * Writes downloads directly into the public Movies/Nova folder. Android 10
@@ -194,6 +195,31 @@ object PublicStorage {
             )
         }
         return null
+    }
+
+    /** Cuts a saved partial destination down to [size] bytes, e.g. after an unsaved segment. */
+    fun truncatePartial(context: Context, existing: PartialFile, size: Long): Boolean {
+        if (size < 0L) return false
+        val uri = runCatching { Uri.parse(existing.uri) }.getOrNull() ?: return false
+        return if (uri.scheme == "content") {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+            runCatching {
+                context.contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
+                    Os.ftruncate(pfd.fileDescriptor, size)
+                    val after = pfd.statSize
+                    after < 0L || after == size
+                } ?: false
+            }.getOrDefault(false)
+        } else if (uri.scheme == "file") {
+            val file = uri.path?.let { File(it) } ?: return false
+            if (!file.isFile) return false
+            runCatching {
+                RandomAccessFile(file, "rw").use { it.setLength(size) }
+                file.length() == size
+            }.getOrDefault(false)
+        } else {
+            false
+        }
     }
 
     /** Reopens a saved partial destination to append more bytes. Null if this fails. */

@@ -505,14 +505,21 @@ class OfflineDownloads(
         var existing: PublicStorage.PartialFile? = null
         if (partial.uri != null) {
             val info = PublicStorage.inspectPartial(context, partial.uri)
-            val step = if (info != null) {
-                DownloadLogic.hlsResumeStep(partial, tag, total, info.bytes)
+            val plan = if (info != null) {
+                DownloadLogic.hlsResume(partial, tag, total, info.bytes)
             } else {
-                0
+                null
             }
-            if (step > 0) {
-                existing = info
-                done = step
+            if (info != null && plan != null) {
+                val truncated = plan.truncateTo?.let { size ->
+                    PublicStorage.truncatePartial(context, info, size)
+                } ?: true
+                if (truncated) {
+                    existing = plan.truncateTo?.let { size -> info.copy(bytes = size) } ?: info
+                    done = plan.step
+                } else {
+                    PublicStorage.deletePartial(context, info.uri)
+                }
             } else {
                 PublicStorage.deletePartial(context, partial.uri)
             }
