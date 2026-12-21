@@ -380,6 +380,11 @@ object DownloadLogic {
         existingBytes: Long
     ): HlsResume? {
         if (partial.uri == null || partial.tag != tag) return null
+        if (partial.segmentsDone == 0 && partial.bytes == 0L) {
+            // The file was created but no segment was saved yet. Cut off any
+            // bytes written after the last checkpoint and start at segment 0.
+            return HlsResume(0, truncateTo = if (existingBytes > 0L) 0L else null)
+        }
         if (partial.segmentsDone !in 1..totalSteps) return null
         if (partial.bytes <= 0L || existingBytes < partial.bytes) return null
         val truncateTo = if (existingBytes > partial.bytes) partial.bytes else null

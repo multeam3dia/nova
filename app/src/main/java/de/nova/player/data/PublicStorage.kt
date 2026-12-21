@@ -206,8 +206,7 @@ object PublicStorage {
             runCatching {
                 context.contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
                     Os.ftruncate(pfd.fileDescriptor, size)
-                    val after = pfd.statSize
-                    after < 0L || after == size
+                    pfd.statSize == size
                 } ?: false
             }.getOrDefault(false)
         } else if (uri.scheme == "file") {
@@ -229,7 +228,8 @@ object PublicStorage {
         folder: String,
         baseName: String,
         extension: String,
-        mime: String
+        mime: String,
+        exactSize: Boolean = false
     ): Output? {
         if (!hasPermission(context)) {
             throw OfflineException("Speicherberechtigung fehlt.")
@@ -237,9 +237,9 @@ object PublicStorage {
         val uri = runCatching { Uri.parse(existing.uri) }.getOrNull() ?: return null
         return if (uri.scheme == "content") {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
-            reopenModern(context, existing, uri, folder, baseName, extension, mime)
+            reopenModern(context, existing, uri, folder, baseName, extension, mime, exactSize)
         } else if (uri.scheme == "file") {
-            reopenLegacy(uri, folder, baseName, extension, mime)
+            reopenLegacy(existing, folder, baseName, extension, mime, exactSize)
         } else {
             null
         }
@@ -280,7 +280,8 @@ object PublicStorage {
         folder: String,
         baseName: String,
         extension: String,
-        mime: String
+        mime: String,
+        exactSize: Boolean
     ): Output? {
         val resolver = context.contentResolver
         val pfd = runCatching { resolver.openFileDescriptor(uri, "rw") }.getOrNull() ?: return null
@@ -295,7 +296,16 @@ object PublicStorage {
         val finalFolder = existing.folder ?: folder
         val finalName = existing.fileName ?: "$baseName.$extension"
         val finalMime = existing.mime ?: mime
-        return modernOutput(resolver, uri, finalFolder, finalName, finalMime, raw, position)
+        return modernOutput(
+            resolver,
+            uri,
+            finalFolder,
+            finalName,
+            finalMime,
+            raw,
+            position,
+            exactSize
+        )
     }
 
     private fun modernOutput(
@@ -305,13 +315,26 @@ object PublicStorage {
         fileName: String,
         mime: String,
         raw: OutputStream,
-        initialBytes: Long
+        initialBytes: Long,
+        exactSize: Boolean = false
     ): Output {
         val discard: () -> Unit = { runCatching { resolver.delete(uri, null, null) } }
         return Output(
             partialUri = uri.toString(),
             stream = BufferedOutputStream(raw),
             finalize = { size ->
+                if (exactSize) {
+                    val trimmed = runCatching {
+                        resolver.openFileDescriptor(uri, "rw")?.use { pfd ->
+                            Os.ftruncate(pfd.fileDescriptor, size)
+                            pfd.statSize == size
+                        } ?: false
+                    }.getOrDefault(false)
+                    if (!trimmed) {
+                        discard()
+                        throw OfflineException("Die Datei konnte nicht gespeichert werden.")
+                    }
+                }
                 val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
                 val updated = runCatching { resolver.update(uri, done, null, null) }.getOrDefault(0)
                 if (updated <= 0) {
@@ -354,12 +377,14 @@ object PublicStorage {
     }
 
     private fun reopenLegacy(
-        uri: Uri,
+        existing: PartialFile,
         folder: String,
         baseName: String,
         extension: String,
-        mime: String
+        mime: String,
+        exactSize: Boolean
     ): Output? {
+        val uri = runCatching { Uri.parse(existing.uri) }.getOrNull() ?: return null
         val part = uri.path?.let { File(it) } ?: return null
         if (!part.isFile) return null
         val baseDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
@@ -368,8 +393,15 @@ object PublicStorage {
         val taken = dir.list()?.toSet().orEmpty()
         val fileName = DownloadLogic.uniqueFileName(baseName, extension, taken::contains)
         val target = File(dir, fileName)
-        val raw = runCatching { FileOutputStream(part, true) }.getOrNull() ?: return null
-        return legacyOutput(part, target, folder, fileName, mime, raw, part.length())
+        val raf = runCatching {
+            RandomAccessFile(part, "rw").apply { seek(existing.bytes) }
+        }.getOrNull() ?: return null
+        val raw = object : OutputStream() {
+            override fun write(b: Int) = raf.write(b)
+            override fun write(b: ByteArray, off: Int, len: Int) = raf.write(b, off, len)
+            override fun close() = raf.close()
+        }
+        return legacyOutput(part, target, folder, fileName, mime, raw, existing.bytes, exactSize)
     }
 
     private fun legacyOutput(
@@ -379,13 +411,24 @@ object PublicStorage {
         fileName: String,
         mime: String,
         raw: OutputStream,
-        initialBytes: Long
+        initialBytes: Long,
+        exactSize: Boolean = false
     ): Output {
         val discard: () -> Unit = { runCatching { part.delete() } }
         return Output(
             partialUri = Uri.fromFile(part).toString(),
             stream = BufferedOutputStream(raw),
             finalize = { size ->
+                if (exactSize) {
+                    val trimmed = runCatching {
+                        RandomAccessFile(part, "rw").use { it.setLength(size) }
+                        part.length() == size
+                    }.getOrDefault(false)
+                    if (!trimmed) {
+                        discard()
+                        throw OfflineException("Die Datei konnte nicht gespeichert werden.")
+                    }
+                }
                 if (target.exists() || !part.renameTo(target)) {
                     runCatching { part.delete() }
                     throw OfflineException("Die Datei konnte nicht gespeichert werden.")

@@ -12,6 +12,7 @@ import de.nova.player.player.PlaybackChoice
 import de.nova.player.source.Sources
 import de.nova.player.work.DownloadService
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -267,7 +268,7 @@ class OfflineDownloads(
                                         },
                                         onPartial = { updated ->
                                             partial = updated
-                                            persist {
+                                            persistAndWait {
                                                 dao.upsertQueue(
                                                     next.toQueueEntity(
                                                         nextTask.sequence,
@@ -402,7 +403,7 @@ class OfflineDownloads(
         request: DownloadRequest,
         partial: DownloadPartial,
         onProgress: (Int?) -> Unit,
-        onPartial: (DownloadPartial) -> Unit
+        onPartial: suspend (DownloadPartial) -> Unit
     ): PublicStorage.Published {
         val source = Sources.byId(request.source)
         val prefs = settings.flow.first()
@@ -467,7 +468,7 @@ class OfflineDownloads(
         text: String,
         partial: DownloadPartial,
         onProgress: (Int?) -> Unit,
-        onPartial: (DownloadPartial) -> Unit
+        onPartial: suspend (DownloadPartial) -> Unit
     ): PublicStorage.Published {
         var media: HlsPlaylist.Media? = null
         var currentUrl = finalUrl
@@ -525,6 +526,7 @@ class OfflineDownloads(
         val (extension, mime) = DownloadLogic.extensionFor(finalUrl, hls = true, fmp4 = list.fmp4)
         var done = 0
         var existing: PublicStorage.PartialFile? = null
+        var exactSize = false
         if (partial.uri != null) {
             val info = PublicStorage.inspectPartial(context, partial.uri)
             val plan = if (info != null) {
@@ -533,12 +535,19 @@ class OfflineDownloads(
                 null
             }
             if (info != null && plan != null) {
-                val truncated = plan.truncateTo?.let { size ->
+                val cut = plan.truncateTo
+                val truncated = cut?.let { size ->
                     PublicStorage.truncatePartial(context, info, size)
                 } ?: true
                 if (truncated) {
-                    existing = plan.truncateTo?.let { size -> info.copy(bytes = size) } ?: info
+                    existing = cut?.let { size -> info.copy(bytes = size) } ?: info
                     done = plan.step
+                } else if (cut != null) {
+                    // Cut failed: reopen at the checkpoint and overwrite the
+                    // unsaved tail with the same segments. Commit trims it.
+                    existing = info.copy(bytes = cut)
+                    done = plan.step
+                    exactSize = true
                 } else {
                     PublicStorage.deletePartial(context, info.uri)
                 }
@@ -554,7 +563,8 @@ class OfflineDownloads(
                 DownloadLogic.folderPath(request),
                 DownloadLogic.fileBase(request),
                 extension,
-                mime
+                mime,
+                exactSize
             )
             if (reopened != null) {
                 output = reopened
@@ -579,6 +589,9 @@ class OfflineDownloads(
             )
         }
         try {
+            // Save the pending file URI (and the last checkpoint) before more
+            // bytes follow, so a crash never leaves an unknown partial file.
+            onPartial(DownloadPartial(output.partialUri, output.bytesWritten, done, tag))
             if (total > 0) onProgress(done * 100 / total)
             val keyCache = HashMap<String, ByteArray>()
             for (index in done until items.size) {
@@ -636,7 +649,7 @@ class OfflineDownloads(
         headers: Map<String, String>,
         partial: DownloadPartial,
         onProgress: (Int?) -> Unit,
-        onPartial: (DownloadPartial) -> Unit
+        onPartial: suspend (DownloadPartial) -> Unit
     ): PublicStorage.Published {
         val (extension, mime) = DownloadLogic.extensionFor(url, hls = false)
         val tag = DownloadLogic.progressiveTag(url, extension, mime)
@@ -649,10 +662,10 @@ class OfflineDownloads(
             } else {
                 0L
             }
+            // Keep the saved partial until the response shows whether this URL
+            // is an HLS playlist. An old HLS partial must reach writeHls.
             if (offset > 0L && info != null) {
                 existing = info
-            } else {
-                PublicStorage.deletePartial(context, partial.uri)
             }
         }
         var retried = false
@@ -680,11 +693,14 @@ class OfflineDownloads(
                             headers,
                             response.request.url.toString(),
                             text,
-                            DownloadPartial(),
+                            partial,
                             onProgress,
                             onPartial
                         )
                     } else {
+                        if (partial.uri != null && useExisting == null) {
+                            PublicStorage.deletePartial(context, partial.uri)
+                        }
                         var resumeOffset = useOffset
                         var existingFile = useExisting
                         if (resumeOffset > 0L && existingFile != null) {
@@ -880,6 +896,20 @@ class OfflineDownloads(
     /** Queues one save operation; the single consumer keeps their order. */
     private fun persist(op: suspend () -> Unit) {
         persistOps.trySend(op)
+    }
+
+    /** Saves one checkpoint and waits until it is written, before more data follows. */
+    private suspend fun persistAndWait(op: suspend () -> Unit) {
+        val done = CompletableDeferred<Unit>()
+        val sent = persistOps.trySend {
+            runCatching { op() }
+            done.complete(Unit)
+        }.isSuccess
+        if (!sent) {
+            runCatching { op() }
+            return
+        }
+        done.await()
     }
 
     /** Starts the foreground service when waiting or running tasks exist. */

@@ -969,6 +969,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.78 (21.12.2026)
+
+- HLS-Downloads setzen nach einem Absturz zuverlässig am gespeicherten Stand fort. Der Speicherort der Zieldatei wird schon vor dem ersten Abschnitt gesichert, und nach jedem Abschnitt wird der Fortschritt gespeichert, bevor weitere Daten geladen werden.
+- Sind nach einem Absturz schon Abschnitte geschrieben, aber noch nicht gespeichert, wird die Datei auf den letzten gespeicherten Stand gekürzt und von dort weitergeladen. Klappt das Kürzen nicht, werden die restlichen Abschnitte ab dem gespeicherten Stand über die zusätzlichen Bytes geschrieben und die Datei am Ende auf die genaue Größe gebracht. So beginnt der Download nicht komplett von vorn.
+- Auch wenn eine HLS-Adresse die Endung .m3u8 nicht zeigt, wird ein vorhandener Teil-Download jetzt beim Fortsetzen berücksichtigt.
+
 ## Stand 0.9.77 (21.12.2026)
 
 - Downloads im Hintergrund: Ein Vordergrund-Dienst mit Fortschrittsbenachrichtigung hält laufende Downloads am Leben, wenn die App im Hintergrund ist. Auch bei ausgeschaltetem Bildschirm läuft der Download weiter. Wird der App-Prozess trotzdem beendet, bleiben die Aufgaben gespeichert und laufen beim nächsten Start weiter.
