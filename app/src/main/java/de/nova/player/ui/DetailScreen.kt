@@ -864,7 +864,8 @@ private fun Header(
                     Column(modifier = Modifier.padding(top = 8.dp)) {
                         Row {
                             val active = downloadTask?.state is DownloadState.Running ||
-                                downloadTask?.state is DownloadState.Queued
+                                downloadTask?.state is DownloadState.Queued ||
+                                downloadTask?.state is DownloadState.Paused
                             // One button only, so the remote keeps the focus while the
                             // state changes from "Herunterladen" to progress to "Offline abspielen".
                             FilledTonalButton(
@@ -894,10 +895,19 @@ private fun Header(
                             }
                         }
                         val downloadState = downloadTask?.state
-                        if (downloadState is DownloadState.Running) {
-                            if (downloadState.percent != null) {
+                        val downloadPercent = when (downloadState) {
+                            is DownloadState.Running -> downloadState.percent
+                            is DownloadState.Paused -> downloadState.percent
+                            else -> null
+                        }
+                        val showDownloadBar = downloadState is DownloadState.Running ||
+                            downloadState is DownloadState.Paused
+                        if (showDownloadBar &&
+                            (downloadPercent != null || downloadState is DownloadState.Running)
+                        ) {
+                            if (downloadPercent != null) {
                                 LinearProgressIndicator(
-                                    progress = { downloadState.percent / 100f },
+                                    progress = { downloadPercent / 100f },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(top = 6.dp)
@@ -913,6 +923,17 @@ private fun Header(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
+                        }
+                        val downloadSize = downloadState?.let {
+                            DownloadLogic.sizeText(it)
+                        }
+                        if (downloadSize != null) {
+                            Text(
+                                text = downloadSize,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
                         }
                     }
                 }
@@ -1103,8 +1124,9 @@ private fun EpisodeRow(
                     )
                 }
             }
+            val paused = downloadTask?.state is DownloadState.Paused
             val running = downloadTask?.state is DownloadState.Running ||
-                downloadTask?.state is DownloadState.Queued
+                downloadTask?.state is DownloadState.Queued || paused
             val failed = downloadTask?.state is DownloadState.Failed
             IconButton(
                 onClick = onDownload,
@@ -1119,6 +1141,7 @@ private fun EpisodeRow(
                     if (downloaded) Icons.Filled.DownloadDone else Icons.Filled.Download,
                     contentDescription = when {
                         downloaded -> "Offline gespeichert"
+                        paused -> "Download pausiert"
                         running -> "Download läuft"
                         failed -> "Download fehlgeschlagen"
                         else -> "Folge herunterladen"
@@ -1144,10 +1167,28 @@ private fun EpisodeRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp)
             )
-            if (downloadState is DownloadState.Running) {
-                if (downloadState.percent != null) {
+            val sizeLine = DownloadLogic.sizeText(downloadState)
+            if (sizeLine != null) {
+                Text(
+                    text = sizeLine,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 1.dp)
+                )
+            }
+            val percent = when (downloadState) {
+                is DownloadState.Running -> downloadState.percent
+                is DownloadState.Paused -> downloadState.percent
+                else -> null
+            }
+            val showBar = downloadState is DownloadState.Running ||
+                downloadState is DownloadState.Paused
+            if (showBar && (percent != null || downloadState is DownloadState.Running)) {
+                if (percent != null) {
                     LinearProgressIndicator(
-                        progress = { downloadState.percent / 100f },
+                        progress = { percent / 100f },
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(start = 14.dp, end = 14.dp, top = 4.dp)

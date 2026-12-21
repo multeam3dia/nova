@@ -53,6 +53,7 @@ class OfflineDownloads(
     private var ready = false
     private var sequence = 0L
     private val cancelledBeforeReady = HashSet<String>()
+    private val keepPartialOnCancel = HashSet<String>()
     private val persistOps = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
     private val _entries = MutableStateFlow<Map<String, DownloadEntry>>(emptyMap())
@@ -161,6 +162,7 @@ class OfflineDownloads(
         var partialUri: String? = null
         synchronized(queueLock) {
             if (!ready) cancelledBeforeReady.add(key)
+            keepPartialOnCancel.remove(key)
             queue.removeAll { it.request.key == key }
             val task = _tasks.value.firstOrNull { it.request.key == key }
             partialUri = task?.partial?.uri
@@ -174,6 +176,65 @@ class OfflineDownloads(
         val stalePartial = partialUri
         if (job == null && stalePartial != null) {
             scope.launch { PublicStorage.deletePartial(context, stalePartial) }
+        }
+    }
+
+    /** Pauses a waiting or running download and keeps its partial file. */
+    fun pause(key: String) {
+        var job: Job? = null
+        synchronized(queueLock) {
+            val task = _tasks.value.firstOrNull { it.request.key == key } ?: return
+            val state = task.state
+            if (state !is DownloadState.Queued && state !is DownloadState.Running) return
+            val paused = when (state) {
+                is DownloadState.Running -> DownloadState.Paused(
+                    percent = state.percent,
+                    loadedBytes = state.loadedBytes,
+                    totalBytes = state.totalBytes,
+                    approxTotal = state.approxTotal
+                )
+                else -> DownloadState.Paused(loadedBytes = task.partial.bytes)
+            }
+            keepPartialOnCancel.add(key)
+            queue.removeAll { it.request.key == key }
+            updateTasks { list ->
+                list.map {
+                    if (it.request.key == key) it.copy(state = paused) else it
+                }
+            }
+            persist {
+                dao.upsertQueue(
+                    task.request.toQueueEntity(task.sequence, STATE_PAUSED, task.partial, null)
+                )
+            }
+            if (currentKey == key) job = currentJob
+        }
+        job?.cancel()
+    }
+
+    /** Continues a paused download from its saved partial file. */
+    fun resume(key: String) {
+        var start = false
+        synchronized(queueLock) {
+            val task = _tasks.value.firstOrNull { it.request.key == key } ?: return
+            if (task.state !is DownloadState.Paused) return
+            if (_entries.value.containsKey(key)) return
+            if (queue.any { it.request.key == key }) return
+            val queued = task.copy(state = DownloadState.Queued)
+            updateTasks { list ->
+                list.map { if (it.request.key == key) queued else it }
+            }
+            queue.addLast(queued)
+            persist {
+                dao.upsertQueue(
+                    task.request.toQueueEntity(task.sequence, STATE_QUEUED, task.partial, null)
+                )
+            }
+            start = true
+        }
+        if (start) {
+            ensureDownloadService()
+            ensureWorker()
         }
     }
 
@@ -221,19 +282,26 @@ class OfflineDownloads(
                         continue
                     }
                     var taskJob: Job? = null
+                    var startPartial = nextTask.partial
                     synchronized(queueLock) {
-                        // A cancel may have removed the task right after it left the queue.
+                        // A cancel or pause may have changed the task right after it left the queue.
                         val current = _tasks.value.firstOrNull {
                             it.request.key == next.key && it.sequence == nextTask.sequence
                         }
-                        if (current != null) {
+                        if (current != null && current.state is DownloadState.Queued) {
+                            startPartial = current.partial
                             currentKey = next.key
                             updateTasks { list ->
                                 list.map {
                                     if (it.request.key == next.key &&
                                         it.sequence == nextTask.sequence
                                     ) {
-                                        it.copy(state = DownloadState.Running(null))
+                                        it.copy(
+                                            state = DownloadState.Running(
+                                                null,
+                                                startPartial.bytes
+                                            )
+                                        )
                                     } else it
                                 }
                             }
@@ -242,32 +310,61 @@ class OfflineDownloads(
                                     next.toQueueEntity(
                                         nextTask.sequence,
                                         STATE_RUNNING,
-                                        nextTask.partial,
+                                        startPartial,
                                         null
                                     )
                                 )
                             }
                             taskJob = launch {
-                                var partial = nextTask.partial
+                                var partial = startPartial
                                 var published: PublicStorage.Published? = null
                                 try {
                                     val result = downloadOne(
                                         next,
                                         partial,
-                                        onProgress = { percent ->
+                                        onProgress = { progress ->
                                             updateTasks { list ->
                                                 list.map {
                                                     if (it.request.key == next.key &&
                                                         it.sequence == nextTask.sequence &&
                                                         it.state is DownloadState.Running
                                                     ) {
-                                                        it.copy(state = DownloadState.Running(percent))
+                                                        it.copy(
+                                                            state = DownloadState.Running(
+                                                                progress.percent,
+                                                                progress.loadedBytes,
+                                                                progress.totalBytes,
+                                                                progress.approxTotal
+                                                            )
+                                                        )
                                                     } else it
                                                 }
                                             }
                                         },
                                         onPartial = { updated ->
                                             partial = updated
+                                            updateTasks { list ->
+                                                list.map {
+                                                    if (it.request.key == next.key &&
+                                                        it.sequence == nextTask.sequence
+                                                    ) {
+                                                        val withPartial = it.copy(partial = updated)
+                                                        val state = it.state
+                                                        if (state is DownloadState.Running) {
+                                                            withPartial.copy(
+                                                                state = state.copy(
+                                                                    loadedBytes = maxOf(
+                                                                        state.loadedBytes,
+                                                                        updated.bytes
+                                                                    )
+                                                                )
+                                                            )
+                                                        } else {
+                                                            withPartial
+                                                        }
+                                                    } else it
+                                                }
+                                            }
                                             persistAndWait {
                                                 dao.upsertQueue(
                                                     next.toQueueEntity(
@@ -291,6 +388,7 @@ class OfflineDownloads(
                                                 it.sequence == nextTask.sequence
                                         }
                                         if (wanted) {
+                                            keepPartialOnCancel.remove(next.key)
                                             persist { dao.deleteQueue(next.key) }
                                             _entries.value = _entries.value + (entry.key to entry)
                                             updateTasks { list ->
@@ -311,6 +409,61 @@ class OfflineDownloads(
                                             "Folge=${next.number}, Größe=${entry.sizeBytes}"
                                     )
                                 } catch (c: CancellationException) {
+                                    val keptState = synchronized(queueLock) {
+                                        val current = _tasks.value.firstOrNull {
+                                            it.request.key == next.key &&
+                                                it.sequence == nextTask.sequence
+                                        }?.state
+                                        if (current is DownloadState.Paused ||
+                                            current is DownloadState.Queued
+                                        ) {
+                                            updateTasks { list ->
+                                                list.map {
+                                                    if (it.request.key == next.key &&
+                                                        it.sequence == nextTask.sequence &&
+                                                        (it.state is DownloadState.Paused ||
+                                                            it.state is DownloadState.Queued)
+                                                    ) {
+                                                        it.copy(partial = partial)
+                                                    } else it
+                                                }
+                                            }
+                                            if (current is DownloadState.Queued) {
+                                                val queuedIndex = queue.indexOfFirst {
+                                                    it.request.key == next.key &&
+                                                        it.sequence == nextTask.sequence
+                                                }
+                                                if (queuedIndex >= 0) {
+                                                    queue[queuedIndex] =
+                                                        queue[queuedIndex].copy(partial = partial)
+                                                }
+                                            }
+                                            current
+                                        } else {
+                                            null
+                                        }
+                                    }
+                                    if (keptState != null) {
+                                        // The file and its checkpoint stay for pause/resume.
+                                        withContext(NonCancellable) {
+                                            val stateName = if (keptState is DownloadState.Paused) {
+                                                STATE_PAUSED
+                                            } else {
+                                                STATE_QUEUED
+                                            }
+                                            persistAndWait {
+                                                dao.upsertQueue(
+                                                    next.toQueueEntity(
+                                                        nextTask.sequence,
+                                                        stateName,
+                                                        partial,
+                                                        null
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        throw c
+                                    }
                                     val replaced = synchronized(queueLock) {
                                         _tasks.value.any {
                                             it.request.key == next.key &&
@@ -341,6 +494,7 @@ class OfflineDownloads(
                                     var replaced = false
                                     var deleteRow = false
                                     synchronized(queueLock) {
+                                        keepPartialOnCancel.remove(next.key)
                                         val wanted = _tasks.value.any {
                                             it.request.key == next.key &&
                                                 it.sequence == nextTask.sequence
@@ -402,7 +556,7 @@ class OfflineDownloads(
     private suspend fun downloadOne(
         request: DownloadRequest,
         partial: DownloadPartial,
-        onProgress: (Int?) -> Unit,
+        onProgress: (DownloadProgress) -> Unit,
         onPartial: suspend (DownloadPartial) -> Unit
     ): PublicStorage.Published {
         val source = Sources.byId(request.source)
@@ -446,6 +600,9 @@ class OfflineDownloads(
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
+                if (isTaskPaused(request.key)) {
+                    throw CancellationException("Download pausiert.")
+                }
                 if (t is OfflineException && t.message in STORAGE_ERRORS) throw t
                 last = t
                 Diagnose.log(
@@ -467,7 +624,7 @@ class OfflineDownloads(
         finalUrl: String,
         text: String,
         partial: DownloadPartial,
-        onProgress: (Int?) -> Unit,
+        onProgress: (DownloadProgress) -> Unit,
         onPartial: suspend (DownloadPartial) -> Unit
     ): PublicStorage.Published {
         var media: HlsPlaylist.Media? = null
@@ -588,11 +745,23 @@ class OfflineDownloads(
                 mime
             )
         }
+        fun reportProgress() {
+            val percent = if (total > 0) done * 100 / total else null
+            val estimate = DownloadLogic.hlsTotalBytes(output.bytesWritten, done, total)
+            onProgress(
+                DownloadProgress(
+                    percent = percent,
+                    loadedBytes = output.bytesWritten,
+                    totalBytes = estimate?.first,
+                    approxTotal = estimate?.second ?: false
+                )
+            )
+        }
         try {
             // Save the pending file URI (and the last checkpoint) before more
             // bytes follow, so a crash never leaves an unknown partial file.
             onPartial(DownloadPartial(output.partialUri, output.bytesWritten, done, tag))
-            if (total > 0) onProgress(done * 100 / total)
+            reportProgress()
             val keyCache = HashMap<String, ByteArray>()
             for (index in done until items.size) {
                 currentCoroutineContext().ensureActive()
@@ -621,15 +790,19 @@ class OfflineDownloads(
                 output.flush()
                 done = index + 1
                 onPartial(DownloadPartial(output.partialUri, output.bytesWritten, done, tag))
-                onProgress(done * 100 / total)
+                reportProgress()
             }
             currentCoroutineContext().ensureActive()
             if (output.bytesWritten <= 0L) throw OfflineException("Die Datei ist leer.")
             return output.commit()
         } catch (c: CancellationException) {
-            output.abort()
+            if (isTaskPaused(request.key)) output.keep() else output.abort()
             throw c
         } catch (t: Throwable) {
+            if (isTaskPaused(request.key)) {
+                output.keep()
+                throw CancellationException("Download pausiert.")
+            }
             output.abort()
             throw t
         }
@@ -648,7 +821,7 @@ class OfflineDownloads(
         url: String,
         headers: Map<String, String>,
         partial: DownloadPartial,
-        onProgress: (Int?) -> Unit,
+        onProgress: (DownloadProgress) -> Unit,
         onPartial: suspend (DownloadPartial) -> Unit
     ): PublicStorage.Published {
         val (extension, mime) = DownloadLogic.extensionFor(url, hls = false)
@@ -737,6 +910,9 @@ class OfflineDownloads(
                             )
                         }
                         try {
+                            onPartial(
+                                DownloadPartial(output.partialUri, output.bytesWritten, 0, tag)
+                            )
                             val length = body.contentLength()
                             val startBytes = output.bytesWritten
                             val total = if (resumeOffset > 0L && length >= 0L) {
@@ -747,11 +923,15 @@ class OfflineDownloads(
                             var done = startBytes
                             var last = -1
                             onProgress(
-                                if (total > 0L) {
-                                    ((done * 100) / total).toInt().coerceIn(0, 100)
-                                } else {
-                                    null
-                                }
+                                DownloadProgress(
+                                    percent = if (total > 0L) {
+                                        ((done * 100) / total).toInt().coerceIn(0, 100)
+                                    } else {
+                                        null
+                                    },
+                                    loadedBytes = done,
+                                    totalBytes = total.takeIf { it > 0L }
+                                )
                             )
                             val buffer = ByteArray(64 * 1024)
                             var lastFlushBytes = startBytes
@@ -768,7 +948,13 @@ class OfflineDownloads(
                                             ((done * 100) / total).toInt().coerceIn(0, 100)
                                         if (percent != last) {
                                             last = percent
-                                            onProgress(percent)
+                                            onProgress(
+                                                DownloadProgress(
+                                                    percent = percent,
+                                                    loadedBytes = done,
+                                                    totalBytes = total
+                                                )
+                                            )
                                         }
                                     }
                                     val now = System.currentTimeMillis()
@@ -808,9 +994,13 @@ class OfflineDownloads(
                             }
                             output.commit()
                         } catch (c: CancellationException) {
-                            output.abort()
+                            if (isTaskPaused(request.key)) output.keep() else output.abort()
                             throw c
                         } catch (t: Throwable) {
+                            if (isTaskPaused(request.key)) {
+                                output.keep()
+                                throw CancellationException("Download pausiert.")
+                            }
                             output.abort()
                             throw t
                         }
@@ -819,6 +1009,9 @@ class OfflineDownloads(
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
+                if (isTaskPaused(request.key)) {
+                    throw CancellationException("Download pausiert.")
+                }
                 val unusable = t is RangeUnusable || (t is HttpError && t.code == 416)
                 if (useOffset > 0L && !retried && unusable) {
                     useExisting?.uri?.let { PublicStorage.deletePartial(context, it) }
@@ -910,6 +1103,11 @@ class OfflineDownloads(
             return
         }
         done.await()
+    }
+
+    private fun isTaskPaused(key: String): Boolean = synchronized(queueLock) {
+        key in keepPartialOnCancel ||
+            _tasks.value.any { it.request.key == key && it.state is DownloadState.Paused }
     }
 
     /** Starts the foreground service when waiting or running tasks exist. */
@@ -1016,12 +1214,12 @@ class OfflineDownloads(
             seasonLabel = seasonLabel,
             pageUrl = pageUrl
         )
-        val restored = if (state == STATE_FAILED) {
-            DownloadState.Failed(
+        val restored = when (state) {
+            STATE_FAILED -> DownloadState.Failed(
                 message?.takeIf { it.isNotBlank() } ?: "Download fehlgeschlagen."
             )
-        } else {
-            DownloadState.Queued
+            STATE_PAUSED -> DownloadState.Paused(loadedBytes = partialBytes)
+            else -> DownloadState.Queued
         }
         val partial = DownloadPartial(
             uri = partialUri,
@@ -1035,6 +1233,7 @@ class OfflineDownloads(
     companion object {
         private const val STATE_QUEUED = "QUEUED"
         private const val STATE_RUNNING = "RUNNING"
+        private const val STATE_PAUSED = "PAUSED"
         private const val STATE_FAILED = "FAILED"
         private val STORAGE_ERRORS = setOf(
             "Speicherberechtigung fehlt.",

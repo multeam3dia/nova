@@ -14,6 +14,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -88,7 +90,9 @@ fun LazyListScope.offlineItems(
                 onCancel = {
                     onRestoreRequest(nextKeyAfter(id))
                     downloads.cancel(task.request.key)
-                }
+                },
+                onPause = { downloads.pause(task.request.key) },
+                onResume = { downloads.resume(task.request.key) }
             )
         }
     }
@@ -159,9 +163,12 @@ private fun DownloadTaskRow(
     task: DownloadTask,
     restoreFocus: Boolean,
     onRestored: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit
 ) {
     val cancelFocus = remember { FocusRequester() }
+    val toggleFocus = remember { FocusRequester() }
     LaunchedEffect(restoreFocus) {
         if (restoreFocus) {
             withFrameNanos { }
@@ -215,10 +222,27 @@ private fun DownloadTaskRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 2.dp)
                 )
-                if (state is DownloadState.Running) {
-                    if (state.percent != null) {
+                val sizeLine = DownloadLogic.sizeText(state)
+                if (sizeLine != null) {
+                    Text(
+                        text = sizeLine,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 1.dp)
+                    )
+                }
+                val percent = when (state) {
+                    is DownloadState.Running -> state.percent
+                    is DownloadState.Paused -> state.percent
+                    else -> null
+                }
+                val showBar = state is DownloadState.Running || state is DownloadState.Paused
+                if (showBar && (percent != null || state is DownloadState.Running)) {
+                    if (percent != null) {
                         LinearProgressIndicator(
-                            progress = { state.percent / 100f },
+                            progress = { percent / 100f },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 4.dp)
@@ -237,11 +261,44 @@ private fun DownloadTaskRow(
                 }
             }
         }
+        val canToggle = task.state is DownloadState.Queued ||
+            task.state is DownloadState.Running ||
+            task.state is DownloadState.Paused
+        if (canToggle) {
+            IconButton(
+                onClick = {
+                    if (task.state is DownloadState.Paused) onResume() else onPause()
+                },
+                modifier = Modifier
+                    .focusRing(CircleShape)
+                    .focusRequester(toggleFocus)
+                    .focusProperties { right = cancelFocus }
+            ) {
+                Icon(
+                    if (task.state is DownloadState.Paused) Icons.Default.PlayArrow
+                    else Icons.Default.Pause,
+                    contentDescription = if (task.state is DownloadState.Paused) {
+                        "Download fortsetzen"
+                    } else {
+                        "Download pausieren"
+                    },
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+        }
         IconButton(
             onClick = onCancel,
             modifier = Modifier
                 .focusRing(CircleShape)
                 .focusRequester(cancelFocus)
+                .then(
+                    if (canToggle) {
+                        Modifier.focusProperties { left = toggleFocus }
+                    } else {
+                        Modifier
+                    }
+                )
         ) {
             Icon(
                 Icons.Default.Close,

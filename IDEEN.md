@@ -969,6 +969,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.79 (21.12.2026)
+
+- Pausieren im Reiter „Offline“: Wartende und laufende Downloads haben jetzt einen Pausieren-Knopf. Pausierte Downloads behalten ihre bisher geladenen Daten und lassen sich mit dem Fortsetzen-Knopf später manuell weiterladen. Sie laufen nicht von selbst weiter und halten den Vordergrunddienst nicht wach. Nach einem Neustart der App bleiben pausierte Downloads pausiert.
+- Größenanzeige: Laufende und pausierte Downloads zeigen im Reiter „Offline“ und auf der Detailseite die bereits geladene Größe und die Gesamtgröße. Bei HLS wird die Gesamtgröße aus den bisherigen Abschnitten geschätzt und mit „ca.“ gekennzeichnet. Ist keine Gesamtgröße bekannt, wird die geladene Größe angezeigt.
+- Dateiformat: HLS-Transportströme werden als .ts (MPEG-Transportstrom) gespeichert, fragmentierte HLS- und direkte Streams als .mp4 bzw. in ihrem Ursprungsformat. Es wird nichts umgerechnet. .ts lässt sich in VLC, Kodi, MX Player, mpv und vielen Fernsehern abspielen; manche eingebauten Galerie- oder Standardplayer benötigen MP4.
+
 ## Stand 0.9.78 (21.12.2026)
 
 - HLS-Downloads setzen nach einem Absturz zuverlässig am gespeicherten Stand fort. Der Speicherort der Zieldatei wird schon vor dem ersten Abschnitt gesichert, und nach jedem Abschnitt wird der Fortschritt gespeichert, bevor weitere Daten geladen werden.

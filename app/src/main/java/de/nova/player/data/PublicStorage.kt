@@ -105,6 +105,14 @@ object PublicStorage {
             runCatching { stream.close() }
             runCatching { discard() }
         }
+
+        /** Closes the stream but keeps the partial file, e.g. when pausing. */
+        fun keep() {
+            if (done) return
+            done = true
+            runCatching { stream.flush() }
+            runCatching { stream.close() }
+        }
     }
 
     fun hasPermission(context: Context): Boolean {

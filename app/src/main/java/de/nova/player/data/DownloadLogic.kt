@@ -66,9 +66,28 @@ data class DownloadTask(
 
 sealed interface DownloadState {
     data object Queued : DownloadState
-    data class Running(val percent: Int?) : DownloadState
+    data class Running(
+        val percent: Int?,
+        val loadedBytes: Long = 0L,
+        val totalBytes: Long? = null,
+        val approxTotal: Boolean = false
+    ) : DownloadState
+    data class Paused(
+        val percent: Int? = null,
+        val loadedBytes: Long = 0L,
+        val totalBytes: Long? = null,
+        val approxTotal: Boolean = false
+    ) : DownloadState
     data class Failed(val message: String) : DownloadState
 }
+
+/** One progress update of a running download, including the byte counts. */
+data class DownloadProgress(
+    val percent: Int?,
+    val loadedBytes: Long = 0L,
+    val totalBytes: Long? = null,
+    val approxTotal: Boolean = false
+)
 
 /** One task loaded from the saved download queue after an app restart. */
 data class QueuedDownload(
@@ -318,11 +337,44 @@ object DownloadLogic {
 
     fun progressText(state: DownloadState): String = when (state) {
         DownloadState.Queued -> "Wartet"
-        is DownloadState.Running -> state.percent?.let { "Wird geladen … $it %" } ?: "Wird geladen …"
+        is DownloadState.Running ->
+            state.percent?.let { "Wird geladen … $it %" } ?: "Wird geladen …"
+        is DownloadState.Paused ->
+            state.percent?.let { "Pausiert · $it %" } ?: "Pausiert"
         is DownloadState.Failed -> "Fehler: ${state.message}"
     }
 
-    /** Waiting and running tasks, without failed ones. */
+    /** Loaded and total size for a running or paused download, when known. */
+    fun sizeText(state: DownloadState): String? = when (state) {
+        is DownloadState.Running ->
+            sizeLine(state.loadedBytes, state.totalBytes, state.approxTotal)
+        is DownloadState.Paused ->
+            sizeLine(state.loadedBytes, state.totalBytes, state.approxTotal)
+        else -> null
+    }
+
+    fun sizeLine(loadedBytes: Long, totalBytes: Long?, approxTotal: Boolean): String? {
+        if (loadedBytes <= 0L && totalBytes == null) return null
+        val loaded = StorageInfo.formatBytes(loadedBytes)
+        if (totalBytes != null && totalBytes > 0L) {
+            val total = StorageInfo.formatBytes(totalBytes)
+            return if (approxTotal) "$loaded von ca. $total" else "$loaded von $total"
+        }
+        return if (loadedBytes > 0L) "$loaded geladen" else null
+    }
+
+    /** Estimated total HLS size from the average segment size so far. */
+    fun hlsTotalBytes(
+        loadedBytes: Long,
+        stepsDone: Int,
+        totalSteps: Int
+    ): Pair<Long, Boolean>? {
+        if (loadedBytes <= 0L || stepsDone <= 0 || totalSteps <= 0) return null
+        if (stepsDone >= totalSteps) return loadedBytes to false
+        return (loadedBytes * totalSteps / stepsDone) to true
+    }
+
+    /** Waiting and running tasks, without paused or failed ones. */
     fun activeTasks(tasks: List<DownloadTask>): List<DownloadTask> =
         tasks.filter {
             it.state is DownloadState.Queued || it.state is DownloadState.Running
@@ -344,10 +396,15 @@ object DownloadLogic {
         .filter { it.request.key !in activeKeys }
         .distinctBy { it.request.key }
         .map { item ->
-            val state = if (item.state is DownloadState.Failed) {
-                item.state
-            } else {
-                DownloadState.Queued
+            val state = when (val saved = item.state) {
+                is DownloadState.Failed -> saved
+                is DownloadState.Paused -> DownloadState.Paused(
+                    percent = saved.percent,
+                    loadedBytes = maxOf(saved.loadedBytes, item.partial.bytes),
+                    totalBytes = saved.totalBytes,
+                    approxTotal = saved.approxTotal
+                )
+                else -> DownloadState.Queued
             }
             DownloadTask(item.request, state, item.sequence, item.partial)
         }

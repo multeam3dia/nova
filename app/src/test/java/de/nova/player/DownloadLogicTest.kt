@@ -245,6 +245,8 @@ class DownloadLogicTest {
         assertEquals("Wird geladen …", DownloadLogic.progressText(DownloadState.Running(null)))
         assertEquals("Wird geladen … 42 %", DownloadLogic.progressText(DownloadState.Running(42)))
         assertEquals("Fehler: Voll", DownloadLogic.progressText(DownloadState.Failed("Voll")))
+        assertEquals("Pausiert", DownloadLogic.progressText(DownloadState.Paused()))
+        assertEquals("Pausiert · 40 %", DownloadLogic.progressText(DownloadState.Paused(percent = 40)))
         assertEquals("Speicher voll.", DownloadLogic.errorMessage(OfflineException("Speicher voll.")))
         val generic = DownloadLogic.errorMessage(IllegalStateException("https://secret.test/x"))
         assertFalse(generic.contains("secret"))
@@ -272,6 +274,43 @@ class DownloadLogicTest {
         assertEquals(DownloadState.Queued, restored[3].state)
         assertEquals(partial, restored[0].partial)
         assertTrue(DownloadLogic.restoredTasks(emptyList(), emptySet()).isEmpty())
+    }
+
+    @Test
+    fun restoredPausedTasksStayPaused() {
+        val requests = (1..2).map { i -> request(key = "p$i", title = "Folge $i") }
+        val partial = DownloadPartial("content://partial/9", bytes = 500, segmentsDone = 2, tag = "t")
+        val saved = listOf(
+            QueuedDownload(
+                requests[0], sequence = 10,
+                state = DownloadState.Paused(percent = 30, loadedBytes = 400, totalBytes = 1000),
+                partial = partial
+            ),
+            QueuedDownload(requests[1], sequence = 20, state = DownloadState.Queued)
+        )
+        val restored = DownloadLogic.restoredTasks(saved, emptySet())
+        val paused = restored[0].state
+        assertTrue(paused is DownloadState.Paused)
+        assertEquals(500L, (paused as DownloadState.Paused).loadedBytes)
+        assertFalse(DownloadLogic.hasActive(listOf(DownloadTask(requests[0], paused))))
+        assertEquals(DownloadState.Queued, restored[1].state)
+    }
+
+    @Test
+    fun sizeTextAndHlsEstimateShowLoadedAndTotal() {
+        assertEquals("500 Bytes von 1000 Bytes", DownloadLogic.sizeText(
+            DownloadState.Running(50, loadedBytes = 500, totalBytes = 1000)
+        ))
+        assertTrue(DownloadLogic.sizeText(
+            DownloadState.Running(null, loadedBytes = 1000, totalBytes = 3000, approxTotal = true)
+        )!!.contains("ca."))
+        assertEquals("500 Bytes geladen", DownloadLogic.sizeText(
+            DownloadState.Running(null, loadedBytes = 500)
+        ))
+        assertNull(DownloadLogic.sizeText(DownloadState.Queued))
+        assertEquals(1500L to true, DownloadLogic.hlsTotalBytes(500, 1, 3))
+        assertEquals(1000L to false, DownloadLogic.hlsTotalBytes(1000, 3, 3))
+        assertNull(DownloadLogic.hlsTotalBytes(0, 0, 3))
     }
 
     @Test
