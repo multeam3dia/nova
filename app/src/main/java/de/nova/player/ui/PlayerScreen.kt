@@ -1,6 +1,7 @@
 package de.nova.player.ui
 
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.graphics.Color as AndroidColor
 import android.util.TypedValue
 import android.view.LayoutInflater
@@ -65,6 +66,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -133,9 +135,6 @@ private data class NowPlaying(
     val number: Int
 )
 
-/** The seconds the user has to stop the next episode. */
-internal const val AUTOPLAY_COUNTDOWN_SECONDS = 10
-
 /** How long the phone skip button stays after a skip segment starts. */
 private const val PHONE_SKIP_VISIBLE_MS = 6_000L
 
@@ -187,9 +186,12 @@ fun PlayerScreen(
     // press, and they stay while the film is paused.
     var chrome by remember { mutableStateOf(true) }
     var paused by remember { mutableStateOf(false) }
-    // The next episode waits here during the countdown. Cancel keeps the end screen.
-    var nextUp by remember { mutableStateOf<NowPlaying?>(null) }
-    var remaining by remember { mutableStateOf(0) }
+    // Lock hides the controls and lets no tap open them on a phone.
+    var controlsLocked by remember(now.url) { mutableStateOf(false) }
+    // The next episode offer shows in the last 30 seconds and stays on the end screen.
+    var nextOfferTarget by remember(now.url) { mutableStateOf<NowPlaying?>(null) }
+    var nextOfferDismissed by remember(now.url) { mutableStateOf(false) }
+    var playbackEnded by remember(now.url) { mutableStateOf(false) }
     var playerFocusRequest by remember { mutableStateOf(0) }
     var playbackStarted by remember(now.url) { mutableStateOf(false) }
     // The local fallback needs no duration and no service. In service mode the
@@ -198,6 +200,7 @@ fun PlayerScreen(
         mutableStateOf<List<SkipStamp>?>(if (skipServicesEnabled) null else emptyList())
     }
     var durationMs by remember(now.url) { mutableStateOf(0L) }
+    var positionMs by remember(now.url) { mutableStateOf(0L) }
     var playerHoster by remember(now.url) { mutableStateOf("") }
     var playerTrack by remember(now.url) { mutableStateOf("") }
     var playerFailures by remember(now.url) { mutableStateOf(emptyList<String>()) }
@@ -270,8 +273,12 @@ fun PlayerScreen(
     val activity = context as? android.app.Activity
     DisposableEffect(activity, isTv) {
         val window = activity?.window
+        val previousOrientation = activity?.requestedOrientation
         window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        if (window != null && !isTv) {
+        if (activity != null && window != null && !isTv) {
+            // The phone player follows the sensor, even when auto-rotate is off
+            // in the system settings. Leaving the player restores the activity.
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
             WindowCompat.setDecorFitsSystemWindows(window, false)
             WindowCompat.getInsetsController(window, window.decorView).apply {
                 systemBarsBehavior =
@@ -285,6 +292,9 @@ fun PlayerScreen(
                 WindowCompat.getInsetsController(window, window.decorView)
                     .show(WindowInsetsCompat.Type.systemBars())
                 WindowCompat.setDecorFitsSystemWindows(window, true)
+            }
+            if (activity != null && !isTv && previousOrientation != null) {
+                activity.requestedOrientation = previousOrientation
             }
         }
     }
@@ -420,24 +430,29 @@ fun PlayerScreen(
         ProgressSink.save(library, entry, force)
     }
 
-    fun startNextEpisode() {
+    fun startNextEpisode(automatic: Boolean = false) {
         if (advancing) return
         advancing = true
         scope.launch {
             try {
                 val current = now
-                val next = followingEpisode(
-                    source, current.url, current.season, current.number
-                )
+                val settings = if (automatic) app.settings.flow.first() else null
+                if (automatic && settings?.autoplayNext != true) {
+                    Diagnose.log("Autoplay", "${titleContext(current)}; Autoplay aus")
+                    return@launch
+                }
+                if (automatic && nextOfferDismissed) return@launch
+                val next = nextEpisode(source, current.url, current.number)
+                    ?: if (!automatic || settings?.autoplayNextSeason == true) {
+                        nextSeasonEpisode(source, current.url, current.season)
+                    } else null
                 if (next != null) {
                     Diagnose.log(
-                        "Skip",
+                        if (automatic) "Autoplay" else "Skip",
                         "${titleContext(current)}; Wechsel zur nächsten Folge: " +
                             "${TitleDiagnose.quoted(next.title)} (S${next.season}/E${next.number})"
                     )
                     now = NowPlaying(next.url, next.title, next.season, next.number)
-                    nextUp = null
-                    remaining = 0
                     chrome = true
                 } else {
                     Diagnose.log(
@@ -635,33 +650,40 @@ fun PlayerScreen(
             val next = nextEpisode(source, now.url, now.number)
             val nextSeason = if (next == null) nextSeasonEpisode(source, now.url, now.season) else null
             hasNextButtonEpisode = next != null || nextSeason != null
-            hasNextEpisode = next != null || (prefs.autoplayNextSeason && nextSeason != null)
+            hasNextEpisode = canAutoContinue(
+                autoplayNext = true,
+                hasSameSeasonNext = next != null,
+                hasNextSeasonNext = nextSeason != null,
+                autoplayNextSeason = prefs.autoplayNextSeason
+            )
+            nextOfferTarget = (next ?: nextSeason)?.let {
+                NowPlaying(it.url, it.title, it.season, it.number)
+            }
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
             Diagnose.record("Autoplay", "${titleContext()}; nächste Folge prüfen", t)
             hasNextButtonEpisode = false
             hasNextEpisode = false
+            nextOfferTarget = null
         }
     }
 
-    val overlayOpen = trackMissing != null || nextUp != null
+    val nextOfferVisible = nextOfferTarget != null &&
+        !advancing &&
+        !controlsLocked &&
+        shouldShowNextEpisodeOffer(
+            durationMs = durationMs,
+            positionMs = positionMs,
+            hasNext = true,
+            dismissed = nextOfferDismissed,
+            ended = playbackEnded
+        )
+    val nextCountdown = if (prefs.autoplayNext && hasNextEpisode) {
+        nextEpisodeCountdownSeconds(durationMs, positionMs, playbackEnded)
+    } else null
+    val overlayOpen = trackMissing != null || nextOfferVisible
     val tvSkipActive = isTv && skipUi.visible && !overlayOpen
-
-    // The next episode starts by itself after the countdown. A cancel clears
-    // nextUp, and the key change stops this effect.
-    LaunchedEffect(nextUp?.url) {
-        val target = nextUp ?: return@LaunchedEffect
-        for (seconds in AUTOPLAY_COUNTDOWN_SECONDS downTo 1) {
-            remaining = seconds
-            delay(1000)
-        }
-        if (nextUp?.url == target.url) {
-            now = NowPlaying(target.url, target.title, target.season, target.number)
-            nextUp = null
-            chrome = true
-        }
-    }
 
     // The remote back key leaves the player.
     BackHandler { onBack() }
@@ -723,7 +745,9 @@ fun PlayerScreen(
                             skipController.onUserInteraction()
                         },
                         onPosition = { position, duration ->
+                            positionMs = position
                             durationMs = duration
+                            if (duration > 0L && position < duration - 1_000L) playbackEnded = false
                             skipUi = skipController.onPosition(position, duration, hasNextEpisode)
                             skipController.consumeAutoAction()?.let { performSkip(it, "automatisch") }
                         },
@@ -749,60 +773,34 @@ fun PlayerScreen(
                         },
                         hasNextEpisode = hasNextButtonEpisode,
                         onNextEpisode = { startNextEpisode() },
+                        locked = controlsLocked,
+                        onLock = {
+                            controlsLocked = true
+                            chrome = false
+                        },
                         skipVisible = tvSkipActive,
                         skipLabel = skipUi.label +
                             (skipUi.countdownSeconds?.let { " ($it)" } ?: ""),
                         onSkip = { performSkip(skipController.onSkipPressed(), "Knopf") },
                         onEnded = { position, duration ->
+                            positionMs = position
+                            durationMs = duration
+                            playbackEnded = true
                             saveProgress(active, position, duration, true)
                             Diagnose.log(
                                 "Player",
                                 "${titleContext(active)}; Wiedergabe beendet, " +
                                     "Position=${position} ms, Dauer=${duration} ms"
                             )
-                            // Autoplay offers the next episode of the same season.
-                            if (!advancing) {
-                                advancing = true
-                                scope.launch {
-                                    var autoplayOn = false
-                                    val next = try {
-                                        val settings = app.settings.flow.first()
-                                        autoplayOn = settings.autoplayNext
-                                        if (settings.autoplayNext) {
-                                            nextEpisode(source, active.url, active.number)
-                                                ?: if (settings.autoplayNextSeason) {
-                                                    nextSeasonEpisode(source, active.url, active.season)
-                                                } else null
-                                        } else null
-                                    } catch (c: kotlinx.coroutines.CancellationException) {
-                                        advancing = false
-                                        throw c
-                                    } catch (t: Throwable) {
-                                        Diagnose.record("Autoplay", titleContext(active), t)
-                                        null
-                                    }
-                                    if (next != null) {
-                                        Diagnose.log(
-                                            "Autoplay",
-                                            "${titleContext(active)}; nächste Folge: " +
-                                                "${TitleDiagnose.quoted(next.title)} " +
-                                                "(S${next.season}/E${next.number}), " +
-                                                "Countdown=${AUTOPLAY_COUNTDOWN_SECONDS} s"
-                                        )
-                                        nextUp = NowPlaying(
-                                            next.url, next.title, next.season, next.number
-                                        )
-                                        remaining = AUTOPLAY_COUNTDOWN_SECONDS
-                                    } else {
-                                        Diagnose.log(
-                                            "Autoplay",
-                                            "${titleContext(active)}; " +
-                                                (if (autoplayOn) "Autoplay an, keine nächste Folge"
-                                                else "Autoplay aus")
-                                        )
-                                    }
-                                    advancing = false
-                                }
+                            // Autoplay starts the next episode now. The offer was
+                            // already visible during the last 30 seconds.
+                            if (!nextOfferDismissed) {
+                                startNextEpisode(automatic = true)
+                            } else {
+                                Diagnose.log(
+                                    "Autoplay",
+                                    "${titleContext(active)}; nächste Folge ausgeblendet"
+                                )
                             }
                         },
                         focusRequest = playerFocusRequest,
@@ -860,20 +858,16 @@ fun PlayerScreen(
             )
         }
 
-        // The countdown for the next episode. It stays above the end screen.
-        val target = nextUp
-        if (target != null) {
+        // The next episode offer. It appears in the last 30 seconds and stays
+        // on the end screen, like in Streamflix.
+        val offered = nextOfferTarget
+        if (nextOfferVisible && offered != null) {
             NextEpisodePanel(
-                title = target.title,
-                seconds = remaining,
-                onStart = {
-                    now = NowPlaying(target.url, target.title, target.season, target.number)
-                    nextUp = null
-                    chrome = true
-                },
+                title = offered.title,
+                seconds = nextCountdown,
+                onStart = { startNextEpisode() },
                 onCancel = {
-                    nextUp = null
-                    remaining = 0
+                    nextOfferDismissed = true
                     // The player had the focus before the panel took it.
                     playerFocusRequest += 1
                 },
@@ -881,10 +875,35 @@ fun PlayerScreen(
             )
         }
 
+        // While locked, only the unlock button is shown.
+        if (!isTv && controlsLocked) {
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 24.dp)
+            ) {
+                IconButton(
+                    onClick = {
+                        controlsLocked = false
+                        chrome = true
+                    }
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_lock_open),
+                        contentDescription = "Steuerung entsperren",
+                        tint = Color.White
+                    )
+                }
+            }
+        }
+
         // Title bar and skip button share one top row, so the button can
         // never be covered by the title on a phone in portrait.
-        val phoneSkipVisible = skipUi.visible && !isTv && (phoneSkipWindow || chrome)
-        if (chrome || phoneSkipVisible) {
+        val phoneSkipVisible = !controlsLocked && !nextOfferVisible && skipUi.visible &&
+            !isTv && (phoneSkipWindow || chrome)
+        if (!controlsLocked && (chrome || phoneSkipVisible)) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -1084,7 +1103,7 @@ private fun PlayerLoading(text: String) {
 @Composable
 private fun NextEpisodePanel(
     title: String,
-    seconds: Int,
+    seconds: Int?,
     onStart: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
@@ -1105,7 +1124,7 @@ private fun NextEpisodePanel(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = "Nächste Folge in $seconds s",
+            text = if (seconds != null) "Nächste Folge in $seconds s" else "Nächste Folge bereit",
             color = Color.White.copy(alpha = 0.8f),
             style = MaterialTheme.typography.labelLarge
         )
@@ -1242,6 +1261,9 @@ private fun VideoSurface(
     /** Shows whether the next-episode button can jump to a following episode. */
     hasNextEpisode: Boolean = false,
     onNextEpisode: () -> Unit = {},
+    /** On a phone, the lock hides the controls and ignores taps. */
+    locked: Boolean = false,
+    onLock: () -> Unit = {},
     /** The skip action shown inside the TV controls. */
     skipVisible: Boolean = false,
     skipLabel: String = "",
@@ -1271,6 +1293,14 @@ private fun VideoSurface(
         quietShow.set(true)
         view.showController()
         view.post { quietShow.set(false) }
+    }
+
+    var wasLocked by remember { mutableStateOf(false) }
+    LaunchedEffect(locked) {
+        if (wasLocked && !locked) {
+            showControlsQuietly()
+        }
+        wasLocked = locked
     }
 
     // After the controls hide, the remote focus returns to the player itself.
@@ -1481,6 +1511,13 @@ private fun VideoSurface(
         update = { view ->
             view.player = player
             view.resizeMode = resize.resizeMode
+            val controllerEnabled = !locked
+            if (view.useController != controllerEnabled) view.useController = controllerEnabled
+            if (locked) view.hideController()
+            view.findViewById<View>(R.id.btn_lock)?.apply {
+                visibility = if (isTv) View.GONE else View.VISIBLE
+                setOnClickListener { if (!locked) onLock() }
+            }
             view.findViewById<ImageButton>(R.id.btn_next_episode)?.apply {
                 isEnabled = hasNextEpisode
                 alpha = if (hasNextEpisode) 1f else 0.35f

@@ -969,6 +969,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.65 (21.12.2026)
+
+- Player: Das Angebot für die nächste Folge erscheint wie bei Streamflix Reborn in den letzten 30 Sekunden vor Schluss und bleibt am Ende sichtbar. Bei Autoplay läuft der Countdown mit und die nächste Folge startet am Ende automatisch; ohne Autoplay oder ohne Freigabe der nächsten Staffel steht „Nächste Folge bereit“ mit „Jetzt starten“ bereit. „Abbrechen“ blendet das Angebot aus und stoppt Autoplay für diese Folge.
+- Smartphone: Der Player folgt automatisch dem Lagesensor für Hoch- und Querformat, auch wenn die System-Auto-Drehung aus ist. Beim Verlassen wird die vorherige Ausrichtung wiederhergestellt.
+- Smartphone: Ein Schloss-Knopf in den Steuerungen sperrt Berührungen und blendet die Steuerungen samt Titel und Skip-Knopf aus. Unten bleibt ein Entsperren-Knopf sichtbar; die Sperre gilt nur für die aktuelle Folge. TV bleibt unverändert.
+
 ## Stand 0.9.64 (21.12.2026)
 
 - Anime-Suche: Kitsu wird beim Zusammenführen von Serienstream- und AniWorld-Treffern nicht mehr vorab gefragt. Zweifelhafte Serienstream-Anime-Titel bleiben in der Suche wie bisher stehen; die Suche wird nicht durch Kitsu-Aufrufe belastet.
