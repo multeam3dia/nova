@@ -1,9 +1,10 @@
 package de.nova.player.data
 
 /**
- * Reads HLS playlists for offline downloads. Only plain VOD streams are
- * supported: no encryption and no separate audio tracks. A test can check the
- * parser without a network.
+ * Reads HLS playlists for offline downloads. VOD streams with clear segments
+ * or AES-128 encryption are supported. Separate audio tracks and other
+ * encryption methods are marked so the downloader can reject them safely.
+ * A test can check the parser without a network.
  */
 object HlsPlaylist {
 
@@ -20,13 +21,18 @@ object HlsPlaylist {
         val separateAudio: Boolean
     )
 
+    data class MediaKey(val uri: String, val iv: ByteArray? = null)
+
     data class Media(
         val segments: List<String>,
         val initUrl: String?,
         val encrypted: Boolean,
         val fmp4: Boolean,
         val complete: Boolean,
-        val byteRange: Boolean
+        val byteRange: Boolean,
+        val keys: List<MediaKey?> = emptyList(),
+        val mediaSequence: Long = 0L,
+        val unsupportedEncryption: Boolean = false
     )
 
     sealed interface Parsed {
@@ -54,6 +60,13 @@ object HlsPlaylist {
     /** The variant with the most pixels, then the highest bandwidth. */
     fun bestVariant(master: Master): Variant? =
         master.variants.maxWithOrNull(
+            compareBy<Variant> { it.width.toLong() * it.height.toLong() }
+                .thenBy { it.bandwidth }
+        )
+
+    /** The best variant that already contains audio, or null when all are separate. */
+    fun bestMuxedVariant(master: Master): Variant? =
+        master.variants.filter { !it.separateAudio }.maxWithOrNull(
             compareBy<Variant> { it.width.toLong() * it.height.toLong() }
                 .thenBy { it.bandwidth }
         )
@@ -92,18 +105,46 @@ object HlsPlaylist {
 
     private fun parseMedia(lines: List<String>, baseUrl: String): Media {
         val segments = ArrayList<String>()
+        val keys = ArrayList<MediaKey?>()
         var initUrl: String? = null
         var encrypted = false
+        var unsupportedEncryption = false
         var complete = false
         var byteRange = false
+        var mediaSequence = 0L
+        var currentKey: MediaKey? = null
         for (line in lines) {
             when {
+                line.startsWith("#EXT-X-MEDIA-SEQUENCE:") -> {
+                    mediaSequence = line.substringAfter(':').trim().toLongOrNull() ?: 0L
+                }
                 line.startsWith("#EXT-X-BYTERANGE:") -> byteRange = true
                 line.startsWith("#EXT-X-KEY:") -> {
-                    val method = Regex("""METHOD=([^,\s]+)""").find(line)
-                        ?.groupValues?.get(1)?.trim('"')?.uppercase()
-                    if (method != null && method != "NONE" && method != "IDENTITY") {
-                        encrypted = true
+                    val method = attribute(line, "METHOD")?.trim()?.uppercase()
+                    when (method) {
+                        null, "NONE" -> currentKey = null
+                        "AES-128" -> {
+                            val uri = attribute(line, "URI")?.let { resolve(baseUrl, it) }
+                            val format = attribute(line, "KEYFORMAT")?.trim()
+                            val ivValue = attribute(line, "IV")?.trim()
+                            val iv = parseIv(ivValue)
+                            val identity = format == null || format.equals("identity", ignoreCase = true)
+                            if (uri.isNullOrBlank() || !identity ||
+                                (ivValue != null && iv == null)
+                            ) {
+                                encrypted = true
+                                unsupportedEncryption = true
+                                currentKey = null
+                            } else {
+                                encrypted = true
+                                currentKey = MediaKey(uri, iv)
+                            }
+                        }
+                        else -> {
+                            encrypted = true
+                            unsupportedEncryption = true
+                            currentKey = null
+                        }
                     }
                 }
                 line.startsWith("#EXT-X-MAP:") -> {
@@ -114,7 +155,10 @@ object HlsPlaylist {
                 line.startsWith("#EXT-X-PLAYLIST-TYPE:") &&
                     line.contains("VOD", ignoreCase = true) -> complete = true
                 line.startsWith("#") -> Unit
-                else -> resolve(baseUrl, line)?.let { segments.add(it) }
+                else -> resolve(baseUrl, line)?.let { url ->
+                    segments.add(url)
+                    keys.add(currentKey)
+                }
             }
         }
         val withoutQuery = segments.map { it.substringBefore('?').lowercase() }
@@ -122,14 +166,27 @@ object HlsPlaylist {
             it.endsWith(".m4s") || it.endsWith(".mp4") || it.endsWith(".m4v") ||
                 it.endsWith(".m4a") || it.endsWith(".cmfv")
         }
+        if (fmp4 && keys.any { it != null }) unsupportedEncryption = true
         return Media(
             segments = segments,
             initUrl = initUrl,
             encrypted = encrypted,
             fmp4 = fmp4,
             complete = complete,
-            byteRange = byteRange
+            byteRange = byteRange,
+            keys = keys,
+            mediaSequence = mediaSequence,
+            unsupportedEncryption = unsupportedEncryption
         )
+    }
+
+    private fun parseIv(value: String?): ByteArray? {
+        if (value == null) return null
+        val raw = value.removePrefix("0x").removePrefix("0X")
+        if (raw.length != 32 || raw.any { it.digitToIntOrNull(16) == null }) return null
+        return ByteArray(16) { index ->
+            raw.substring(index * 2, index * 2 + 2).toInt(16).toByte()
+        }
     }
 
     private fun attribute(line: String, name: String): String? {

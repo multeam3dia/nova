@@ -322,6 +322,14 @@ object DownloadLogic {
         is DownloadState.Failed -> "Fehler: ${state.message}"
     }
 
+    /** Waiting and running tasks, without failed ones. */
+    fun activeTasks(tasks: List<DownloadTask>): List<DownloadTask> =
+        tasks.filter {
+            it.state is DownloadState.Queued || it.state is DownloadState.Running
+        }
+
+    fun hasActive(tasks: List<DownloadTask>): Boolean = activeTasks(tasks).isNotEmpty()
+
     /**
      * Tasks that were waiting or running before the app closed. Running tasks
      * start again, failed ones stay failed until the user removes or retries
@@ -395,6 +403,28 @@ object DownloadLogic {
         val match = Regex("""bytes\s+(\d+)-\d+/(\d+|\*)""", RegexOption.IGNORE_CASE)
             .find(value) ?: return null
         return match.groupValues[1].toLongOrNull()
+    }
+
+    /** Default HLS AES-128 IV: the media sequence number as a big-endian 128-bit value. */
+    fun sequenceIv(sequence: Long): ByteArray {
+        val iv = ByteArray(16)
+        var value = sequence
+        for (index in 15 downTo 8) {
+            iv[index] = (value and 0xFFL).toByte()
+            value = value ushr 8
+        }
+        return iv
+    }
+
+    /** Decrypts one fully AES-128-CBC encrypted HLS segment. */
+    fun decryptAes128(data: ByteArray, key: ByteArray, iv: ByteArray): ByteArray {
+        val cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(
+            javax.crypto.Cipher.DECRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(key, "AES"),
+            javax.crypto.spec.IvParameterSpec(iv)
+        )
+        return cipher.doFinal(data)
     }
 
     fun errorMessage(t: Throwable): String =

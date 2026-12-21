@@ -180,11 +180,30 @@ fun DetailScreen(
         if (granted) action?.invoke()
         else markNote = "Speicherberechtigung fehlt."
     }
+    var pendingAfterNotification by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val notificationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        val action = pendingAfterNotification
+        pendingAfterNotification = null
+        action?.invoke()
+    }
     fun startDownload(action: () -> Unit) {
+        fun begin() {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                pendingAfterNotification = action
+                notificationLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                action()
+            }
+        }
         if (PublicStorage.hasPermission(context)) {
-            action()
+            begin()
         } else {
-            pendingPermission = action
+            pendingPermission = { begin() }
             permissionLauncher.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
     }
@@ -842,35 +861,58 @@ private fun Header(
                 }
                 if (d.single) {
                     val shape = RoundedCornerShape(24.dp)
-                    Row(modifier = Modifier.padding(top = 8.dp)) {
-                        val active = downloadTask?.state is DownloadState.Running ||
-                            downloadTask?.state is DownloadState.Queued
-                        // One button only, so the remote keeps the focus while the
-                        // state changes from "Herunterladen" to progress to "Offline abspielen".
-                        FilledTonalButton(
-                            onClick = {
-                                when {
-                                    downloadEntry != null -> onPlayOffline(downloadEntry)
-                                    active -> Unit
-                                    else -> onDownload()
-                                }
-                            },
-                            modifier = Modifier.focusRing(shape)
-                        ) {
-                            Icon(
-                                if (downloadEntry != null) Icons.Default.PlayArrow
-                                else Icons.Default.Download,
-                                contentDescription = null
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                when {
-                                    downloadEntry != null -> "Offline abspielen"
-                                    downloadTask != null ->
-                                        DownloadLogic.progressText(downloadTask.state)
-                                    else -> "Herunterladen"
-                                }
-                            )
+                    Column(modifier = Modifier.padding(top = 8.dp)) {
+                        Row {
+                            val active = downloadTask?.state is DownloadState.Running ||
+                                downloadTask?.state is DownloadState.Queued
+                            // One button only, so the remote keeps the focus while the
+                            // state changes from "Herunterladen" to progress to "Offline abspielen".
+                            FilledTonalButton(
+                                onClick = {
+                                    when {
+                                        downloadEntry != null -> onPlayOffline(downloadEntry)
+                                        active -> Unit
+                                        else -> onDownload()
+                                    }
+                                },
+                                modifier = Modifier.focusRing(shape)
+                            ) {
+                                Icon(
+                                    if (downloadEntry != null) Icons.Default.PlayArrow
+                                    else Icons.Default.Download,
+                                    contentDescription = null
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    when {
+                                        downloadEntry != null -> "Offline abspielen"
+                                        downloadTask != null ->
+                                            DownloadLogic.progressText(downloadTask.state)
+                                        else -> "Herunterladen"
+                                    }
+                                )
+                            }
+                        }
+                        val downloadState = downloadTask?.state
+                        if (downloadState is DownloadState.Running) {
+                            if (downloadState.percent != null) {
+                                LinearProgressIndicator(
+                                    progress = { downloadState.percent / 100f },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp)
+                                        .height(4.dp),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp)
+                                        .height(4.dp),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
                 }
@@ -1088,6 +1130,39 @@ private fun EpisodeRow(
                     },
                     modifier = Modifier.size(28.dp)
                 )
+            }
+        }
+        val downloadState = downloadTask?.state
+        if (downloadState != null) {
+            val downloadFailed = downloadState is DownloadState.Failed
+            Text(
+                text = DownloadLogic.progressText(downloadState),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (downloadFailed) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.primary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp)
+            )
+            if (downloadState is DownloadState.Running) {
+                if (downloadState.percent != null) {
+                    LinearProgressIndicator(
+                        progress = { downloadState.percent / 100f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, top = 4.dp)
+                            .height(4.dp),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, top = 4.dp)
+                            .height(4.dp),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
         if (progress != null) {

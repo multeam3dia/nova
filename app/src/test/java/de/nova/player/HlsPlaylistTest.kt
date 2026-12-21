@@ -51,6 +51,27 @@ class HlsPlaylistTest {
         val master = (HlsPlaylist.parse(text, "https://h.test/master.m3u8") as HlsPlaylist.Parsed.MasterList).master
         assertTrue(master.separateAudio)
         assertTrue(master.variants.single().separateAudio)
+        assertNull(HlsPlaylist.bestMuxedVariant(master))
+    }
+
+    @Test
+    fun bestMuxedVariantSkipsSeparateAudioVariants() {
+        val text = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Deutsch"
+            #EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1920x1080,AUDIO="aud"
+            high-audio.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720
+            muxed-720.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=640x360
+            muxed-360.m3u8
+        """.trimIndent()
+        val master = (HlsPlaylist.parse(text, "https://h.test/master.m3u8")
+            as HlsPlaylist.Parsed.MasterList).master
+        assertEquals(
+            "https://h.test/muxed-720.m3u8",
+            HlsPlaylist.bestMuxedVariant(master)?.url
+        )
     }
 
     @Test
@@ -115,6 +136,8 @@ class HlsPlaylistTest {
         val enc = (HlsPlaylist.parse(encrypted, "https://h.test/a.m3u8")
             as HlsPlaylist.Parsed.MediaList).media
         assertTrue(enc.encrypted)
+        assertFalse(enc.unsupportedEncryption)
+        assertEquals("https://h.test/key.bin", enc.keys.single()?.uri)
 
         val clear = """
             #EXTM3U
@@ -147,6 +170,38 @@ class HlsPlaylistTest {
         val liveMedia = (HlsPlaylist.parse(live, "https://h.test/a.m3u8")
             as HlsPlaylist.Parsed.MediaList).media
         assertFalse(liveMedia.complete)
+    }
+
+    @Test
+    fun supportsAes128WithExplicitIvAndRejectsSampleAes() {
+        val aes = """
+            #EXTM3U
+            #EXT-X-MEDIA-SEQUENCE:7
+            #EXT-X-KEY:METHOD=AES-128,URI="key.bin",IV=0x000102030405060708090A0B0C0D0E0F
+            #EXTINF:10.0,
+            seg-1.ts
+            #EXT-X-ENDLIST
+        """.trimIndent()
+        val media = (HlsPlaylist.parse(aes, "https://h.test/a.m3u8")
+            as HlsPlaylist.Parsed.MediaList).media
+        assertTrue(media.encrypted)
+        assertFalse(media.unsupportedEncryption)
+        assertEquals(7L, media.mediaSequence)
+        assertEquals("https://h.test/key.bin", media.keys.single()?.uri)
+        assertEquals(0, media.keys.single()?.iv?.get(0)?.toInt())
+        assertEquals(15, media.keys.single()?.iv?.get(15)?.toInt())
+
+        val sample = """
+            #EXTM3U
+            #EXT-X-KEY:METHOD=SAMPLE-AES,URI="key.bin"
+            #EXTINF:10.0,
+            seg-1.ts
+            #EXT-X-ENDLIST
+        """.trimIndent()
+        val sampleMedia = (HlsPlaylist.parse(sample, "https://h.test/a.m3u8")
+            as HlsPlaylist.Parsed.MediaList).media
+        assertTrue(sampleMedia.encrypted)
+        assertTrue(sampleMedia.unsupportedEncryption)
     }
 
     @Test

@@ -10,6 +10,7 @@ import de.nova.player.data.DownloadLogic
 import de.nova.player.data.DownloadPartial
 import de.nova.player.data.DownloadRequest
 import de.nova.player.data.DownloadState
+import de.nova.player.data.DownloadTask
 import de.nova.player.data.OfflineException
 import de.nova.player.data.OfflineRow
 import de.nova.player.data.QueuedDownload
@@ -274,6 +275,21 @@ class DownloadLogicTest {
     }
 
     @Test
+    fun activeTasksSkipFailedAndFinishedEntries() {
+        val requests = (1..4).map { i -> request(key = "a$i", title = "Folge $i") }
+        val tasks = listOf(
+            DownloadTask(requests[0], DownloadState.Queued),
+            DownloadTask(requests[1], DownloadState.Running(25)),
+            DownloadTask(requests[2], DownloadState.Failed("Voll")),
+            DownloadTask(requests[3], DownloadState.Running(null))
+        )
+        assertEquals(listOf("a1", "a2", "a4"), DownloadLogic.activeTasks(tasks).map { it.request.key })
+        assertTrue(DownloadLogic.hasActive(tasks))
+        assertFalse(DownloadLogic.hasActive(tasks.filter { it.state is DownloadState.Failed }))
+        assertTrue(DownloadLogic.activeTasks(emptyList()).isEmpty())
+    }
+
+    @Test
     fun resumeHelpersOnlyAcceptMatchingPartial() {
         val partial = DownloadPartial("content://partial/1", bytes = 100, segmentsDone = 2, tag = "t")
         assertEquals(DownloadLogic.HlsResume(2), DownloadLogic.hlsResume(partial, "t", 5, 100))
@@ -303,6 +319,26 @@ class DownloadLogicTest {
         assertEquals(
             "https://example.test/film.mp4|mp4|video/mp4",
             DownloadLogic.progressiveTag("https://example.test/film.mp4?t=2", "mp4", "video/mp4")
+        )
+    }
+
+    @Test
+    fun decryptsAes128SegmentAndDerivesSequenceIv() {
+        val iv = DownloadLogic.sequenceIv(257)
+        assertEquals(1, iv[14].toInt())
+        assertEquals(1, iv[15].toInt())
+        assertEquals(0, iv[0].toInt())
+        val plain = "Ein verschlüsselter HLS-Abschnitt".toByteArray()
+        val cipher = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(
+            javax.crypto.Cipher.ENCRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(ByteArray(16) { it.toByte() }, "AES"),
+            javax.crypto.spec.IvParameterSpec(iv)
+        )
+        val encrypted = cipher.doFinal(plain)
+        org.junit.Assert.assertArrayEquals(
+            plain,
+            DownloadLogic.decryptAes128(encrypted, ByteArray(16) { it.toByte() }, iv)
         )
     }
 }

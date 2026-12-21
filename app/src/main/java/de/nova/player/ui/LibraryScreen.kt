@@ -114,7 +114,8 @@ fun LibraryScreen(
                     "Favoritenliste",
                     if (newRows.isNotEmpty()) "Neue Folgen (${newRows.size})"
                     else "Neue Folgen",
-                    if (savedDownloads.isNotEmpty()) "Offline (${savedDownloads.size})"
+                    if (savedDownloads.isNotEmpty() || downloadTasks.isNotEmpty())
+                        "Offline (${savedDownloads.size + downloadTasks.size})"
                     else "Offline"
                 ),
                 selected = tab,

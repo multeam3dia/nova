@@ -969,6 +969,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.77 (21.12.2026)
+
+- Downloads im Hintergrund: Ein Vordergrund-Dienst mit Fortschrittsbenachrichtigung hält laufende Downloads am Leben, wenn die App im Hintergrund ist. Auch bei ausgeschaltetem Bildschirm läuft der Download weiter. Wird der App-Prozess trotzdem beendet, bleiben die Aufgaben gespeichert und laufen beim nächsten Start weiter.
+- Fortschritt überall sichtbar: Auf der Detailseite stehen bei Folgen und Filmen Prozentzahl, Balken und Fehlermeldungen direkt an der Zeile bzw. am Knopf. Der Reiter „Offline“ zeigt weiterhin alle Downloads, und die Benachrichtigung zeigt den Fortschritt außerhalb der App. Ab Android 13 fragt Nova beim ersten Download nach der Benachrichtigungs-Erlaubnis.
+- Mehr Serien-Streams: AES-128-verschlüsselte HLS-Abschnitte werden entschlüsselt. Master-Listen mit getrenntem Ton nutzen eine Variante mit enthaltenem Ton, wenn es eine gibt. Streams mit getrenntem Ton ohne solche Variante oder mit anderem Schutz werden mit sichtbarer Fehlermeldung abgelehnt.
+- Der Offline-Zähler im Reiter „Meine Liste“ zählt jetzt auch wartende, laufende und fehlgeschlagene Downloads mit.
+
 ## Stand 0.9.76 (21.12.2026)
 
 - Downloads fortsetzen: Unfertige Serien-Downloads setzen nach einem Absturz auch dann fort, wenn ein Abschnitt schon geschrieben, aber noch nicht gespeichert war. Die unfertige Datei in `Movies/Nova` wird dabei auf den zuletzt gespeicherten Stand gekürzt und ab dem letzten gesicherten Abschnitt weitergeladen, statt komplett von vorn zu beginnen. Kürzt der Speicher die Datei nicht, startet der Download sicher neu.

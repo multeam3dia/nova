@@ -10,6 +10,7 @@ import de.nova.player.data.db.DownloadQueueEntity
 import de.nova.player.data.db.NovaDatabase
 import de.nova.player.player.PlaybackChoice
 import de.nova.player.source.Sources
+import de.nova.player.work.DownloadService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -101,6 +102,7 @@ class OfflineDownloads(
                 cancelledBeforeReady.clear()
                 ready = true
             }
+            if (DownloadLogic.hasActive(_tasks.value)) ensureDownloadService()
             ensureWorker()
         }
         // Files deleted outside Nova leave the Offline list.
@@ -145,7 +147,10 @@ class OfflineDownloads(
                 }
                 added = true
             }
-            if (added) ensureWorker()
+            if (added) {
+                ensureDownloadService()
+                ensureWorker()
+            }
         }
     }
 
@@ -201,6 +206,7 @@ class OfflineDownloads(
         synchronized(queueLock) {
             if (!ready || worker?.isActive == true) return
             worker = scope.launch {
+                ensureDownloadService()
                 while (true) {
                     val nextTask = synchronized(queueLock) { queue.removeFirstOrNull() } ?: break
                     val next = nextTask.request
@@ -470,11 +476,14 @@ class OfflineDownloads(
         while (media == null && depth < 3) {
             when (val parsed = HlsPlaylist.parse(currentText, currentUrl)) {
                 is HlsPlaylist.Parsed.MasterList -> {
-                    if (parsed.master.separateAudio) {
-                        throw OfflineException("Dieser Stream lässt sich nicht speichern.")
-                    }
-                    val best = HlsPlaylist.bestVariant(parsed.master)
-                        ?: throw OfflineException("Kein Stream gefunden.")
+                    val best = if (parsed.master.separateAudio) {
+                        HlsPlaylist.bestMuxedVariant(parsed.master)
+                            ?: throw OfflineException(
+                                "Dieser Stream hat getrennten Ton und lässt sich nicht speichern."
+                            )
+                    } else {
+                        HlsPlaylist.bestVariant(parsed.master)
+                    } ?: throw OfflineException("Kein Stream gefunden.")
                     val fetched = fetchText(best.url, headers)
                     currentUrl = fetched.first
                     currentText = fetched.second
@@ -485,13 +494,26 @@ class OfflineDownloads(
             }
         }
         val list = media ?: throw OfflineException("Kein Stream gefunden.")
-        if (list.encrypted) throw OfflineException("Die Datei ist geschützt und nicht speicherbar.")
+        if (list.unsupportedEncryption) {
+            throw OfflineException("Die Datei ist geschützt und nicht speicherbar.")
+        }
+        if (list.encrypted && list.keys.size != list.segments.size) {
+            throw OfflineException("Die Datei ist geschützt und nicht speicherbar.")
+        }
         if (list.byteRange) throw OfflineException("Dieser Stream lässt sich nicht speichern.")
         if (!list.complete) throw OfflineException("Die Wiedergabeliste ist unvollständig.")
         if (list.segments.isEmpty()) throw OfflineException("Kein Stream gefunden.")
         val items = buildList {
-            list.initUrl?.let { add(it) }
-            addAll(list.segments)
+            list.initUrl?.let { add(HlsItem(it, null, 0L)) }
+            list.segments.forEachIndexed { index, url ->
+                add(
+                    HlsItem(
+                        url,
+                        list.keys.getOrNull(index),
+                        list.mediaSequence + index
+                    )
+                )
+            }
         }
         val total = items.size
         val tag = DownloadLogic.hlsTag(
@@ -558,9 +580,31 @@ class OfflineDownloads(
         }
         try {
             if (total > 0) onProgress(done * 100 / total)
+            val keyCache = HashMap<String, ByteArray>()
             for (index in done until items.size) {
                 currentCoroutineContext().ensureActive()
-                output.write(fetchBytes(items[index], headers))
+                val item = items[index]
+                var data = fetchBytes(item.url, headers)
+                val keyInfo = item.key
+                if (keyInfo != null) {
+                    val keyBytes = keyCache.getOrPut(keyInfo.uri) {
+                        fetchBytes(keyInfo.uri, headers)
+                    }
+                    if (keyBytes.size != 16) {
+                        throw OfflineException("Die Datei ist geschützt und nicht speicherbar.")
+                    }
+                    val iv = keyInfo.iv ?: DownloadLogic.sequenceIv(item.sequence)
+                    data = try {
+                        DownloadLogic.decryptAes128(data, keyBytes, iv)
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (_: Throwable) {
+                        throw OfflineException(
+                            "Der geschützte Abschnitt konnte nicht entschlüsselt werden."
+                        )
+                    }
+                }
+                output.write(data)
                 output.flush()
                 done = index + 1
                 onPartial(DownloadPartial(output.partialUri, output.bytesWritten, done, tag))
@@ -577,6 +621,12 @@ class OfflineDownloads(
             throw t
         }
     }
+
+    private data class HlsItem(
+        val url: String,
+        val key: HlsPlaylist.MediaKey?,
+        val sequence: Long
+    )
 
     private class RangeUnusable : Exception()
 
@@ -830,6 +880,15 @@ class OfflineDownloads(
     /** Queues one save operation; the single consumer keeps their order. */
     private fun persist(op: suspend () -> Unit) {
         persistOps.trySend(op)
+    }
+
+    /** Starts the foreground service when waiting or running tasks exist. */
+    fun ensureService() {
+        if (DownloadLogic.hasActive(_tasks.value)) ensureDownloadService()
+    }
+
+    private fun ensureDownloadService() {
+        runCatching { DownloadService.start(context) }
     }
 
     private fun DownloadRequest.toEntry(published: PublicStorage.Published, now: Long) = DownloadEntry(
