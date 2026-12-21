@@ -971,7 +971,7 @@ Umschalten des Layouts an.
 
 ## Stand 0.9.68 (21.12.2026)
 
-- Player: Bei einem Wiedergabefehler versucht Nova automatisch weiterzuspielen: zuerst wird derselbe Stream an der letzten Position neu geladen, danach der nächste Anbieter derselben Spur probiert. Jeder Versuch, sein Ergebnis und der Grund stehen im Protokoll; die Position wird vorher gespeichert.
+- Player: Bei einem Wiedergabefehler versucht Nova automatisch weiterzuspielen: zuerst wird derselbe Stream an der letzten Position neu geladen, danach werden die übrigen Anbieter der Reihe nach probiert (die gewählte Spur zuerst). Jeder Versuch, sein Ergebnis und der Grund stehen im Protokoll; die Position wird vorher gespeichert.
 - Player: Sind alle Anbieter erfolglos, erscheint die Fehlermeldung mit „Andere Quelle versuchen“.
 
 ## Stand 0.9.67 (21.12.2026)
