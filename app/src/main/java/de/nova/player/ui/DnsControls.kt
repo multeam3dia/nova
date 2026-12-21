@@ -20,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.nova.player.core.DnsProviders
-import de.nova.player.core.DnsResolver
 import de.nova.player.core.DnsTestResult
 import de.nova.player.source.SourceDomains
 import kotlinx.coroutines.launch
@@ -62,7 +61,7 @@ fun DnsControls(
         note = "DNS wird getestet …"
         val run = ++testRun
         scope.launch {
-            val result = DnsResolver.test(selectedId, SourceDomains.dnsTestHosts())
+            val result = SourceDomains.testDns(selectedId)
             if (run != testRun) return@launch
             note = dnsTestNote(result)
             testing = false
@@ -119,7 +118,7 @@ fun DnsControls(
 }
 
 private fun dnsTestNote(result: DnsTestResult): String = when {
-    result.allAnswered -> "DNS antwortet für alle Quellen."
-    result.answered > 0 -> "DNS antwortet nur für ${result.answered} von ${result.total} Quellen."
-    else -> "Keine Antwort. Bitte einen anderen Server wählen oder die Verbindung prüfen."
+    result.allUsable -> "DNS liefert für alle Quellen eine brauchbare Antwort."
+    result.usable > 0 -> "DNS liefert nur für ${result.usable} von ${result.total} Quellen eine brauchbare Antwort."
+    else -> "DNS liefert keine brauchbare Antwort. Bitte einen anderen Server wählen oder die Verbindung prüfen."
 }

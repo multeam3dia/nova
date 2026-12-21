@@ -1,6 +1,8 @@
 package de.nova.player.source
 
 import de.nova.player.core.DnsIssue
+import de.nova.player.core.DnsResolver
+import de.nova.player.core.DnsTestResult
 import de.nova.player.core.Errors
 import de.nova.player.core.HttpError
 import de.nova.player.core.Net
@@ -19,6 +21,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import java.net.InetAddress
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -96,6 +99,12 @@ object SourceDomains {
     private const val FALLBACK_TIMEOUT_SECONDS = 8L
     private const val INFO_TIMEOUT_SECONDS = 8L
     private const val SCRIPT_TIMEOUT_SECONDS = 8L
+    private const val DNS_TEST_TIMEOUT_SECONDS = 8L
+
+    private data class DnsTestTarget(val id: SourceId, val host: String, val url: String)
+
+    /** Test seam: returns final URL and page for a pinned DNS answer. */
+    internal var dnsFetch: (suspend (String, String, List<InetAddress>) -> Pair<String, String>)? = null
 
     private data class CandidateHit<T>(val origin: String, val value: T)
 
@@ -138,14 +147,58 @@ object SourceDomains {
     fun base(id: SourceId): String = active[id] ?: site(id).defaultBase
 
     /** Hostnames of the active catalog bases for the DNS test, never raw IPs. */
-    fun dnsTestHosts(): List<String> = SourceId.entries.mapNotNull { id ->
-        val current = hostOf(base(id))
-        if (current != null && !ipv4.matches(current)) {
-            current
+    fun dnsTestHosts(): List<String> = dnsTestTargets().map { it.host }
+
+    private fun dnsTestTargets(): List<DnsTestTarget> = SourceId.entries.mapNotNull { id ->
+        val currentBase = base(id)
+        val currentHost = hostOf(currentBase)
+        if (currentHost != null && !ipv4.matches(currentHost)) {
+            DnsTestTarget(id, currentHost, originOf(currentBase) ?: site(id).defaultBase)
         } else {
-            hostOf(site(id).defaultBase)
+            val fallback = site(id).defaultBase
+            val fallbackHost = hostOf(fallback) ?: return@mapNotNull null
+            DnsTestTarget(id, fallbackHost, fallback)
         }
-    }.distinct()
+    }.distinctBy { it.host }
+
+    /**
+     * Tests the chosen provider for all sources. A source counts only when its
+     * name resolves to a public address and that address serves a real source
+     * page, so blocked or fake addresses do not count as success.
+     */
+    suspend fun testDns(providerId: String): DnsTestResult {
+        val targets = dnsTestTargets()
+        return DnsResolver.test(providerId, targets.map { it.host }) { host, addresses ->
+            val target = targets.firstOrNull { it.host == host }
+            target != null && dnsAnswerUsable(target, addresses)
+        }
+    }
+
+    private suspend fun dnsAnswerUsable(
+        target: DnsTestTarget,
+        addresses: List<InetAddress>
+    ): Boolean {
+        val fetch = dnsFetch ?: { url, host, resolved ->
+            Net.followPinned(url, host, resolved, DNS_TEST_TIMEOUT_SECONDS)
+        }
+        val (finalUrl, body) = try {
+            fetch(target.url, target.host, addresses)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            return false
+        }
+        val finalHost = hostOf(finalUrl) ?: return false
+        return belongs(target.id, finalHost) && !looksBrokenPage(body) &&
+            looksValidDnsPage(target.id, body)
+    }
+
+    /** A real source page needs a catalog path, not only the source name. */
+    private fun looksValidDnsPage(id: SourceId, body: String): Boolean {
+        if (!looksValid(id, body)) return false
+        val lower = body.lowercase(Locale.ROOT)
+        return site(id).markers.filter { it.startsWith("/") }.any { lower.contains(it) }
+    }
 
     /** Path and query of a catalog URL, independent of the host it uses. */
     fun path(url: String): String {
@@ -645,5 +698,6 @@ object SourceDomains {
         discoveryAttemptAt.clear()
         discoveryLocks.clear()
         onTrace = null
+        dnsFetch = null
     }
 }

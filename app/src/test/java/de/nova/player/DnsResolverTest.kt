@@ -6,6 +6,8 @@ import de.nova.player.core.DnsProviders
 import de.nova.player.core.DnsResolver
 import de.nova.player.core.DnsTestResult
 import de.nova.player.core.Net
+import de.nova.player.core.isPublicAddress
+import kotlinx.coroutines.runBlocking
 import okhttp3.Dns
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -93,11 +95,58 @@ class DnsResolverTest {
     }
 
     @Test
-    fun dnsCheckResultCountsAnsweredHosts() {
-        assertFalse(DnsTestResult(0, 3).allAnswered)
-        assertFalse(DnsTestResult(2, 3).allAnswered)
-        assertFalse(DnsTestResult(0, 0).allAnswered)
-        assertTrue(DnsTestResult(3, 3).allAnswered)
+    fun dnsCheckResultCountsUsableHosts() {
+        assertFalse(DnsTestResult(0, 3).allUsable)
+        assertFalse(DnsTestResult(2, 3).allUsable)
+        assertFalse(DnsTestResult(0, 0).allUsable)
+        assertTrue(DnsTestResult(3, 3).allUsable)
+    }
+
+    private fun ip(vararg bytes: Int): InetAddress =
+        InetAddress.getByAddress(ByteArray(bytes.size) { bytes[it].toByte() })
+
+    @Test
+    fun publicAddressCheckRejectsSinkholesAndKeepsRealAddresses() {
+        assertFalse(isPublicAddress(ip(0, 0, 0, 0)))
+        assertFalse(isPublicAddress(ip(127, 0, 0, 1)))
+        assertFalse(isPublicAddress(ip(10, 0, 0, 1)))
+        assertFalse(isPublicAddress(ip(172, 16, 0, 1)))
+        assertFalse(isPublicAddress(ip(192, 168, 1, 1)))
+        assertFalse(isPublicAddress(ip(100, 64, 0, 1)))
+        assertFalse(isPublicAddress(ip(169, 254, 1, 1)))
+        assertFalse(isPublicAddress(ip(224, 0, 0, 1)))
+        assertFalse(isPublicAddress(ip(255, 255, 255, 255)))
+        assertFalse(isPublicAddress(ip(0xfc, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)))
+        assertFalse(isPublicAddress(ip(0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)))
+        assertFalse(isPublicAddress(ip(0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)))
+        assertTrue(isPublicAddress(ip(93, 184, 216, 34)))
+        assertTrue(isPublicAddress(ip(0x26, 0x06, 0x28, 0x00, 0, 0x22, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)))
+    }
+
+    @Test
+    fun dnsTestSkipsPageCheckForSinkholeAddress() = runBlocking {
+        DnsResolver.testLookupOverride = { _, _ -> listOf(ip(0, 0, 0, 0)) }
+        var checked = false
+        val result = DnsResolver.test("system", listOf("a.example", "b.example")) { _, _ ->
+            checked = true
+            true
+        }
+        assertEquals(0, result.usable)
+        assertFalse(checked)
+        assertFalse(result.allUsable)
+    }
+
+    @Test
+    fun dnsTestCountsOnlyVerifiedHosts() = runBlocking {
+        DnsResolver.testLookupOverride = { _, host ->
+            if (host == "good.example") listOf(ip(93, 184, 216, 34)) else listOf(ip(93, 184, 216, 35))
+        }
+        val result = DnsResolver.test("system", listOf("good.example", "fake.example")) { host, _ ->
+            host == "good.example"
+        }
+        assertEquals(1, result.usable)
+        assertEquals(2, result.total)
+        assertFalse(result.allUsable)
     }
 
     @Test

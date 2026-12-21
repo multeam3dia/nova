@@ -1,6 +1,7 @@
 package de.nova.player
 
 import de.nova.player.core.DnsIssue
+import de.nova.player.core.DnsResolver
 import de.nova.player.core.Net
 import de.nova.player.core.SourceId
 import de.nova.player.source.AniworldSource
@@ -15,6 +16,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -23,6 +25,7 @@ class SourceDomainsTest {
     @Before
     fun setUp() {
         SourceDomains.resetForTests()
+        DnsResolver.resetForTests()
         DnsIssue.resetForTests()
         Net.transport = null
         Net.followTransport = null
@@ -31,6 +34,7 @@ class SourceDomainsTest {
     @After
     fun tearDown() {
         SourceDomains.resetForTests()
+        DnsResolver.resetForTests()
         DnsIssue.resetForTests()
         Net.transport = null
         Net.followTransport = null
@@ -251,6 +255,67 @@ class SourceDomainsTest {
         val hosts = SourceDomains.dnsTestHosts()
         assertEquals(3, hosts.size)
         assertTrue(hosts.all { !it.matches(Regex("""\d{1,3}(?:\.\d{1,3}){3}""")) })
+    }
+
+    private fun publicIp(): InetAddress =
+        InetAddress.getByAddress(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+
+    @Test
+    fun dnsTestCountsUsableSourcePages() = runBlocking {
+        DnsResolver.testLookupOverride = { _, _ -> listOf(publicIp()) }
+        SourceDomains.dnsFetch = { url, _, _ ->
+            val body = when {
+                url.contains("aniworld") -> validHome("anime")
+                url.contains("serien") || url.contains("s.to") -> validHome("serie")
+                else -> validHome("movies")
+            }
+            url to body
+        }
+        val result = SourceDomains.testDns("system")
+        assertEquals(3, result.usable)
+        assertTrue(result.allUsable)
+    }
+
+    @Test
+    fun dnsTestRejectsWrongOrBlockedPages() = runBlocking {
+        DnsResolver.testLookupOverride = { _, _ -> listOf(publicIp()) }
+        SourceDomains.dnsFetch = { url, _, _ ->
+            url to "<html><body><h1>Diese Seite ist gesperrt.</h1></body></html>"
+        }
+        val result = SourceDomains.testDns("system")
+        assertEquals(0, result.usable)
+        assertFalse(result.allUsable)
+    }
+
+    @Test
+    fun dnsTestRejectsBlockPageThatNamesTheSource() = runBlocking {
+        DnsResolver.testLookupOverride = { _, _ -> listOf(publicIp()) }
+        SourceDomains.dnsFetch = { url, _, _ ->
+            url to "<html><head><title>Aniworld, Serienstream, Filmo gesperrt</title></head>" +
+                "<body>Diese Seite wurde gesperrt: aniworld serienstream s.to filmo.</body></html>"
+        }
+        val result = SourceDomains.testDns("system")
+        assertEquals(0, result.usable)
+        assertFalse(result.allUsable)
+    }
+
+    @Test
+    fun dnsTestRejectsSinkholeAndPrivateAddressesWithoutPageFetch() = runBlocking {
+        DnsResolver.testLookupOverride = { _, _ ->
+            listOf(
+                InetAddress.getByAddress(byteArrayOf(0, 0, 0, 0)),
+                InetAddress.getByAddress(byteArrayOf(10, 0, 0, 5))
+            )
+        }
+        var fetched = false
+        SourceDomains.dnsFetch = { url, _, _ ->
+            fetched = true
+            url to validHome("anime")
+        }
+        val result = SourceDomains.testDns("system")
+        assertEquals(0, result.usable)
+        assertFalse(fetched)
+        assertFalse(result.allUsable)
     }
 
     @Test

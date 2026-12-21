@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Dns
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -282,6 +283,33 @@ object Net {
             .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
             .build()
         val result = execute(request(url, referer), http)
+        return result.url to result.body
+    }
+
+    /**
+     * Follows a request while connecting only to the given addresses for
+     * [host], so a DNS answer can be checked without a second lookup.
+     */
+    suspend fun followPinned(
+        url: String,
+        host: String,
+        addresses: List<InetAddress>,
+        timeoutSeconds: Long
+    ): Pair<String, String> {
+        val http = client.newBuilder()
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> =
+                    if (hostname.equals(host, ignoreCase = true)) {
+                        ipv4First(addresses)
+                    } else {
+                        client.dns.lookup(hostname)
+                    }
+            })
+            .callTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .build()
+        val result = execute(request(url, null), http)
         return result.url to result.body
     }
 

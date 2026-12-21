@@ -13,6 +13,8 @@ import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.dnsoverhttps.DnsOverHttps
+import java.net.Inet4Address
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 
@@ -46,8 +48,47 @@ object DnsProviders {
         all.firstOrNull { it.id == parse(id) } ?: all.first()
 }
 
-data class DnsTestResult(val answered: Int, val total: Int) {
-    val allAnswered: Boolean get() = total > 0 && answered == total
+data class DnsTestResult(val usable: Int, val total: Int) {
+    val allUsable: Boolean get() = total > 0 && usable == total
+}
+
+/**
+ * True for public unicast addresses. Loopback, private, link-local,
+ * documentation, multicast and blocked sinkhole addresses do not pass.
+ */
+internal fun isPublicAddress(address: InetAddress): Boolean {
+    if (address.isAnyLocalAddress || address.isLoopbackAddress ||
+        address.isLinkLocalAddress || address.isSiteLocalAddress ||
+        address.isMulticastAddress
+    ) return false
+    val bytes = address.address
+    return when {
+        address is Inet4Address -> {
+            val b = IntArray(4) { bytes[it].toInt() and 0xFF }
+            when {
+                b[0] == 0 || b[0] == 10 || b[0] == 127 -> false
+                b[0] == 100 && b[1] in 64..127 -> false
+                b[0] == 169 && b[1] == 254 -> false
+                b[0] == 172 && b[1] in 16..31 -> false
+                b[0] == 192 && b[1] == 168 -> false
+                b[0] == 192 && b[1] == 0 && (b[2] == 0 || b[2] == 2) -> false
+                b[0] == 198 && (b[1] == 18 || b[1] == 19) -> false
+                b[0] == 198 && b[1] == 51 && b[2] == 100 -> false
+                b[0] == 203 && b[1] == 0 && b[2] == 113 -> false
+                b[0] >= 224 -> false
+                else -> true
+            }
+        }
+        address is Inet6Address -> {
+            val b = IntArray(16) { bytes[it].toInt() and 0xFF }
+            when {
+                b[0] and 0xFE == 0xFC -> false
+                b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0D && b[3] == 0xB8 -> false
+                else -> true
+            }
+        }
+        else -> true
+    }
 }
 
 /**
@@ -102,33 +143,56 @@ object DnsResolver : Dns {
         }
     }
 
+    @Volatile
+    internal var testLookupOverride: ((String, String) -> List<InetAddress>)? = null
+
     /**
      * Tests the chosen provider itself, without the system fallback, for the
-     * given hostnames. All lookups run at the same time.
+     * given hostnames. All lookups run at the same time. A result counts only
+     * when it contains a public address and [verify] accepts the answer.
      */
-    suspend fun test(id: String, hostnames: List<String>): DnsTestResult =
-        withContext(Dispatchers.IO) {
-            val provider = DnsProviders.byId(id)
-            val resolver = if (provider.url == null) {
-                Dns.SYSTEM
-            } else {
-                buildDoh(provider.url)
-            } ?: return@withContext DnsTestResult(0, hostnames.size)
-            val results = coroutineScope {
-                hostnames.map { hostname ->
-                    async {
+    suspend fun test(
+        id: String,
+        hostnames: List<String>,
+        verify: suspend (String, List<InetAddress>) -> Boolean
+    ): DnsTestResult = withContext(Dispatchers.IO) {
+        val provider = DnsProviders.byId(id)
+        val resolver = if (provider.url == null) {
+            Dns.SYSTEM
+        } else {
+            buildDoh(provider.url)
+        }
+        if (provider.url != null && resolver == null) {
+            return@withContext DnsTestResult(0, hostnames.size)
+        }
+        val results = coroutineScope {
+            hostnames.map { hostname ->
+                async {
+                    val resolved = try {
+                        testLookupOverride?.invoke(provider.id, hostname)
+                            ?: resolver!!.lookup(hostname)
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        emptyList()
+                    }
+                    val publicAddresses = resolved.filter { isPublicAddress(it) }
+                    if (publicAddresses.isEmpty()) {
+                        false
+                    } else {
                         try {
-                            resolver.lookup(hostname).isNotEmpty()
+                            verify(hostname, publicAddresses)
                         } catch (c: CancellationException) {
                             throw c
                         } catch (t: Throwable) {
                             false
                         }
                     }
-                }.awaitAll()
-            }
-            DnsTestResult(results.count { it }, hostnames.size)
+                }
+            }.awaitAll()
         }
+        DnsTestResult(results.count { it }, hostnames.size)
+    }
 
     private val dohClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -161,6 +225,7 @@ object DnsResolver : Dns {
         providerId = DnsProviders.SYSTEM
         current = DnsLookup(null, Dns.SYSTEM) {}
         onTrace = null
+        testLookupOverride = null
     }
 }
 

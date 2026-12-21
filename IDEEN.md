@@ -969,6 +969,10 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.73 (21.12.2026)
+
+- DNS: Der DNS-Test prüft jetzt nicht nur, ob ein Name aufgelöst wird, sondern auch, ob die Antwort für die Quelle brauchbar ist. Unbrauchbare Adressen wie 0.0.0.0, lokale, private oder reservierte Adressen gelten nicht als Erfolg. Die App lädt die Quellseite über die aufgelöste Adresse und prüft, ob eine echte Quellseite erscheint und keine Sperr- oder Fehlerseite. Der Testtext zeigt an, für wie viele Quellen eine brauchbare Antwort vorliegt.
+
 ## Stand 0.9.72 (21.12.2026)
 
 - DNS: Auswahl der DNS-Server und DNS-Test nutzen jetzt in Dialog und Einstellungen dieselbe Oberfläche. Serverliste, Hinweis, Test-Knopf und Ergebnis bleiben dadurch an beiden Stellen gleich. Im Dialog wird die Auswahl weiter erst mit „Übernehmen“ gespeichert, in den Einstellungen weiter sofort.
