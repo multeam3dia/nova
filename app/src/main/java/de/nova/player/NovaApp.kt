@@ -16,6 +16,7 @@ import de.nova.player.data.LayoutMode
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.NewEpisodesChecker
 import de.nova.player.data.NewEpisodesStore
+import de.nova.player.data.OfflineDownloads
 import de.nova.player.data.SettingsStore
 import de.nova.player.data.StorageInfo
 import de.nova.player.data.TitleDiagnose
@@ -92,6 +93,9 @@ class NovaApp : Application(), ImageLoaderFactory {
     lateinit var metadata: MetadataStore
         private set
 
+    lateinit var downloads: OfflineDownloads
+        private set
+
     private lateinit var metadataService: MetadataService
     private lateinit var animeEpisodeMapper: AnimeEpisodeMapper
     private lateinit var skipEpisodeMapper: SkipEpisodeMapper
@@ -140,6 +144,7 @@ class NovaApp : Application(), ImageLoaderFactory {
         DnsResolver.onTrace = { Diagnose.log("DNS", it) }
         SourceDomains.onTrace = { Diagnose.log("Domain", it) }
         settings = SettingsStore(this)
+        downloads = OfflineDownloads(this, settings)
         scope.launch {
             _lastUpdateResult.value = quietly { settings.updateLastResult() }.orEmpty()
         }

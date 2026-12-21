@@ -85,6 +85,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -102,6 +104,7 @@ import de.nova.player.core.Net
 import de.nova.player.core.SourceId
 import de.nova.player.core.Stream
 import de.nova.player.data.Diagnose
+import de.nova.player.data.DownloadLogic
 import de.nova.player.data.LibraryLogic
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.ProgressEntry
@@ -149,7 +152,8 @@ private data class NowPlaying(
     val url: String,
     val title: String,
     val season: Int,
-    val number: Int
+    val number: Int,
+    val offlineUri: String? = null
 )
 
 /** How long the phone skip button stays after a skip segment starts. */
@@ -178,6 +182,7 @@ fun PlayerScreen(
     poster: String?,
     season: Int,
     number: Int,
+    offlineUri: String? = null,
     library: LibraryStore,
     onBack: () -> Unit
 ) {
@@ -193,7 +198,9 @@ fun PlayerScreen(
     val source = runCatching { SourceId.valueOf(sourceName) }.getOrNull()
         ?.let { Sources.byId(it) } ?: Sources.of(kind)
     val scope = rememberCoroutineScope()
-    var now by remember(pageUrl) { mutableStateOf(NowPlaying(pageUrl, title, season, number)) }
+    var now by remember(pageUrl) {
+        mutableStateOf(NowPlaying(pageUrl, title, season, number, offlineUri))
+    }
     fun titleContext(play: NowPlaying = now): String =
         TitleDiagnose.titlePart(
             showTitle.ifBlank { play.title },
@@ -336,6 +343,17 @@ fun PlayerScreen(
         recoveryPending = null
         // A manual retry after a playback error continues at the last position.
         recoveryStartMs = positionMs.takeIf { it > 0L }
+        val localUri = now.offlineUri
+        if (localUri != null) {
+            playerHoster = "Offline"
+            playerTrack = ""
+            state = PlayState.Ready(
+                Stream(localUri, null, emptyMap()),
+                "Offline",
+                "offline"
+            )
+            return@LaunchedEffect
+        }
         val settings = app.settings.flow.first()
         state = try {
             val hosters = source.hosters(now.url)
@@ -485,6 +503,34 @@ fun PlayerScreen(
                     return@launch
                 }
                 if (automatic && nextOfferDismissed) return@launch
+                if (current.offlineUri != null) {
+                    val nextOffline = DownloadLogic.nextOffline(
+                        app.downloads.entries.value.values,
+                        current.url
+                    )
+                    if (nextOffline != null) {
+                        Diagnose.log(
+                            if (automatic) "Autoplay" else "Skip",
+                            "${titleContext(current)}; Wechsel zur nächsten Offline-Folge: " +
+                                "${TitleDiagnose.quoted(nextOffline.title)} " +
+                                "(S${nextOffline.season}/E${nextOffline.number})"
+                        )
+                        now = NowPlaying(
+                            nextOffline.pageUrl,
+                            nextOffline.title,
+                            nextOffline.season,
+                            nextOffline.number,
+                            nextOffline.localUri
+                        )
+                        chrome = true
+                    } else {
+                        Diagnose.log(
+                            "Skip",
+                            "${titleContext(current)}; keine nächste Offline-Folge gefunden"
+                        )
+                    }
+                    return@launch
+                }
                 val next = nextEpisode(source, current.url, current.number)
                     ?: if (!automatic || settings?.autoplayNextSeason == true) {
                         nextSeasonEpisode(source, current.url, current.season)
@@ -546,6 +592,11 @@ fun PlayerScreen(
         metadataServicesEnabled
     ) {
         if (!playbackStarted || durationMs <= 0L) return@LaunchedEffect
+        if (now.offlineUri != null) {
+            skipStamps = emptyList()
+            Diagnose.log("Skip", "${titleContext()}; Offline-Wiedergabe, keine Dienste")
+            return@LaunchedEffect
+        }
         val knownDuration = durationMs
         var diagMeta: TitleMetadata? = null
         var diagMapped: de.nova.player.metadata.MappedMalEpisode? = null
@@ -689,6 +740,21 @@ fun PlayerScreen(
 
     LaunchedEffect(now.url, playbackStarted, prefs.autoplayNextSeason) {
         if (!playbackStarted) return@LaunchedEffect
+        if (now.offlineUri != null) {
+            val next = DownloadLogic.nextOffline(app.downloads.entries.value.values, now.url)
+            val sameSeason = next != null && next.season == now.season
+            hasNextButtonEpisode = next != null
+            hasNextEpisode = canAutoContinue(
+                autoplayNext = true,
+                hasSameSeasonNext = sameSeason,
+                hasNextSeasonNext = next != null && !sameSeason,
+                autoplayNextSeason = prefs.autoplayNextSeason
+            )
+            nextOfferTarget = next?.let {
+                NowPlaying(it.pageUrl, it.title, it.season, it.number, it.localUri)
+            }
+            return@LaunchedEffect
+        }
         try {
             val next = nextEpisode(source, now.url, now.number)
             val nextSeason = if (next == null) nextSeasonEpisode(source, now.url, now.season) else null
@@ -741,6 +807,17 @@ fun PlayerScreen(
         positionMs = lastPosition
         if (lastPosition > 0L) {
             saveProgress(current, lastPosition, durationMs, true)
+        }
+        if (current.offlineUri != null) {
+            Diagnose.log(
+                "Player",
+                "${titleContext(current)}; Offline-Wiedergabe fehlgeschlagen, Grund=$reason"
+            )
+            state = PlayState.Fail(
+                "Die Offline-Datei konnte nicht abgespielt werden.",
+                "Wiedergabe fehlgeschlagen"
+            )
+            return
         }
         recoveryPending?.let { pending ->
             Diagnose.log(
@@ -909,7 +986,7 @@ fun PlayerScreen(
                             if (!isPlaying) skipController.onPause()
                         },
                         onPlaybackStarted = {
-                            if (metadataServicesEnabled) {
+                            if (metadataServicesEnabled && active.offlineUri == null) {
                                 app.ensureMetadata(kind, active.url, showTitle, source.id)
                             }
                             recoveryPending?.let { pending ->
@@ -1031,7 +1108,12 @@ fun PlayerScreen(
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(top = 8.dp)
                         )
-                        TextButton(onClick = { attempt++ }) { Text("Andere Quelle versuchen") }
+                        TextButton(onClick = { attempt++ }) {
+                            Text(
+                                if (now.offlineUri != null) "Erneut versuchen"
+                                else "Andere Quelle versuchen"
+                            )
+                        }
                     }
                     // Ready, but the stored settings are still on their way.
                     else -> PlayerLoading("Wird vorbereitet …")
@@ -1550,9 +1632,13 @@ private fun VideoSurface(
             stream.referer?.let { put("Referer", it) }
             putAll(stream.headers)
         }
-        val dataSource = OkHttpDataSource.Factory(Net.streamClient)
-            .setUserAgent(userAgent)
-            .setDefaultRequestProperties(headers)
+        val dataSource: DataSource.Factory = if (DownloadLogic.isLocalUri(stream.url)) {
+            DefaultDataSource.Factory(context)
+        } else {
+            OkHttpDataSource.Factory(Net.streamClient)
+                .setUserAgent(userAgent)
+                .setDefaultRequestProperties(headers)
+        }
         val renderers = if (nightAudio) {
             object : DefaultRenderersFactory(context) {
                 override fun buildAudioSink(

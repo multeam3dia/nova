@@ -44,10 +44,12 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import de.nova.player.core.Kind
 import de.nova.player.core.SourceId
+import de.nova.player.data.DownloadEntry
 import de.nova.player.data.LibraryLogic
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.NewEpisodeInfo
 import de.nova.player.data.NewEpisodesLogic
+import de.nova.player.data.OfflineDownloads
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.WatchEntry
 import de.nova.player.source.Letters
@@ -55,14 +57,18 @@ import de.nova.player.source.Letters
 @Composable
 fun LibraryScreen(
     library: LibraryStore,
+    downloads: OfflineDownloads,
     newEntries: Map<String, NewEpisodeInfo> = emptyMap(),
     onOpenTitle: (String, Kind, SourceId) -> Unit,
-    onPlayEpisode: (ProgressEntry) -> Unit
+    onPlayEpisode: (ProgressEntry) -> Unit,
+    onPlayOffline: (DownloadEntry) -> Unit
 ) {
     val progress by library.progress.collectAsState()
     val watchlist by library.watchlist.collectAsState()
+    val savedDownloads by downloads.entries.collectAsState()
+    val downloadTasks by downloads.tasks.collectAsState()
 
-    // 0 is the "Weiterschauen" tab, 1 the "Favoritenliste" tab, 2 "Neue Folgen".
+    // 0 "Weiterschauen", 1 "Favoritenliste", 2 "Neue Folgen", 3 "Offline".
     var tab by rememberSaveable { mutableStateOf(0) }
 
     // "Weiterschauen": 0 = all categories, 1..3 = the kinds; null = all letters.
@@ -97,6 +103,7 @@ fun LibraryScreen(
     // A deleted row takes the focus with it. This key says which row takes
     // the focus instead, so the remote never ends up on nothing.
     var restoreKey by remember { mutableStateOf<String?>(null) }
+    var restoreOfflineKey by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(Modifier.fillMaxSize()) {
         item(key = "tabs") {
@@ -106,7 +113,9 @@ fun LibraryScreen(
                     else "Weiterschauen (${allContinue.size})",
                     "Favoritenliste",
                     if (newRows.isNotEmpty()) "Neue Folgen (${newRows.size})"
-                    else "Neue Folgen"
+                    else "Neue Folgen",
+                    if (savedDownloads.isNotEmpty()) "Offline (${savedDownloads.size})"
+                    else "Offline"
                 ),
                 selected = tab,
                 onSelect = { tab = it },
@@ -114,6 +123,17 @@ fun LibraryScreen(
             )
         }
         when (tab) {
+            3 -> {
+                offlineItems(
+                    downloads = downloads,
+                    entries = savedDownloads,
+                    tasks = downloadTasks,
+                    restoreKey = restoreOfflineKey,
+                    onRestoreRequest = { restoreOfflineKey = it },
+                    onRestored = { restoreOfflineKey = null },
+                    onPlay = onPlayOffline
+                )
+            }
             2 -> {
                 if (newRows.isEmpty()) {
                     item(key = "new-empty") {
@@ -284,7 +304,7 @@ private fun SortTitle() {
 }
 
 @Composable
-private fun EmptyNote(text: String) {
+internal fun EmptyNote(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall,

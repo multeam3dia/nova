@@ -46,6 +46,7 @@ import de.nova.player.core.Episode
 import de.nova.player.core.PersonHit
 import de.nova.player.data.CheckInterval
 import de.nova.player.data.CheckMode
+import de.nova.player.data.DownloadEntry
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.NewEpisodeInfo
 import de.nova.player.data.ProgressEntry
@@ -95,6 +96,13 @@ private fun playerRoute(
 ) = "player?url=${Uri.encode(url)}&kind=$kind&title=${Uri.encode(title)}" +
     "&show=${Uri.encode(show)}&poster=${Uri.encode(poster.orEmpty())}" +
     "&season=$season&number=$number&source=${Uri.encode(source)}"
+
+private fun offlinePlayerRoute(entry: DownloadEntry): String =
+    "offline?url=${Uri.encode(entry.pageUrl)}&kind=${entry.kind.name}" +
+        "&title=${Uri.encode(entry.title)}&show=${Uri.encode(entry.showTitle)}" +
+        "&poster=${Uri.encode(entry.poster.orEmpty())}" +
+        "&season=${entry.season}&number=${entry.number}" +
+        "&source=${entry.source.name}&local=${Uri.encode(entry.localUri)}"
 
 @Composable
 fun NovaRoot() {
@@ -267,11 +275,13 @@ private fun AppNavHost(
         composable(LIBRARY) {
             LibraryScreen(
                 library = library,
+                downloads = app.downloads,
                 newEntries = newEntries,
                 onOpenTitle = { url, kind, source ->
                     nav.navigate(detailRoute(url, kind.name, source = source.name))
                 },
-                onPlayEpisode = { entry -> nav.openContinue(entry) }
+                onPlayEpisode = { entry -> nav.openContinue(entry) },
+                onPlayOffline = { entry -> nav.navigate(offlinePlayerRoute(entry)) }
             )
         }
         composable(SETTINGS) {
@@ -289,11 +299,13 @@ private fun AppNavHost(
                 library = library,
                 settingsStore = app.settings,
                 cache = app.cache,
+                downloads = app.downloads,
                 metadata = app.metadata,
                 posterFallback = entry.arguments?.getString("poster")?.takeIf { it.isNotBlank() },
                 onSeen = onSeenTitle,
                 onBack = { nav.popBackStack() },
-                onPlay = { details, episode -> nav.navigate(playerRoute(details, episode)) }
+                onPlay = { details, episode -> nav.navigate(playerRoute(details, episode)) },
+                onPlayOffline = { item -> nav.navigate(offlinePlayerRoute(item)) }
             )
         }
         composable(RESUME_ROUTE) { entry ->
@@ -352,6 +364,25 @@ private fun AppNavHost(
                 poster = args?.getString("poster"),
                 season = args?.getString("season")?.toIntOrNull() ?: 0,
                 number = args?.getString("number")?.toIntOrNull() ?: 0,
+                library = library,
+                onBack = { nav.popBackStack() }
+            )
+        }
+        composable(
+            "offline?url={url}&kind={kind}&title={title}&show={show}" +
+                "&poster={poster}&season={season}&number={number}&source={source}&local={local}"
+        ) { entry ->
+            val args = entry.arguments
+            PlayerScreen(
+                pageUrl = args?.getString("url").orEmpty(),
+                kindName = args?.getString("kind").orEmpty(),
+                sourceName = args?.getString("source").orEmpty(),
+                title = args?.getString("title").orEmpty(),
+                showTitle = args?.getString("show").orEmpty(),
+                poster = args?.getString("poster"),
+                season = args?.getString("season")?.toIntOrNull() ?: 0,
+                number = args?.getString("number")?.toIntOrNull() ?: 0,
+                offlineUri = args?.getString("local")?.takeIf { it.isNotBlank() },
                 library = library,
                 onBack = { nav.popBackStack() }
             )

@@ -1,5 +1,7 @@
 package de.nova.player.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -23,6 +25,8 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material3.ButtonDefaults
@@ -52,6 +56,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,6 +70,13 @@ import de.nova.player.core.SourceId
 import de.nova.player.data.ContentCache
 import de.nova.player.data.DetailLogGate
 import de.nova.player.data.Diagnose
+import de.nova.player.data.DownloadChoice
+import de.nova.player.data.DownloadEntry
+import de.nova.player.data.DownloadLogic
+import de.nova.player.data.DownloadState
+import de.nova.player.data.DownloadTask
+import de.nova.player.data.OfflineDownloads
+import de.nova.player.data.PublicStorage
 import de.nova.player.data.LibraryLogic
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.ProgressEntry
@@ -80,6 +92,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** Download dialog state for one episode of the current season. */
+private data class PendingDownload(
+    val details: Details,
+    val episode: Episode,
+    val seasonLabel: String,
+    val seasonEpisodes: List<Episode>
+)
+
 @Composable
 fun DetailScreen(
     url: String,
@@ -88,11 +108,13 @@ fun DetailScreen(
     library: LibraryStore,
     settingsStore: SettingsStore,
     cache: ContentCache,
+    downloads: OfflineDownloads,
     metadata: MetadataStore? = null,
     posterFallback: String? = null,
     onSeen: (String) -> Unit = {},
     onBack: () -> Unit,
-    onPlay: (Details, Episode) -> Unit
+    onPlay: (Details, Episode) -> Unit,
+    onPlayOffline: (DownloadEntry) -> Unit = {}
 ) {
     val kind = runCatching { Kind.valueOf(kindName) }.getOrDefault(Kind.ANIME)
     val initialSource = runCatching { SourceId.valueOf(sourceName) }.getOrNull()
@@ -145,6 +167,27 @@ fun DetailScreen(
     val settings by settingsStore.flow.collectAsState(initial = Settings())
     val isTv = LocalIsTv.current
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val savedDownloads by downloads.entries.collectAsState()
+    val downloadTasks by downloads.tasks.collectAsState()
+    var downloadDialog by remember(url) { mutableStateOf<PendingDownload?>(null) }
+    var pendingPermission by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = pendingPermission
+        pendingPermission = null
+        if (granted) action?.invoke()
+        else markNote = "Speicherberechtigung fehlt."
+    }
+    fun startDownload(action: () -> Unit) {
+        if (PublicStorage.hasPermission(context)) {
+            action()
+        } else {
+            pendingPermission = action
+            permissionLauncher.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+    }
 
     // Opening the title counts as seen, so it leaves the "Neue Folgen" list.
     LaunchedEffect(url) { onSeen(url) }
@@ -325,7 +368,25 @@ fun DetailScreen(
                 Box(Modifier.fillMaxSize()) {
                     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                     item(key = "header") {
-                        Header(d, posterFallback, library, resume, onPlay, onFocus = toTop)
+                        Header(
+                            d = d,
+                            posterFallback = posterFallback,
+                            library = library,
+                            resume = resume,
+                            onPlay = onPlay,
+                            onFocus = toTop,
+                            downloadEntry = savedDownloads[d.url],
+                            downloadTask = downloadTasks.firstOrNull { it.request.key == d.url },
+                            onDownload = {
+                                startDownload {
+                                    val movie = Episode(d.title, d.url, 1, 0, true)
+                                    downloads.enqueue(
+                                        listOf(DownloadLogic.request(d, movie, ""))
+                                    )
+                                }
+                            },
+                            onPlayOffline = onPlayOffline
+                        )
                     }
                     if (!d.single && d.seasons.isNotEmpty()) {
                         item(key = "seasons") {
@@ -530,9 +591,31 @@ fun DetailScreen(
                                     showUpTo = !d.single,
                                     restoreFocus = restoreEpisode == episode.url,
                                     onRestored = { restoreEpisode = null },
+                                    downloaded = savedDownloads.containsKey(episode.url),
+                                    downloadTask = downloadTasks.firstOrNull {
+                                        it.request.key == episode.url
+                                    },
                                     onClick = { onPlay(d, episode) },
                                     onToggleWatched = { markWatched(episode) },
-                                    onWatchUpTo = { markUpTo(episode) }
+                                    onWatchUpTo = { markUpTo(episode) },
+                                    onDownload = {
+                                        if (d.single) {
+                                            val movie = Episode(d.title, d.url, 1, 0, true)
+                                            startDownload {
+                                                downloads.enqueue(
+                                                    listOf(DownloadLogic.request(d, movie, ""))
+                                                )
+                                            }
+                                        } else {
+                                            downloadDialog = PendingDownload(
+                                                details = d,
+                                                episode = episode,
+                                                seasonLabel = d.seasons.getOrNull(seasonIndex ?: 0)
+                                                    ?.label.orEmpty(),
+                                                seasonEpisodes = list
+                                            )
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -563,6 +646,47 @@ fun DetailScreen(
             }
         }
     }
+
+    downloadDialog?.let { pending ->
+        val seasonLabel = pending.seasonLabel.ifBlank {
+            DownloadLogic.seasonFolder(pending.episode.season, pending.seasonLabel)
+        }
+        DownloadChoiceDialog(
+            title = pending.details.title,
+            episodeLabel = DownloadLogic.episodeLine(
+                pending.episode.season,
+                pending.episode.number,
+                pending.episode.title
+            ),
+            singleCount = 1,
+            restCount = DownloadLogic.selectEpisodes(
+                DownloadChoice.REST_OF_SEASON,
+                pending.seasonEpisodes,
+                pending.episode
+            ).size,
+            seasonCount = pending.seasonEpisodes.size,
+            seasonLabel = seasonLabel,
+            onPick = { choice ->
+                val targets = DownloadLogic.selectEpisodes(
+                    choice,
+                    pending.seasonEpisodes,
+                    pending.episode
+                )
+                downloadDialog = null
+                startDownload {
+                    downloads.enqueue(
+                        DownloadLogic.requests(
+                            pending.details,
+                            targets,
+                            pending.seasonLabel,
+                            savedDownloads.keys
+                        )
+                    )
+                }
+            },
+            onDismiss = { downloadDialog = null }
+        )
+    }
 }
 
 @Composable
@@ -572,7 +696,11 @@ private fun Header(
     library: LibraryStore,
     resume: ProgressEntry?,
     onPlay: (Details, Episode) -> Unit,
-    onFocus: () -> Unit = {}
+    onFocus: () -> Unit = {},
+    downloadEntry: DownloadEntry? = null,
+    downloadTask: DownloadTask? = null,
+    onDownload: () -> Unit = {},
+    onPlayOffline: (DownloadEntry) -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     // The watchlist is a flow, so the button changes colour right away.
@@ -712,6 +840,40 @@ private fun Header(
                         Text(if (saved) "In Favoriten" else "Favoriten")
                     }
                 }
+                if (d.single) {
+                    val shape = RoundedCornerShape(24.dp)
+                    Row(modifier = Modifier.padding(top = 8.dp)) {
+                        val active = downloadTask?.state is DownloadState.Running ||
+                            downloadTask?.state is DownloadState.Queued
+                        // One button only, so the remote keeps the focus while the
+                        // state changes from "Herunterladen" to progress to "Offline abspielen".
+                        FilledTonalButton(
+                            onClick = {
+                                when {
+                                    downloadEntry != null -> onPlayOffline(downloadEntry)
+                                    active -> Unit
+                                    else -> onDownload()
+                                }
+                            },
+                            modifier = Modifier.focusRing(shape)
+                        ) {
+                            Icon(
+                                if (downloadEntry != null) Icons.Default.PlayArrow
+                                else Icons.Default.Download,
+                                contentDescription = null
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                when {
+                                    downloadEntry != null -> "Offline abspielen"
+                                    downloadTask != null ->
+                                        DownloadLogic.progressText(downloadTask.state)
+                                    else -> "Herunterladen"
+                                }
+                            )
+                        }
+                    }
+                }
             }
         }
         if (!d.description.isNullOrBlank()) {
@@ -807,13 +969,17 @@ private fun EpisodeRow(
     showUpTo: Boolean = true,
     restoreFocus: Boolean = false,
     onRestored: () -> Unit = {},
+    downloaded: Boolean = false,
+    downloadTask: DownloadTask? = null,
     onClick: () -> Unit,
     onToggleWatched: () -> Unit,
-    onWatchUpTo: () -> Unit
+    onWatchUpTo: () -> Unit,
+    onDownload: () -> Unit = {}
 ) {
     val rowFocus = remember { FocusRequester() }
     val watchFocus = remember { FocusRequester() }
     val upToFocus = remember { FocusRequester() }
+    val downloadFocus = remember { FocusRequester() }
     LaunchedEffect(restoreFocus) {
         if (restoreFocus) {
             withFrameNanos { }
@@ -864,7 +1030,7 @@ private fun EpisodeRow(
                     .focusRequester(watchFocus)
                     .focusProperties {
                         left = rowFocus
-                        if (showUpTo) right = upToFocus
+                        right = if (showUpTo) upToFocus else downloadFocus
                     }
             ) {
                 Icon(
@@ -882,7 +1048,10 @@ private fun EpisodeRow(
                     modifier = Modifier
                         .focusRing(CircleShape)
                         .focusRequester(upToFocus)
-                        .focusProperties { left = watchFocus }
+                        .focusProperties {
+                            left = watchFocus
+                            right = downloadFocus
+                        }
                 ) {
                     Icon(
                         Icons.Filled.DoneAll,
@@ -891,6 +1060,34 @@ private fun EpisodeRow(
                         modifier = Modifier.size(28.dp)
                     )
                 }
+            }
+            val running = downloadTask?.state is DownloadState.Running ||
+                downloadTask?.state is DownloadState.Queued
+            val failed = downloadTask?.state is DownloadState.Failed
+            IconButton(
+                onClick = onDownload,
+                modifier = Modifier
+                    .focusRing(CircleShape)
+                    .focusRequester(downloadFocus)
+                    .focusProperties {
+                        left = if (showUpTo) upToFocus else watchFocus
+                    }
+            ) {
+                Icon(
+                    if (downloaded) Icons.Filled.DownloadDone else Icons.Filled.Download,
+                    contentDescription = when {
+                        downloaded -> "Offline gespeichert"
+                        running -> "Download läuft"
+                        failed -> "Download fehlgeschlagen"
+                        else -> "Folge herunterladen"
+                    },
+                    tint = when {
+                        downloaded || running -> MaterialTheme.colorScheme.primary
+                        failed -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(28.dp)
+                )
             }
         }
         if (progress != null) {

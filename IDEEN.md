@@ -969,6 +969,14 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.74 (21.12.2026)
+
+- Downloads: Filme und Folgen lassen sich in Nova offline speichern. Die Dateien liegen frei zugänglich unter `Movies/Nova` mit Unterordnern je Titel und Staffel. Folgen heißen wie in der Oberfläche mit Staffel, Episode und Titel, Filme mit ihrem Titel.
+- Auswahl: Bei Serien und Anime bietet der Download-Knopf je Folge drei Möglichkeiten: nur diese Folge, restliche Folgen der Staffel ab dieser Folge oder die ganze Staffel. Bei Filmen gibt es auf der Detailseite einen einfachen Knopf für den Film.
+- Offline abspielen: „Meine Liste“ hat einen Reiter „Offline“. Er zeigt laufende und fertige Downloads nach Titel und Staffel. Tippen spielt eine Datei als „Offline abspielen“ ohne Netz ab; die nächste geladene Folge wird weiter angeboten. Geladene Filme haben auf der Detailseite ebenfalls „Offline abspielen“.
+- Löschen und Aufräumen: Einzelne Folgen, Fehler und laufende Downloads lassen sich direkt in der Offline-Liste entfernen, ganze Titel mit einem Knopf. Dateien werden auch im Ordner gelöscht, leere Ordner bleiben nicht zurück. Fehlen Dateien außerhalb von Nova gelöscht, verschwinden sie aus der Liste; abgebrochene Downloads hinterlassen keine Reste.
+- Speicher: Ab Android 10 schreibt Nova über die Mediathek, davor direkt in den Ordner. Auf Android 9 und älter fragt Nova nach der Speicherberechtigung. Geschützte, getrennt vertonte oder Live-Streams werden nicht gespeichert.
+
 ## Stand 0.9.73 (21.12.2026)
 
 - DNS: Der DNS-Test prüft jetzt nicht nur, ob ein Name aufgelöst wird, sondern auch, ob die Antwort für die Quelle brauchbar ist. Unbrauchbare Adressen wie 0.0.0.0, lokale, private oder reservierte Adressen gelten nicht als Erfolg. Die App lädt die Quellseite über die aufgelöste Adresse und prüft, ob eine echte Quellseite erscheint und keine Sperr- oder Fehlerseite. Der Testtext zeigt an, für wie viele Quellen eine brauchbare Antwort vorliegt.

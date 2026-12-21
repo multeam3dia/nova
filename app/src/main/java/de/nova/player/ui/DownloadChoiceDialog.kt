@@ -1,0 +1,82 @@
+package de.nova.player.ui
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import de.nova.player.data.DownloadChoice
+
+/** Offers the three download options for one episode. */
+@Composable
+fun DownloadChoiceDialog(
+    title: String,
+    episodeLabel: String,
+    singleCount: Int,
+    restCount: Int,
+    seasonCount: Int,
+    seasonLabel: String,
+    onPick: (DownloadChoice) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (title.isNotBlank()) title else "Herunterladen",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Text(
+                    text = episodeLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 10.dp)
+                )
+                DownloadChoiceButton(
+                    label = "Nur diese Folge ($singleCount)",
+                    onClick = { onPick(DownloadChoice.SINGLE) }
+                )
+                Spacer(Modifier.height(8.dp))
+                DownloadChoiceButton(
+                    label = "Restliche Folgen der Staffel ($restCount)",
+                    onClick = { onPick(DownloadChoice.REST_OF_SEASON) }
+                )
+                Spacer(Modifier.height(8.dp))
+                DownloadChoiceButton(
+                    label = "Ganze $seasonLabel ($seasonCount)",
+                    onClick = { onPick(DownloadChoice.WHOLE_SEASON) }
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Abbrechen") }
+        }
+    )
+}
+
+@Composable
+private fun DownloadChoiceButton(label: String, onClick: () -> Unit) {
+    FilledTonalButton(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusRing(RoundedCornerShape(24.dp))
+    ) {
+        Text(label)
+    }
+}
