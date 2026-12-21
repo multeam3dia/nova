@@ -124,6 +124,9 @@ internal object SeriesAnimeFilter {
     /** Extra log lines for the filter decisions and duplicates. */
     @Volatile var onTrace: ((String) -> Unit)? = null
 
+    /** Non-core external lookups (Kitsu) run only when the user enabled them. */
+    @Volatile var externalLookupEnabled: () -> Boolean = { false }
+
     /** Test seam: shorter limits keep a hanging lookup from blocking a test. */
     @Volatile var posterTimeoutMs: Long = POSTER_TIMEOUT_MS
     @Volatile var imdbTotalTimeoutMs: Long = IMDB_TOTAL_TIMEOUT_MS
@@ -949,6 +952,13 @@ internal object SeriesAnimeFilter {
         timeBudgetHit: AtomicBoolean,
         trace: ((String) -> Unit)?
     ): KitsuCheck {
+        if (!externalLookupEnabled()) {
+            note(
+                "Kitsu übersprungen ${TitleDiagnose.quoted(stEntry.title)}: externe Dienste aus",
+                trace
+            )
+            return KitsuCheck.Unclear("externe Dienste aus")
+        }
         val now = System.currentTimeMillis()
         val remaining = deadline - now
         if (remaining <= 0L) {
@@ -1137,6 +1147,7 @@ internal object SeriesAnimeFilter {
         awFailedAt = 0L
         posterTimeoutMs = POSTER_TIMEOUT_MS
         imdbTotalTimeoutMs = IMDB_TOTAL_TIMEOUT_MS
+        externalLookupEnabled = { false }
         imdbCache.clear()
         detailsCache.clear()
         posterCache.clear()

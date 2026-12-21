@@ -13,6 +13,15 @@ Diese Kürzel gelten in allen Chats dieses Projekts. Ein Kürzel am Anfang einer
   5. Endstand mit den tatsächlich gesehenen Prüfungen berichten; Geräte-Verhalten nicht als geprüft ausgeben.
 - `#normal`: Beendet den Modus für den Chat. Es gelten wieder die normalen Regeln: keine automatische Codereview-Schleife und kein automatisches Release; Commit, Push und Release nur auf ausdrückliche Anfrage.
 
+## Optionale Dienste
+
+Funktionen, die keine Kernfunktion sind und zusätzliche externe Dienste brauchen
+(z. B. Skip-Zeiten, Metadaten), müssen in den Einstellungen umschaltbar sein. Gibt
+es eine lokale Variante ohne externen Dienst, ist sie Standard (z. B. der einfache
+Skip-Knopf) und der externe Ablauf ist nur einschaltbar. Ist eine Funktion aus,
+werden ihre Abfragen, Zuordnungen und Hilfsabläufe ganz übersprungen. Nur
+Abhängigkeiten für andere beim Nutzer eingeschaltete Funktionen dürfen dann laufen.
+
 ## Android skills
 
 The Android skills live in `.agents/skills/`, and each skill folder has a `SKILL.md`.

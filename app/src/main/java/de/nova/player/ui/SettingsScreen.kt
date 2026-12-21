@@ -410,6 +410,14 @@ private fun SkipSettingsSection(store: SettingsStore, settings: Settings) {
     )
 
     SectionTitle("Skip")
+    Text(
+        text = "Standard ist der lokale Knopf: einmal pro Folge zwischen 3 und 120 Sekunden, " +
+            "springt 85 Sekunden nach vorn. Er braucht keine externen Dienste und löst keine " +
+            "Metadaten-Abfrage aus.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -417,129 +425,164 @@ private fun SkipSettingsSection(store: SettingsStore, settings: Settings) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "Automatisch überspringen",
+            text = "Skip-Dienste verwenden (extern)",
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.weight(1f)
         )
         Switch(
-            checked = settings.skipAutoEnabled,
-            onCheckedChange = { scope.launch { store.setSkipAutoEnabled(it) } },
+            checked = settings.skipServicesEnabled,
+            onCheckedChange = { scope.launch { store.setSkipServicesEnabled(it) } },
             modifier = Modifier.focusRing(CircleShape)
         )
     }
-    Text(
-        text = "Countdown in Sekunden (0–10)",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-    )
-    var countdownText by remember(settings.skipAutoCountdownSeconds) {
-        mutableStateOf(settings.skipAutoCountdownSeconds.toString())
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        TvTextField(
-            value = countdownText,
-            onValueChange = { text -> countdownText = text.filter { it.isDigit() }.take(2) },
-            label = "Countdown (Sekunden)",
-            modifier = Modifier.weight(1f)
+    if (settings.skipServicesEnabled) {
+        Text(
+            text = "An: Zeiten von AniSkip, TheIntroDB, IntroDB und optional AnimeSkip holen. " +
+                "Dafür werden Metadaten-Abfragen ausgeführt. Ohne Treffer erscheint der lokale " +
+                "Knopf. Auto-Skip gilt nur für echte Zeiten.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
         )
-        FilledTonalButton(
-            onClick = {
-                scope.launch {
-                    store.setSkipAutoCountdownSeconds(countdownText.toIntOrNull() ?: 5)
-                }
-            },
+        Row(
             modifier = Modifier
-                .padding(start = 10.dp)
-                .focusRing(RoundedCornerShape(24.dp))
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Speichern", maxLines = 1, softWrap = false)
-        }
-    }
-    Text(
-        text = "Typen, die automatisch übersprungen werden dürfen",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-    )
-    FlowRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        for ((type, label) in skipTypes) {
-            val chosen = type.name in settings.skipAutoTypes
-            FilterChip(
-                selected = chosen,
-                onClick = {
-                    val next = if (chosen) settings.skipAutoTypes - type.name
-                    else settings.skipAutoTypes + type.name
-                    scope.launch { store.setSkipAutoTypes(next) }
-                },
-                label = { Text(label) },
+            Text(
+                text = "Automatisch überspringen",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f)
+            )
+            Switch(
+                checked = settings.skipAutoEnabled,
+                onCheckedChange = { scope.launch { store.setSkipAutoEnabled(it) } },
                 modifier = Modifier.focusRing(CircleShape)
             )
         }
-    }
-    Text(
-        text = "Ohne Auswahl wird nichts automatisch übersprungen. " +
-            "Der generische Knopf überspringt nie automatisch.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-    )
-
-    SettingsDivider()
-
-    Text(
-        text = "Optional. Ohne Client-ID ist AnimeSkip aus. Client-ID unter " +
-            "anime-skip.com/account/api-clients erstellen. Bleibt auf diesem Gerät und " +
-            "nicht in der Sicherung.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-    )
-    var clientText by remember(settings.animeSkipClientId) {
-        mutableStateOf(settings.animeSkipClientId)
-    }
-    var clientNote by remember { mutableStateOf<String?>(null) }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        TvTextField(
-            value = clientText,
-            onValueChange = { clientText = it },
-            label = "AnimeSkip Client-ID (optional)",
-            secret = true,
-            modifier = Modifier.weight(1f)
-        )
-        FilledTonalButton(
-            onClick = {
-                scope.launch {
-                    store.setAnimeSkipClientId(clientText)
-                    clientNote = if (clientText.isBlank()) "AnimeSkip aus." else "Gespeichert."
-                }
-            },
-            modifier = Modifier
-                .padding(start = 10.dp)
-                .focusRing(RoundedCornerShape(24.dp))
-        ) {
-            Text("Speichern", maxLines = 1, softWrap = false)
-        }
-    }
-    clientNote?.let { note ->
         Text(
-            text = note,
+            text = "Countdown in Sekunden (0–10)",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+        var countdownText by remember(settings.skipAutoCountdownSeconds) {
+            mutableStateOf(settings.skipAutoCountdownSeconds.toString())
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TvTextField(
+                value = countdownText,
+                onValueChange = { text -> countdownText = text.filter { it.isDigit() }.take(2) },
+                label = "Countdown (Sekunden)",
+                modifier = Modifier.weight(1f)
+            )
+            FilledTonalButton(
+                onClick = {
+                    scope.launch {
+                        store.setSkipAutoCountdownSeconds(countdownText.toIntOrNull() ?: 5)
+                    }
+                },
+                modifier = Modifier
+                    .padding(start = 10.dp)
+                    .focusRing(RoundedCornerShape(24.dp))
+            ) {
+                Text("Speichern", maxLines = 1, softWrap = false)
+            }
+        }
+        Text(
+            text = "Typen, die automatisch übersprungen werden dürfen",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            for ((type, label) in skipTypes) {
+                val chosen = type.name in settings.skipAutoTypes
+                FilterChip(
+                    selected = chosen,
+                    onClick = {
+                        val next = if (chosen) settings.skipAutoTypes - type.name
+                        else settings.skipAutoTypes + type.name
+                        scope.launch { store.setSkipAutoTypes(next) }
+                    },
+                    label = { Text(label) },
+                    modifier = Modifier.focusRing(CircleShape)
+                )
+            }
+        }
+        Text(
+            text = "Ohne Auswahl wird nichts automatisch übersprungen. " +
+                "Der generische Knopf überspringt nie automatisch.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+
+        SettingsDivider()
+
+        Text(
+            text = "Optional. Ohne Client-ID ist AnimeSkip aus. Client-ID unter " +
+                "anime-skip.com/account/api-clients erstellen. Bleibt auf diesem Gerät und " +
+                "nicht in der Sicherung.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+        var clientText by remember(settings.animeSkipClientId) {
+            mutableStateOf(settings.animeSkipClientId)
+        }
+        var clientNote by remember { mutableStateOf<String?>(null) }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TvTextField(
+                value = clientText,
+                onValueChange = { clientText = it },
+                label = "AnimeSkip Client-ID (optional)",
+                secret = true,
+                modifier = Modifier.weight(1f)
+            )
+            FilledTonalButton(
+                onClick = {
+                    scope.launch {
+                        store.setAnimeSkipClientId(clientText)
+                        clientNote = if (clientText.isBlank()) "AnimeSkip aus." else "Gespeichert."
+                    }
+                },
+                modifier = Modifier
+                    .padding(start = 10.dp)
+                    .focusRing(RoundedCornerShape(24.dp))
+            ) {
+                Text("Speichern", maxLines = 1, softWrap = false)
+            }
+        }
+        clientNote?.let { note ->
+            Text(
+                text = note,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+            )
+        }
+    } else {
+        Text(
+            text = "Im lokalen Modus sind Auto-Skip-Typen und AnimeSkip aus. " +
+                "Metadaten werden nur abgefragt, wenn du sie unter „Metadaten“ einschaltest.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
@@ -557,6 +600,34 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
     var oauthNote by remember { mutableStateOf<String?>(null) }
 
     SectionTitle("Metadaten")
+    Text(
+        text = "Aus (Standard): keine Abfragen bei TMDB, MDBList, IMDb oder Kitsu. " +
+            "Es gelten nur die Angaben der Quelle. An: Beim Abspielen werden Kennungen " +
+            "und Metadaten extern abgefragt. Sind Skip-Dienste an, läuft diese Abfrage " +
+            "automatisch als Abhängigkeit mit.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Externe Metadaten verwenden",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = settings.metadataServicesEnabled,
+            onCheckedChange = { scope.launch { store.setExternalMetadataEnabled(it) } },
+            enabled = !settings.skipServicesEnabled,
+            modifier = Modifier.focusRing(CircleShape)
+        )
+    }
+    if (settings.metadataServicesEnabled) {
     Text(
         text = "TMDB ist bereits eingebaut. Ein eigener Token überschreibt ihn. " +
             "Mit Token liefert TMDB IMDb- und TVDB-IDs sowie die Episodenzahl.",
@@ -711,7 +782,7 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
     Text(
         text = "Ein MDBList API-Schlüssel ist bereits eingebaut. Ein eigener Schlüssel oder OAuth " +
             "überschreibt ihn. OAuth ist der empfohlene Weg, wenn du ihn nutzen willst. Ohne " +
-            "MDBList gibt es keine MAL-ID und kein AniSkip; der generische Skip-Knopf bleibt. " +
+            "MDBList können MAL-IDs fehlen (wichtig für AniSkip, falls Skip-Dienste an sind). " +
             "Eigene Tokens und Schlüssel bleiben auf diesem Gerät und sind nicht in der Sicherung.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -751,6 +822,7 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
         )
+    }
     }
 }
 

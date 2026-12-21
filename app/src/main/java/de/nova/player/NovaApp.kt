@@ -59,6 +59,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -93,6 +94,8 @@ class NovaApp : Application() {
         private set
     @Volatile
     private var metadataCorrections = MetadataCorrections()
+    @Volatile
+    private var metadataServicesActive = false
 
     private val libraries = mutableMapOf<String, LibraryStore>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -239,7 +242,14 @@ class NovaApp : Application() {
                 ?: metadata.imdbId(url)?.takeIf { MetadataMatcher.isValidImdb(it) }
         }
         SeriesAnimeFilter.saveDetails = { details -> cache.putDetails(details.url, details) }
+        SeriesAnimeFilter.externalLookupEnabled = { metadataServicesActive }
         SeriesAnimeFilter.onTrace = { Diagnose.log("Anime-Filter", it) }
+        scope.launch {
+            settings.flow
+                .map { it.metadataServicesEnabled }
+                .distinctUntilChanged()
+                .collect { active -> metadataServicesActive = active }
+        }
         // Load the SerienStream anime list in the background and keep it for
         // the whole app run, so the first series view and the first anime
         // search do not wait for the list.
@@ -253,6 +263,13 @@ class NovaApp : Application() {
         }.getOrNull()
         metadataCorrections = MetadataCorrections.load(assetText, cachedCorrections)
         scope.launch {
+            // Remote corrections belong to the optional metadata services.
+            // Wait until metadata is really enabled, then load them once.
+            settings.flow
+                .map { it.metadataServicesEnabled }
+                .distinctUntilChanged()
+                .filter { it }
+                .first()
             val repo = quietly { settings.flow.first().updateRepo }.orEmpty()
             if (repo.isNotBlank()) {
                 val remote = quietly {

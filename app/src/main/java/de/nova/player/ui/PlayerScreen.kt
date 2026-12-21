@@ -11,7 +11,6 @@ import android.widget.Button as AndroidButton
 import android.widget.ImageButton
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -64,6 +63,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -164,6 +164,8 @@ fun PlayerScreen(
     // the night mode and subtitle values never start with defaults.
     val prefsState by app.settings.flow.collectAsState(initial = null)
     val prefs = prefsState ?: Settings()
+    val skipServicesEnabled = prefs.skipServicesEnabled
+    val metadataServicesEnabled = prefs.metadataServicesEnabled
     val kind = runCatching { Kind.valueOf(kindName) }.getOrDefault(Kind.ANIME)
     val source = runCatching { SourceId.valueOf(sourceName) }.getOrNull()
         ?.let { Sources.byId(it) } ?: Sources.of(kind)
@@ -190,7 +192,11 @@ fun PlayerScreen(
     var remaining by remember { mutableStateOf(0) }
     var playerFocusRequest by remember { mutableStateOf(0) }
     var playbackStarted by remember(now.url) { mutableStateOf(false) }
-    var skipStamps by remember(now.url) { mutableStateOf<List<SkipStamp>?>(null) }
+    // The local fallback needs no duration and no service. In service mode the
+    // list stays null until the provider chain has answered.
+    var skipStamps by remember(now.url, skipServicesEnabled) {
+        mutableStateOf<List<SkipStamp>?>(if (skipServicesEnabled) null else emptyList())
+    }
     var durationMs by remember(now.url) { mutableStateOf(0L) }
     var playerHoster by remember(now.url) { mutableStateOf("") }
     var playerTrack by remember(now.url) { mutableStateOf("") }
@@ -204,12 +210,13 @@ fun PlayerScreen(
         mutableStateOf(SkipUiState(false, null, "", null, false, false))
     }
     val skipSettings = remember(
+        prefs.skipServicesEnabled,
         prefs.skipAutoEnabled,
         prefs.skipAutoCountdownSeconds,
         prefs.skipAutoTypes
     ) {
         SkipSettings(
-            autoEnabled = prefs.skipAutoEnabled,
+            autoEnabled = prefs.skipServicesEnabled && prefs.skipAutoEnabled,
             countdownSeconds = prefs.skipAutoCountdownSeconds,
             autoTypes = prefs.skipAutoTypes.mapNotNull { name ->
                 SkipType.entries.firstOrNull { it.name == name }
@@ -473,7 +480,13 @@ fun PlayerScreen(
         skipStamps?.let { skipController.setStamps(it, fallback = it.isEmpty()) }
     }
 
-    LaunchedEffect(now.url, playbackStarted, durationMs > 0) {
+    LaunchedEffect(
+        now.url,
+        playbackStarted,
+        durationMs > 0,
+        skipServicesEnabled,
+        metadataServicesEnabled
+    ) {
         if (!playbackStarted || durationMs <= 0L) return@LaunchedEffect
         val knownDuration = durationMs
         var diagMeta: TitleMetadata? = null
@@ -513,12 +526,24 @@ fun PlayerScreen(
             tmdb = diagTmdb,
             tvdb = diagTvdb
         )
+        val mode = if (skipServicesEnabled) "Dienste" else "lokal"
         Diagnose.log(
             "Skip",
-            "${titleContext()}; Einstellungen: Auto=${if (skipSettings.autoEnabled) "ja" else "nein"}, " +
-                "Countdown=${skipSettings.countdownSeconds} s, " +
-                "Typen=[${skipSettings.autoTypes.joinToString(",") { it.name }.ifEmpty { "keine" }}]"
+            if (skipServicesEnabled) {
+                "${titleContext()}; Modus=$mode; Einstellungen: " +
+                    "Auto=${if (skipSettings.autoEnabled) "ja" else "nein"}, " +
+                    "Countdown=${skipSettings.countdownSeconds} s, " +
+                    "Typen=[${skipSettings.autoTypes.joinToString(",") { it.name }.ifEmpty { "keine" }}]"
+            } else {
+                "${titleContext()}; Modus=$mode; einfacher Knopf ohne externe Dienste"
+            }
         )
+        if (!metadataServicesEnabled) {
+            logPlayer(null)
+            Diagnose.log("Skip", "${titleContext()}; Modus=$mode; keine Dienste, keine Metadaten")
+            skipStamps = emptyList()
+            return@LaunchedEffect
+        }
         skipStamps = try {
             withTimeoutOrNull(20_000) {
                 val meta = app.resolveMetadata(kind, now.url, showTitle, source.id)
@@ -536,6 +561,10 @@ fun PlayerScreen(
                     )
                 )
                 logPlayer(meta)
+                if (!skipServicesEnabled) {
+                    Diagnose.log("Skip", "${titleContext()}; Modus=$mode; keine Skip-Dienste")
+                    return@withTimeoutOrNull emptyList<SkipStamp>()
+                }
                 val titleUrl = source.titleUrl(now.url)
                 val mapped = app.mapMalEpisode(
                     kind = kind,
@@ -580,14 +609,22 @@ fun PlayerScreen(
                 result.stamps
             } ?: run {
                 logPlayer(diagMeta)
-                Diagnose.log("Skip", SkipDiagnose.timeoutLine(skipContext()))
+                if (skipServicesEnabled) {
+                    Diagnose.log("Skip", SkipDiagnose.timeoutLine(skipContext()))
+                } else {
+                    Diagnose.log("Metadaten", "${titleContext()}; Zeitüberschreitung nach 20 s")
+                }
                 emptyList()
             }
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
             logPlayer(diagMeta)
-            Diagnose.record("Skip", "${titleContext()}; Dauer=${knownDuration / 1000} s", t)
+            if (skipServicesEnabled) {
+                Diagnose.record("Skip", "${titleContext()}; Dauer=${knownDuration / 1000} s", t)
+            } else {
+                Diagnose.record("Metadaten", titleContext(), t)
+            }
             emptyList()
         }
     }
@@ -660,7 +697,9 @@ fun PlayerScreen(
                             if (!isPlaying) skipController.onPause()
                         },
                         onPlaybackStarted = {
-                            app.ensureMetadata(kind, active.url, showTitle, source.id)
+                            if (metadataServicesEnabled) {
+                                app.ensureMetadata(kind, active.url, showTitle, source.id)
+                            }
                             Diagnose.log(
                                 "Player",
                                 "${titleContext(active)}; Wiedergabe gestartet, " +
@@ -804,24 +843,6 @@ fun PlayerScreen(
             }
         }
 
-        // On TV the skip button lives inside the native controls, like
-        // Streamflix and Cloudstream. Compose does not draw over the player.
-        if (skipUi.visible && !isTv && (phoneSkipWindow || chrome)) {
-            FilledTonalButton(
-                onClick = { performSkip(skipController.onSkipPressed(), "Knopf") },
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(16.dp)
-            ) {
-                Text(
-                    text = skipUi.label +
-                        (skipUi.countdownSeconds?.let { " ($it)" } ?: ""),
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
-
         // The selected track is nowhere usable: ask before another option plays.
         val missingTrack = trackMissing
         if (missingTrack != null) {
@@ -860,60 +881,95 @@ fun PlayerScreen(
             )
         }
 
-        // A small bar with the back button and the title. It hides itself after
-        // a few seconds of playback, and it stays when the user pauses or seeks.
-        AnimatedVisibility(
-            visible = chrome,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.TopStart)
-        ) {
+        // Title bar and skip button share one top row, so the button can
+        // never be covered by the title on a phone in portrait.
+        val phoneSkipVisible = skipUi.visible && !isTv && (phoneSkipWindow || chrome)
+        if (chrome || phoneSkipVisible) {
             Row(
                 modifier = Modifier
-                    .padding(10.dp)
-                    .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(24.dp))
-                    .padding(end = 18.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top
             ) {
-                if (isTv) {
-                    // The remote must never land on this bar. The back key is
-                    // handled by BackHandler, so the icon needs no focus.
-                    Icon(
-                        Icons.Default.ArrowBack,
-                        contentDescription = "Zurück",
-                        tint = Color.White,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                } else {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.Default.ArrowBack,
-                            contentDescription = "Zurück",
-                            tint = Color.White
-                        )
+                // The title bar takes the free space left of the skip button.
+                // When the button is gone, it can use the whole width.
+                Box(modifier = Modifier.weight(1f)) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = chrome,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier.align(Alignment.TopStart)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .background(
+                                    Color.Black.copy(alpha = 0.45f),
+                                    RoundedCornerShape(24.dp)
+                                )
+                                .padding(end = 18.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isTv) {
+                                // The remote must never land on this bar. The back key is
+                                // handled by BackHandler, so the icon needs no focus.
+                                Icon(
+                                    Icons.Default.ArrowBack,
+                                    contentDescription = "Zurück",
+                                    tint = Color.White,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            } else {
+                                IconButton(onClick = onBack) {
+                                    Icon(
+                                        Icons.Default.ArrowBack,
+                                        contentDescription = "Zurück",
+                                        tint = Color.White
+                                    )
+                                }
+                            }
+                            val headline = showTitle.ifBlank { now.title }
+                            val second = now.title.takeIf { it.isNotBlank() && it != headline }
+                            if (headline.isNotBlank()) {
+                                Column(Modifier.padding(start = 2.dp)) {
+                                    Text(
+                                        text = headline,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (second != null) {
+                                        Text(
+                                            text = second,
+                                            color = Color.White.copy(alpha = 0.8f),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-                val headline = showTitle.ifBlank { now.title }
-                val second = now.title.takeIf { it.isNotBlank() && it != headline }
-                if (headline.isNotBlank()) {
-                    Column(Modifier.padding(start = 2.dp)) {
+                // On TV the skip button lives inside the native controls, like
+                // Streamflix and Cloudstream. Compose does not draw over the player.
+                if (phoneSkipVisible) {
+                    val maxSkipWidth = (LocalConfiguration.current.screenWidthDp * 0.45f)
+                        .coerceAtLeast(120f).dp
+                    FilledTonalButton(
+                        onClick = { performSkip(skipController.onSkipPressed(), "Knopf") },
+                        modifier = Modifier.widthIn(max = maxSkipWidth)
+                    ) {
                         Text(
-                            text = headline,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
+                            text = skipUi.label +
+                                (skipUi.countdownSeconds?.let { " ($it)" } ?: ""),
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (second != null) {
-                            Text(
-                                text = second,
-                                color = Color.White.copy(alpha = 0.8f),
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
                 }
             }

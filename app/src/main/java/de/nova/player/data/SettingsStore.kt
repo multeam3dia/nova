@@ -47,11 +47,17 @@ data class Settings(
     val mdbListAccessToken: String = "",
     val mdbListRefreshToken: String = "",
     val mdbListExpiresAt: Long = 0,
+    val skipServicesEnabled: Boolean = false,
     val skipAutoEnabled: Boolean = false,
     val skipAutoCountdownSeconds: Int = 5,
     val skipAutoTypes: Set<String> = SkipType.entries.map { it.name }.toSet(),
-    val animeSkipClientId: String = ""
-)
+    val animeSkipClientId: String = "",
+    val externalMetadataEnabled: Boolean = false
+) {
+    /** Metadata lookups run only when chosen directly or needed by enabled skip services. */
+    val metadataServicesEnabled: Boolean
+        get() = externalMetadataEnabled || skipServicesEnabled
+}
 
 /** Values the settings screen offers and a backup may restore. */
 object SettingsChoices {
@@ -98,6 +104,8 @@ class SettingsStore(private val context: Context) {
     private val keySkipCountdown = intPreferencesKey("skip_auto_countdown")
     private val keySkipTypes = stringPreferencesKey("skip_auto_types")
     private val keyAnimeSkip = stringPreferencesKey("animeskip_client_id")
+    private val keySkipServices = booleanPreferencesKey("skip_services_enabled")
+    private val keyExternalMetadata = booleanPreferencesKey("external_metadata_enabled")
     private val skipTypeNames = SkipType.entries.map { it.name }.toSet()
 
     val flow: Flow<Settings> = context.dataStore.data.map { prefs ->
@@ -138,12 +146,14 @@ class SettingsStore(private val context: Context) {
             mdbListAccessToken = prefs[keyMdbListAccess].orEmpty(),
             mdbListRefreshToken = prefs[keyMdbListRefresh].orEmpty(),
             mdbListExpiresAt = prefs[keyMdbListExpires]?.toLongOrNull() ?: 0L,
+            skipServicesEnabled = prefs[keySkipServices] ?: false,
             skipAutoEnabled = prefs[keySkipAuto] ?: false,
             skipAutoCountdownSeconds = (prefs[keySkipCountdown] ?: 5).coerceIn(0, 10),
             skipAutoTypes = prefs[keySkipTypes]?.let { raw ->
                 raw.split(",").map { it.trim() }.filter { it in skipTypeNames }.toSet()
             } ?: skipTypeNames,
-            animeSkipClientId = prefs[keyAnimeSkip].orEmpty()
+            animeSkipClientId = prefs[keyAnimeSkip].orEmpty(),
+            externalMetadataEnabled = prefs[keyExternalMetadata] ?: false
         )
     }
 
@@ -255,6 +265,14 @@ class SettingsStore(private val context: Context) {
             }
             backup.newEpisodesHours?.let {
                 prefs[keyCheckHours] = CheckInterval.clamp(it)
+                applied++
+            }
+            backup.skipServicesEnabled?.let {
+                prefs[keySkipServices] = it
+                applied++
+            }
+            backup.externalMetadataEnabled?.let {
+                prefs[keyExternalMetadata] = it
                 applied++
             }
         }
@@ -388,6 +406,10 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun setSkipServicesEnabled(value: Boolean) {
+        context.dataStore.edit { it[keySkipServices] = value }
+    }
+
     suspend fun setSkipAutoEnabled(value: Boolean) {
         context.dataStore.edit { it[keySkipAuto] = value }
     }
@@ -404,6 +426,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setAnimeSkipClientId(value: String) {
         context.dataStore.edit { it[keyAnimeSkip] = value.trim().take(200) }
+    }
+
+    suspend fun setExternalMetadataEnabled(value: Boolean) {
+        context.dataStore.edit { it[keyExternalMetadata] = value }
     }
 
     /** Confirmed genre choices of one profile and category. */

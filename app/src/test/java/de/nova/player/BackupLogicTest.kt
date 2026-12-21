@@ -133,7 +133,9 @@ class BackupLogicTest {
             subtitlePosition = "Mitte",
             nightAudio = true,
             playerResize = "ZOOM",
-            newEpisodesHours = 6
+            newEpisodesHours = 6,
+            skipServicesEnabled = true,
+            externalMetadataEnabled = true
         )
         val text = BackupLogic.encode(
             listOf(progress("e1")),

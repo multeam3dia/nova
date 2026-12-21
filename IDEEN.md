@@ -969,6 +969,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.63 (21.12.2026)
+
+- Player: Titelanzeige und Skip-Knopf teilen sich eine obere Reihe. Der Skip-Knopf wird besonders im Smartphone-Hochformat nicht mehr von der Titelanzeige überdeckt; lange Texte werden umbrochen.
+- Skip: Der lokale Knopf „Überspringen“ (3–120 s, einmal 85 s nach vorn) ist jetzt Standard und braucht keine externen Dienste. Skip-Dienste (AniSkip, TheIntroDB, IntroDB, AnimeSkip) lassen sich in den Einstellungen einschalten; Auto-Skip und AnimeSkip erscheinen nur bei eingeschalteten Diensten.
+- Metadaten: Externe Metadaten (TMDB, MDBList, IMDb, Kitsu) sind standardmäßig aus und in den Einstellungen einschaltbar. Sind Skip-Dienste an, laufen sie als Abhängigkeit automatisch mit.
+- Ablauf und Sicherung: Bei ausgeschalteten Diensten werden Metadaten-Abfragen, MAL-/TMDB-/TVDB-Zuordnungen, Skip-Provider, Kitsu-Vergleiche und entfernte Korrekturen ganz übersprungen. Die beiden Schalter werden in der Sicherung mitgesichert.
+
 ## Stand 0.9.62 (20.12.2026)
 
 - Hoster: Der Byse-/Filemoon-Weg schreibt jetzt für jeden Schritt eine eigene Protokollzeile samt Fehlergrund: Details, Einstellungen, Challenge, Attest, Captcha, PoW, Verify, Playback, Entschlüsselung und Ergebnis. So ist im Protokoll sofort erkennbar, an welcher Stelle Filemoon scheitert. Alte spekulative Fallbacks für alte Felder und geratene Schlüsselpaare sind entfernt; die Schlüsselwahl folgt dem Player-Skript.

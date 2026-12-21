@@ -27,6 +27,7 @@ class SeriesAnimeFilterTest {
         SeriesAnimeFilter.cachedImdb = null
         SeriesAnimeFilter.saveDetails = null
         SeriesAnimeFilter.onTrace = null
+        SeriesAnimeFilter.externalLookupEnabled = { true }
         stGenreRequests = 0
         Net.transport = { url -> page(url) }
         Net.apiTransport = { url, _, _ ->
@@ -42,6 +43,7 @@ class SeriesAnimeFilterTest {
         SeriesAnimeFilter.saveDetails = null
         SeriesAnimeFilter.onTrace = null
         SeriesAnimeFilter.clear()
+        SeriesAnimeFilter.externalLookupEnabled = { false }
     }
 
     private fun detail(imdb: String?, poster: String? = null, year: String? = null): String = buildString {
@@ -608,6 +610,26 @@ class SeriesAnimeFilterTest {
             }
         )
         assertTrue(ranked.none { it.title == "Card Captor Sakura" })
+    }
+
+    @Test
+    fun kitsuIsSkippedWhenExternalLookupIsOff() = runBlocking {
+        var kitsuCalls = 0
+        Net.apiTransport = { url, _, _ ->
+            if (url.contains("kitsu.io")) kitsuCalls += 1
+            """{"data":[]}"""
+        }
+        SeriesAnimeFilter.externalLookupEnabled = { false }
+        val messages = ArrayList<String>()
+        val hits = SearchLogic.one(Kind.ANIME, "cardcaptor", messages::add).cards
+        val ranked = SearchLogic.relevance(hits, "cardcaptor")
+        assertEquals(0, kitsuCalls)
+        assertTrue(
+            ranked.any {
+                it.title == "Card Captor Sakura" && it.source == SourceId.SERIENSTREAM
+            }
+        )
+        assertTrue(messages.any { it.contains("externe Dienste aus") })
     }
 
     @Test

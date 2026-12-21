@@ -21,7 +21,9 @@ data class BackupSettings(
     val nightAudio: Boolean? = null,
     val playerResize: String? = null,
     val newEpisodesCheck: String? = null,
-    val newEpisodesHours: Int? = null
+    val newEpisodesHours: Int? = null,
+    val skipServicesEnabled: Boolean? = null,
+    val externalMetadataEnabled: Boolean? = null
 )
 
 @Serializable
@@ -74,7 +76,9 @@ object BackupLogic {
         nightAudio = settings.nightAudio,
         playerResize = settings.playerResize,
         newEpisodesCheck = settings.newEpisodesCheck,
-        newEpisodesHours = settings.newEpisodesHours
+        newEpisodesHours = settings.newEpisodesHours,
+        skipServicesEnabled = settings.skipServicesEnabled,
+        externalMetadataEnabled = settings.externalMetadataEnabled
     )
 
     /**
