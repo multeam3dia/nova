@@ -7,7 +7,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -88,9 +90,11 @@ object SourceDomains {
     private const val DISCOVERY_TTL_MS = 6L * 60L * 60L * 1000L
     private const val DISCOVERY_RETRY_MS = 2L * 60L * 1000L
     private const val PROBE_TIMEOUT_SECONDS = 15L
-    private const val FALLBACK_TIMEOUT_SECONDS = 15L
-    private const val INFO_TIMEOUT_SECONDS = 12L
-    private const val SCRIPT_TIMEOUT_SECONDS = 15L
+    private const val FALLBACK_TIMEOUT_SECONDS = 8L
+    private const val INFO_TIMEOUT_SECONDS = 8L
+    private const val SCRIPT_TIMEOUT_SECONDS = 8L
+
+    private data class CandidateHit<T>(val origin: String, val value: T)
 
     private val infoHosts = setOf(
         "aniworld.domains", "serien.domains", "filmo.domains"
@@ -169,20 +173,15 @@ object SourceDomains {
             return
         }
         log(id, "aktuelle Domain ist nicht erreichbar")
-        val candidates = (discover(id) + site(id).known).distinctBy { hostOf(it).orEmpty() }
         val tried = HashSet<String>()
-        for (candidate in candidates) {
-            if (sameOrigin(candidate, current)) continue
-            val key = originOf(candidate) ?: continue
-            if (!tried.add(key)) continue
-            val working = probe(id, candidate)
-            if (working != null) {
-                setBase(id, working)
-                log(id, "gültige Domain aus Domainliste übernommen")
-                return
-            }
+        originOf(current)?.let { tried.add(it) }
+        val working = firstWorkingProbe(id, current, tried, site(id).known)
+        if (working != null) {
+            setBase(id, working)
+            log(id, "gültige Domain aus Domainliste übernommen")
+        } else {
+            log(id, "keine gültige Alternative gefunden")
         }
-        log(id, "keine gültige Alternative gefunden")
     }
 
     /**
@@ -193,18 +192,50 @@ object SourceDomains {
     suspend fun recover(id: SourceId, force: Boolean = false): Boolean {
         val current = base(id)
         if (!force && probe(id, current) != null) return false
-        for (candidate in alternatives(id)) {
-            val working = probe(id, candidate)
-            if (working != null) {
-                val before = base(id)
-                setBase(id, working)
-                if (!sameOrigin(before, working)) {
-                    log(id, "Alternative Domain ist erreichbar, Domain gewechselt")
-                    return true
-                }
+        val tried = HashSet<String>()
+        originOf(current)?.let { tried.add(it) }
+        val working = firstWorkingProbe(id, current, tried, site(id).known)
+            ?: return false
+        val before = base(id)
+        setBase(id, working)
+        if (sameOrigin(before, working)) return false
+        log(id, "Alternative Domain ist erreichbar, Domain gewechselt")
+        return true
+    }
+
+    /** Probes known alternatives while reading the domain list in parallel. */
+    private suspend fun firstWorkingProbe(
+        id: SourceId,
+        current: String,
+        tried: MutableSet<String>,
+        known: List<String>
+    ): String? = coroutineScope {
+        val discovery = async(Dispatchers.IO) { discover(id) }
+
+        suspend fun probeFresh(candidates: List<String>): String? {
+            val fresh = candidates
+                .mapNotNull { originOf(it) }
+                .filter { tried.add(it) }
+            return firstResult(fresh) { candidate ->
+                val result = probe(id, candidate)
+                if (result != null && !sameOrigin(result, current)) result else null
             }
         }
-        return false
+
+        val quick = probeFresh(listOf(current) + known)
+        if (quick != null) {
+            discovery.cancel()
+            quick
+        } else {
+            val found = try {
+                discovery.await()
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                emptyList()
+            }
+            probeFresh(found + listOf(current) + known)
+        }
     }
 
     /** Loads a catalog page. Tries alternatives when the request fails. */
@@ -280,30 +311,79 @@ object SourceDomains {
             val tried = HashSet<String>()
             originOf(firstUrl)?.let { tried.add(it) }
             val timeout = timeoutSeconds ?: FALLBACK_TIMEOUT_SECONDS
-            val candidates = ArrayList<String>()
-            // Another request or the startup check may have switched meanwhile.
-            candidates.add(base(id))
-            candidates.addAll(alternatives(id))
-            for (candidate in candidates) {
-                val key = originOf(candidate) ?: continue
-                if (!tried.add(key)) continue
-                val candidateUrl = rewriteTo(id, url, candidate, onlySource = false)
-                val candidateReferer = referer?.let {
-                    rewriteTo(id, it, candidate, onlySource = false)
-                }
-                try {
+
+            suspend fun findWorking(candidates: List<String>): CandidateHit<T>? {
+                val fresh = candidates
+                    .mapNotNull { originOf(it) }
+                    .filter { tried.add(it) }
+                return firstResult(fresh) { candidate ->
+                    val candidateUrl = rewriteTo(id, url, candidate, onlySource = false)
+                    val candidateReferer = referer?.let {
+                        rewriteTo(id, it, candidate, onlySource = false)
+                    }
                     val out = call(candidateUrl, candidateReferer, timeout)
-                    if (!candidateOk(out)) continue
-                    switchTo(id, candidate, finalUrl(out))
-                    return out
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (t: Throwable) {
-                    continue
+                    if (candidateOk(out)) CandidateHit(candidate, out) else null
                 }
+            }
+
+            val hit = coroutineScope {
+                // The domain list may be slow or dead. Known alternatives are
+                // tested at the same time, so they do not wait for it.
+                val discovery = async(Dispatchers.IO) { discover(id) }
+                val known = (listOf(base(id)) + site(id).known)
+                    .distinctBy { hostOf(it).orEmpty() }
+                val quick = findWorking(known)
+                if (quick != null) {
+                    discovery.cancel()
+                    quick
+                } else {
+                    val found = try {
+                        discovery.await()
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        emptyList()
+                    }
+                    val more = (found + listOf(base(id)) + site(id).known)
+                        .distinctBy { hostOf(it).orEmpty() }
+                    findWorking(more)
+                }
+            }
+            if (hit != null) {
+                switchTo(id, hit.origin, finalUrl(hit.value))
+                return hit.value
             }
             throw first
         }
+    }
+
+    /** Runs all actions at once and returns the first non-null result. */
+    private suspend fun <I, O : Any> firstResult(
+        items: List<I>,
+        action: suspend (I) -> O?
+    ): O? = coroutineScope {
+        if (items.isEmpty()) return@coroutineScope null
+        val results = Channel<O?>(Channel.UNLIMITED)
+        val jobs = items.map { item ->
+            launch {
+                val result = try {
+                    action(item)
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    null
+                }
+                results.trySend(result)
+            }
+        }
+        repeat(jobs.size) {
+            val result = results.receive()
+            if (result != null) {
+                jobs.forEach { it.cancel() }
+                return@coroutineScope result
+            }
+        }
+        null
     }
 
     private suspend fun alternatives(id: SourceId): List<String> {
@@ -351,8 +431,8 @@ object SourceDomains {
                     return@withLock emptyList()
                 }
             }
-            discoveryAttemptAt[id] = innerNow
             val found = fetchFromInfo(id)
+            discoveryAttemptAt[id] = System.currentTimeMillis()
             if (found.isNotEmpty()) {
                 discovered[id] = found
                 discoveredAt[id] = innerNow
@@ -370,9 +450,13 @@ object SourceDomains {
             .mapNotNull { Net.absolute(info.infoUrl, it.groupValues[1]) }
             .take(4)
             .toList()
-        for (script in scripts) {
-            val js = infoText(script, SCRIPT_TIMEOUT_SECONDS) ?: continue
-            text.append('\n').append(js)
+        val parts = coroutineScope {
+            scripts.map { script ->
+                async(Dispatchers.IO) { infoText(script, SCRIPT_TIMEOUT_SECONDS) }
+            }.awaitAll()
+        }
+        for (js in parts) {
+            if (js != null) text.append('\n').append(js)
         }
         return parseOrigins(id, text.toString())
     }

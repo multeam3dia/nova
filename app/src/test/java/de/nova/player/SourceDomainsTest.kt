@@ -6,6 +6,7 @@ import de.nova.player.source.AniworldSource
 import de.nova.player.source.FilmoSource
 import de.nova.player.source.SerienstreamSource
 import de.nova.player.source.SourceDomains
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -13,6 +14,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.net.UnknownHostException
+import java.util.concurrent.atomic.AtomicInteger
 
 class SourceDomainsTest {
 
@@ -353,6 +355,115 @@ class SourceDomainsTest {
         assertEquals("https://filmo.cx", SourceDomains.base(SourceId.FILMO))
         assertEquals(1, pageRequests)
         assertEquals(2, cxPostCalls)
+    }
+
+    @Test
+    fun fallbackTestsAlternativesInParallelWhenDomainListFails() = runBlocking {
+        val active = AtomicInteger(0)
+        val maxActive = AtomicInteger(0)
+        Net.transport = { _ ->
+            active.incrementAndGet()
+            maxActive.updateAndGet { maxOf(it, active.get()) }
+            try {
+                delay(500)
+                throw UnknownHostException("down")
+            } finally {
+                active.decrementAndGet()
+            }
+        }
+        val start = System.nanoTime()
+        val result = runCatching { AniworldSource().search("dark") }
+        val elapsedMs = (System.nanoTime() - start) / 1_000_000L
+        assertTrue("search should fail", result.isFailure)
+        assertTrue("alternatives should run together, max $maxActive", maxActive.get() >= 2)
+        assertTrue("fallback took ${elapsedMs}ms", elapsedMs < 1500)
+        assertEquals("https://aniworld.to", SourceDomains.base(SourceId.ANIWORLD))
+    }
+
+    @Test
+    fun domainListScriptsLoadInParallel() = runBlocking {
+        val active = AtomicInteger(0)
+        val maxActive = AtomicInteger(0)
+        Net.transport = { url ->
+            when {
+                url == "https://aniworld.to/suche?term=dark" ->
+                    throw UnknownHostException("down")
+                url.startsWith("https://aniworld.domains/assets/") -> {
+                    active.incrementAndGet()
+                    maxActive.updateAndGet { maxOf(it, active.get()) }
+                    try {
+                        delay(500)
+                        if (url.endsWith("/c.js")) "https://aniworld.cx" else ""
+                    } finally {
+                        active.decrementAndGet()
+                    }
+                }
+                url == "https://aniworld.domains/" ->
+                    """<script src="/assets/a.js"></script>""" +
+                        """<script src="/assets/b.js"></script>""" +
+                        """<script src="/assets/c.js"></script>"""
+                url == "https://aniworld.cx/suche?term=dark" ->
+                    """<a href="/anime/dark"><img alt="Dark" src="https://x/d.jpg"></a>"""
+                url.startsWith("https://aniworld.") ||
+                    url.startsWith("https://anicloud.") ||
+                    url.startsWith("http://186.2.175.111/") ->
+                    throw UnknownHostException("down")
+                else -> throw IllegalArgumentException("No fixture for $url")
+            }
+        }
+        val start = System.nanoTime()
+        val cards = AniworldSource().search("dark")
+        val elapsedMs = (System.nanoTime() - start) / 1_000_000L
+        assertEquals(listOf("https://aniworld.cx/anime/dark"), cards.map { it.url })
+        assertTrue("scripts should load together, max $maxActive", maxActive.get() >= 2)
+        assertTrue("script loading took ${elapsedMs}ms", elapsedMs < 1200)
+        assertEquals("https://aniworld.cx", SourceDomains.base(SourceId.ANIWORLD))
+    }
+
+    @Test
+    fun fallbackReturnsQuickWinnerWithoutWaitingForSlowAlternative() = runBlocking {
+        Net.transport = { url ->
+            when {
+                url == "https://aniworld.to/suche?term=dark" ->
+                    throw UnknownHostException("down")
+                url == "https://aniworld.io/suche?term=dark" ->
+                    """<a href="/anime/dark"><img alt="Dark" src="https://x/d.jpg"></a>"""
+                url.startsWith("https://aniworld.") ||
+                    url.startsWith("https://anicloud.") ||
+                    url.startsWith("http://186.2.175.111/") -> {
+                    delay(2000)
+                    throw UnknownHostException("down")
+                }
+                else -> throw IllegalArgumentException("No fixture for $url")
+            }
+        }
+        val start = System.nanoTime()
+        val cards = AniworldSource().search("dark")
+        val elapsedMs = (System.nanoTime() - start) / 1_000_000L
+        assertEquals(listOf("https://aniworld.io/anime/dark"), cards.map { it.url })
+        assertTrue("fallback waited ${elapsedMs}ms for dead domains", elapsedMs < 1000)
+        assertEquals("https://aniworld.io", SourceDomains.base(SourceId.ANIWORLD))
+    }
+
+    @Test
+    fun recoverSkipsAlternativeThatRedirectsToCurrentDomain() = runBlocking {
+        Net.transport = { url ->
+            if (url.startsWith("https://aniworld.domains/")) {
+                throw UnknownHostException("down")
+            }
+            throw UnknownHostException("down")
+        }
+        Net.followTransport = { url ->
+            when (url) {
+                "https://aniworld.cc/" ->
+                    "https://aniworld.to/" to validHome("anime")
+                "https://aniworld.io/" ->
+                    "https://aniworld.io/" to validHome("anime")
+                else -> throw UnknownHostException("down")
+            }
+        }
+        assertTrue(SourceDomains.recover(SourceId.ANIWORLD, force = true))
+        assertEquals("https://aniworld.io", SourceDomains.base(SourceId.ANIWORLD))
     }
 
     @Test

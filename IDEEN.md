@@ -969,6 +969,10 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.70 (21.12.2026)
+
+- Quellen: Bei einem Domainwechsel prüft Nova die Alternativdomains gleichzeitig statt nacheinander und wartet nicht auf die Domainliste, wenn eine bekannte Alternative erreichbar ist. Antwortet die Domainliste nicht, laufen ihre Skripte parallel und haben kürzere Zeitlimits. Das normale Laden bleibt unverändert.
+
 ## Stand 0.9.69 (21.12.2026)
 
 - Quellen: Beim App-Start prüft Nova die Domains der Film Quelle, Serien Quelle und Anime Quelle. Ist eine Domain nicht erreichbar oder zeigt sie eine falsche Seite, holt Nova die aktuelle Adresse von der öffentlichen Domainliste der jeweiligen Quelle und nutzt die erste erreichbare Domain.
