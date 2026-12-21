@@ -43,4 +43,21 @@ object PlaybackChoice {
         preferredHoster: String
     ): List<Hoster> = hosters
         .sortedBy { if (it.name.equals(preferredHoster, ignoreCase = true)) 0 else 1 }
+
+    /**
+     * Entry order for automatic recovery after a playback error: the selected
+     * track first, then every remaining provider on the page, so no provider
+     * is left out when the stream breaks.
+     */
+    fun recoveryHosters(
+        hosters: List<Hoster>,
+        track: String,
+        preferredHoster: String
+    ): List<Hoster> {
+        val selected = trackHosters(hosters, track, preferredHoster)
+        val selectedKeys = selected.map { PlaybackRecovery.hosterKey(it) }.toSet()
+        val rest = fallbackHosters(hosters, preferredHoster)
+            .filter { PlaybackRecovery.hosterKey(it) !in selectedKeys }
+        return selected + rest
+    }
 }

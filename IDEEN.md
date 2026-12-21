@@ -969,6 +969,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.68 (21.12.2026)
+
+- Player: Bei einem Wiedergabefehler versucht Nova automatisch weiterzuspielen: zuerst wird derselbe Stream an der letzten Position neu geladen, danach der nächste Anbieter derselben Spur probiert. Jeder Versuch, sein Ergebnis und der Grund stehen im Protokoll; die Position wird vorher gespeichert.
+- Player: Sind alle Anbieter erfolglos, erscheint die Fehlermeldung mit „Andere Quelle versuchen“.
+
 ## Stand 0.9.67 (21.12.2026)
 
 - Player: Das Protokoll schreibt jetzt Pause und Fortsetzen mit Grund (z. B. Benutzer, Audio-Fokus verloren, Audio-Ausgang getrennt, Fernbedienung), angehaltene Wiedergabe mit Unterdrückungsgrund, Pufferstart und Pufferende mit Pufferzeit sowie Fehler mit verständlicher Ursache, Kennung, Meldung, Ursachenkette, Position, Zustand, Anbieter und Pufferstatus.

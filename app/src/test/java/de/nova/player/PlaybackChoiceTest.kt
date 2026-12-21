@@ -62,6 +62,21 @@ class PlaybackChoiceTest {
     }
 
     @Test
+    fun recoveryTriesSelectedTrackFirstThenAllRemainingProviders() {
+        val hosters = listOf(
+            hoster("Filemoon", "Englisch"),
+            hoster("VOE", "Deutsch · Synchron"),
+            hoster("Doodstream", "Englisch"),
+            hoster("Byse", "Deutsch · Synchron")
+        )
+        val result = PlaybackChoice.recoveryHosters(hosters, "Deutsch", "VOE")
+        assertEquals(
+            listOf("VOE", "Byse", "Filemoon", "Doodstream"),
+            result.map { it.name }
+        )
+    }
+
+    @Test
     fun fallbackPutsPreferredHosterFirstAndKeepsPageOrder() {
         val hosters = listOf(
             hoster("Filemoon", "Englisch"),

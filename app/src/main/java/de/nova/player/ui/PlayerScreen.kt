@@ -111,11 +111,18 @@ import de.nova.player.data.TitleDiagnose
 import de.nova.player.metadata.TitleMetadata
 import de.nova.player.player.DynamicRangeCompressor
 import de.nova.player.player.PlaybackChoice
+import de.nova.player.player.PlaybackRecovery
 import de.nova.player.player.PlaybackStartGate
 import de.nova.player.player.PlayerResize
+import de.nova.player.player.RecoveryAttempt
 import de.nova.player.player.playbackBufferEndLine
 import de.nova.player.player.playbackBufferStartLine
 import de.nova.player.player.playbackErrorLine
+import de.nova.player.player.playbackErrorReason
+import de.nova.player.player.recoveryAttemptLine
+import de.nova.player.player.recoveryExhaustedLine
+import de.nova.player.player.recoveryFailedLine
+import de.nova.player.player.recoverySuccessLine
 import de.nova.player.player.playbackHeldLine
 import de.nova.player.player.playbackPauseLine
 import de.nova.player.player.playbackResumeLine
@@ -150,8 +157,15 @@ private const val PHONE_SKIP_VISIBLE_MS = 6_000L
 
 private sealed interface PlayState {
     data object Loading : PlayState
-    data class Ready(val stream: Stream, val hoster: String) : PlayState
-    data class Fail(val message: String) : PlayState
+    data class Ready(
+        val stream: Stream,
+        val hoster: String,
+        val hosterKey: String = hoster
+    ) : PlayState
+    data class Fail(
+        val message: String,
+        val title: String = "Kein Stream gefunden"
+    ) : PlayState
 }
 
 @Composable
@@ -192,6 +206,13 @@ fun PlayerScreen(
     var advancing by remember { mutableStateOf(false) }
     var state by remember(pageUrl) { mutableStateOf<PlayState>(PlayState.Loading) }
     var attempt by remember(pageUrl) { mutableStateOf(0) }
+    // Automatic resume after a playback error: one same-stream reload, then
+    // each remaining provider once, always from the last position.
+    val recovery = remember(now.url) { PlaybackRecovery() }
+    var recoveryPending by remember(now.url) { mutableStateOf<RecoveryAttempt?>(null) }
+    var recoveryStartMs by remember(now.url) { mutableStateOf<Long?>(null) }
+    var playbackReloadToken by remember(now.url) { mutableStateOf(0) }
+    var recovering by remember(now.url) { mutableStateOf(false) }
     // The small back button and the title show at the start and after a key
     // press, and they stay while the film is paused.
     var chrome by remember { mutableStateOf(true) }
@@ -311,6 +332,10 @@ fun PlayerScreen(
 
     LaunchedEffect(now.url, attempt) {
         state = PlayState.Loading
+        recovering = false
+        recoveryPending = null
+        // A manual retry after a playback error continues at the last position.
+        recoveryStartMs = positionMs.takeIf { it > 0L }
         val settings = app.settings.flow.first()
         state = try {
             val hosters = source.hosters(now.url)
@@ -321,16 +346,22 @@ fun PlayerScreen(
                 var last: Throwable? = null
                 var chosen: de.nova.player.core.Hoster? = null
                 val failures = ArrayList<String>()
+                val failedHosters = mutableSetOf<String>()
                 suspend fun tryAll(candidates: List<de.nova.player.core.Hoster>): PlayState.Ready? {
                     for (hoster in candidates) {
                         try {
                             val stream = source.resolve(hoster, now.url)
                             chosen = hoster
-                            return PlayState.Ready(stream, hoster.name)
+                            return PlayState.Ready(
+                                stream,
+                                hoster.name,
+                                PlaybackRecovery.hosterKey(hoster)
+                            )
                         } catch (c: kotlinx.coroutines.CancellationException) {
                             throw c
                         } catch (t: Throwable) {
                             last = t
+                            failedHosters.add(PlaybackRecovery.hosterKey(hoster))
                             failures.add(
                                 "${hoster.name}: ${t.javaClass.simpleName}: ${t.message.orEmpty()}"
                             )
@@ -376,8 +407,10 @@ fun PlayerScreen(
                     tracked
                 }
                 if (ready != null) {
+                    recovery.startFresh(ready.hosterKey, failedHosters)
                     playerHoster = ready.hoster
-                    playerTrack = settings.track
+                    playerTrack = chosen?.trackLabel?.ifBlank { settings.track }
+                        ?: settings.track
                     playerFailures = failures
                     playerFallback = fallbackChosen
                     Diagnose.log(
@@ -694,6 +727,153 @@ fun PlayerScreen(
     } else null
     val tvSkipActive = isTv && skipUi.visible && !nextOfferVisible && trackMissing == null
 
+    fun handlePlaybackError(
+        error: androidx.media3.common.PlaybackException,
+        errorPositionMs: Long
+    ) {
+        if (recovering) return
+        val ready = state as? PlayState.Ready ?: return
+        val reason = playbackErrorReason(error)
+        val lastPosition = errorPositionMs.coerceAtLeast(0L)
+        val current = now
+        val activeHoster = ready.hoster
+        val activeTrack = playerTrack.ifBlank { "Standard" }
+        positionMs = lastPosition
+        if (lastPosition > 0L) {
+            saveProgress(current, lastPosition, durationMs, true)
+        }
+        recoveryPending?.let { pending ->
+            Diagnose.log(
+                "Player",
+                "${titleContext(current)}; ${recoveryFailedLine(pending, reason)}"
+            )
+            recoveryPending = null
+        }
+        if (recovery.takeSameStreamRetry()) {
+            val recoveryAttempt = recovery.recordAttempt(
+                PlaybackRecovery.SAME_STREAM,
+                activeHoster,
+                activeTrack,
+                lastPosition,
+                reason
+            )
+            Diagnose.log(
+                "Player",
+                "${titleContext(current)}; ${recoveryAttemptLine(recoveryAttempt)}"
+            )
+            recoveryPending = recoveryAttempt
+            recoveryStartMs = lastPosition
+            playbackReloadToken += 1
+            return
+        }
+        recovering = true
+        scope.launch {
+            try {
+                val settings = app.settings.flow.first()
+                if (now.url != current.url) return@launch
+                state = PlayState.Loading
+                val hosters = try {
+                    source.hosters(current.url)
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    Diagnose.record("Player", titleContext(current), t)
+                    Diagnose.log(
+                        "Player",
+                        "${titleContext(current)}; Automatische Wiederaufnahme beendet: " +
+                            "Anbieterliste konnte nicht geladen werden, " +
+                            "Grund=Anbieterliste nicht abrufbar, Position=$lastPosition ms"
+                    )
+                    if (now.url == current.url) {
+                        state = PlayState.Fail(
+                            "Die Anbieterliste konnte nicht geladen werden.",
+                            "Wiedergabe fehlgeschlagen"
+                        )
+                    }
+                    return@launch
+                }
+                if (now.url != current.url) return@launch
+                val candidates = if (fallbackChosen) {
+                    PlaybackChoice.fallbackHosters(hosters, settings.hoster)
+                } else {
+                    PlaybackChoice.recoveryHosters(hosters, settings.track, settings.hoster)
+                }
+                var nextReady: PlayState.Ready? = null
+                while (true) {
+                    if (now.url != current.url) return@launch
+                    val next = recovery.nextHoster(candidates) ?: break
+                    val nextKey = PlaybackRecovery.hosterKey(next)
+                    val recoveryAttempt = recovery.recordAttempt(
+                        PlaybackRecovery.NEXT_PROVIDER,
+                        next.name,
+                        next.trackLabel.ifBlank { activeTrack },
+                        lastPosition,
+                        reason
+                    )
+                    Diagnose.log(
+                        "Player",
+                        "${titleContext(current)}; ${recoveryAttemptLine(recoveryAttempt)}"
+                    )
+                    try {
+                        val stream = source.resolve(next, current.url)
+                        if (now.url != current.url) return@launch
+                        recovery.startProvider(nextKey)
+                        playerHoster = next.name
+                        playerTrack = next.trackLabel.ifBlank { settings.track }
+                        recoveryPending = recoveryAttempt
+                        nextReady = PlayState.Ready(stream, next.name, nextKey)
+                        break
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        Diagnose.record("Player", titleContext(current), t)
+                        Diagnose.log(
+                            "Player",
+                            "${titleContext(current)}; " +
+                                recoveryFailedLine(
+                                    recoveryAttempt,
+                                    "Anbieter konnte nicht geladen werden"
+                                )
+                        )
+                    }
+                }
+                if (now.url != current.url) return@launch
+                val readyNext = nextReady
+                if (readyNext == null) {
+                    Diagnose.log(
+                        "Player",
+                        "${titleContext(current)}; ${recoveryExhaustedLine(reason, activeTrack)}"
+                    )
+                    state = PlayState.Fail(
+                        "Kein weiterer Anbieter hat funktioniert.",
+                        "Wiedergabe fehlgeschlagen"
+                    )
+                } else {
+                    recoveryStartMs = lastPosition
+                    playbackReloadToken += 1
+                    state = readyNext
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                Diagnose.record("Player", titleContext(current), t)
+                Diagnose.log(
+                    "Player",
+                    "${titleContext(current)}; Automatische Wiederaufnahme beendet: " +
+                        "Grund=Unerwarteter Fehler bei der Wiederaufnahme, Position=$lastPosition ms"
+                )
+                if (now.url == current.url) {
+                    state = PlayState.Fail(
+                        "Die Wiederaufnahme hat nicht funktioniert.",
+                        "Wiedergabe fehlgeschlagen"
+                    )
+                }
+            } finally {
+                recovering = false
+            }
+        }
+    }
+
     // The remote back key leaves the player.
     BackHandler { onBack() }
 
@@ -716,11 +896,12 @@ fun PlayerScreen(
                 // Each episode gets its own player view and its own snapshot.
                 // A late callback then never saves an old position under the
                 // URL of the episode that already plays.
-                key(now.url) {
+                key(now.url, playbackReloadToken) {
                     val active = now
+                    val startAt = recoveryStartMs ?: resumeMs
                     VideoSurface(
                         stream = current.stream,
-                        startMs = resumeMs,
+                        startMs = startAt,
                         onPlayingChanged = { isPlaying, buffering ->
                             // Buffering is not a pause; the controls and the skip
                             // button still hide after their timeout.
@@ -731,10 +912,17 @@ fun PlayerScreen(
                             if (metadataServicesEnabled) {
                                 app.ensureMetadata(kind, active.url, showTitle, source.id)
                             }
+                            recoveryPending?.let { pending ->
+                                Diagnose.log(
+                                    "Player",
+                                    "${titleContext(active)}; ${recoverySuccessLine(pending)}"
+                                )
+                                recoveryPending = null
+                            }
                             Diagnose.log(
                                 "Player",
                                 "${titleContext(active)}; Wiedergabe gestartet, " +
-                                    "Start=${resumeMs} ms, Hoster=${playerHoster.ifBlank { "unbekannt" }}, " +
+                                    "Start=$startAt ms, Hoster=${playerHoster.ifBlank { "unbekannt" }}, " +
                                     "Spur=${TitleDiagnose.quoted(playerTrack.ifBlank { "Standard" })}"
                             )
                             playbackStarted = true
@@ -745,6 +933,9 @@ fun PlayerScreen(
                                 "${titleContext(active)}; " +
                                     "Hoster=${playerHoster.ifBlank { "unbekannt" }}; $event"
                             )
+                        },
+                        onPlaybackError = { error, position ->
+                            handlePlaybackError(error, position)
                         },
                         // The player view owns the keys of the remote, so it reports
                         // every key press, seek and shown controller to Compose.
@@ -829,7 +1020,7 @@ fun PlayerScreen(
                         modifier = Modifier.padding(24.dp)
                     ) {
                         Text(
-                            text = "Kein Stream gefunden",
+                            text = current.title,
                             color = Color.White,
                             style = MaterialTheme.typography.titleMedium
                         )
@@ -1265,6 +1456,7 @@ private fun VideoSurface(
     /** Last report before the player closes. Not throttled. */
     onProgressFinal: (Long, Long) -> Unit = onProgress,
     onPlaybackEvent: (String) -> Unit = {},
+    onPlaybackError: (androidx.media3.common.PlaybackException, Long) -> Unit = { _, _ -> },
     onPosition: (Long, Long) -> Unit = { _, _ -> },
     onSeek: (Long) -> Unit = {},
     skipSeek: SkipSeek? = null,
@@ -1389,7 +1581,7 @@ private fun VideoSurface(
                     }
                     .build()
                 setMediaItem(item)
-                if (startMs > 5000) seekTo(startMs)
+                if (startMs > 0) seekTo(startMs)
                 prepare()
                 playWhenReady = true
             }
@@ -1511,10 +1703,11 @@ private fun VideoSurface(
                 val bufferedMs = if (buffering && since != null) {
                     (nowMs() - since).coerceAtLeast(0L)
                 } else null
+                val errorPosition = positionMs()
                 onPlaybackEvent(
                     playbackErrorLine(
                         error,
-                        positionMs(),
+                        errorPosition,
                         durationMs(),
                         player.playbackState,
                         player.playWhenReady,
@@ -1523,6 +1716,7 @@ private fun VideoSurface(
                 )
                 buffering = false
                 bufferStartedAtMs = null
+                onPlaybackError(error, errorPosition)
             }
         }
         player.addListener(listener)
