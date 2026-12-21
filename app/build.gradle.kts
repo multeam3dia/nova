@@ -21,8 +21,8 @@ android {
         minSdk = 22
         targetSdk = 34
         // The release workflow passes the version from the git tag.
-        versionCode = (project.findProperty("VER_CODE") as String?)?.toIntOrNull() ?: 81
-        versionName = (project.findProperty("VER_NAME") as String?) ?: "0.9.70"
+        versionCode = (project.findProperty("VER_CODE") as String?)?.toIntOrNull() ?: 82
+        versionName = (project.findProperty("VER_NAME") as String?) ?: "0.9.71"
         // Client-ID aus dem MDBList-Developer-Portal (Device-Code-App). Sie ist
         // öffentlich, kein Secret. Leer → OAuth-Schaltfläche in der UI deaktiviert.
         buildConfigField("String", "MDBLIST_CLIENT_ID", "\"\"")
@@ -108,6 +108,7 @@ dependencies {
 
     implementation("io.coil-kt:coil-compose:2.6.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
     implementation("com.squareup.okhttp3:okhttp-urlconnection:4.12.0")
     implementation("org.jsoup:jsoup:1.17.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")

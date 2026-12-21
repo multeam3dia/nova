@@ -23,7 +23,8 @@ data class BackupSettings(
     val newEpisodesCheck: String? = null,
     val newEpisodesHours: Int? = null,
     val skipServicesEnabled: Boolean? = null,
-    val externalMetadataEnabled: Boolean? = null
+    val externalMetadataEnabled: Boolean? = null,
+    val dnsProvider: String? = null
 )
 
 @Serializable
@@ -78,7 +79,8 @@ object BackupLogic {
         newEpisodesCheck = settings.newEpisodesCheck,
         newEpisodesHours = settings.newEpisodesHours,
         skipServicesEnabled = settings.skipServicesEnabled,
-        externalMetadataEnabled = settings.externalMetadataEnabled
+        externalMetadataEnabled = settings.externalMetadataEnabled,
+        dnsProvider = settings.dnsProvider
     )
 
     /**

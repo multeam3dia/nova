@@ -6,7 +6,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.Call
 import okhttp3.Callback
-import okhttp3.Dns
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -46,13 +45,20 @@ object Net {
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(40, TimeUnit.SECONDS)
         .callTimeout(60, TimeUnit.SECONDS)
-        .dns(object : Dns {
-            override fun lookup(hostname: String): List<InetAddress> =
-                ipv4First(Dns.SYSTEM.lookup(hostname))
-        })
+        .dns(DnsResolver)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
+
+    /**
+     * For long media streams: same DNS, cookies and connection pool, but no
+     * total call timeout that would cut a long film or episode in the middle.
+     */
+    val streamClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .callTimeout(0, TimeUnit.SECONDS)
+            .build()
+    }
 
     /** IPv4 goes first, so a broken IPv6 route cannot block the first connect. */
     internal fun ipv4First(addresses: List<InetAddress>): List<InetAddress> =

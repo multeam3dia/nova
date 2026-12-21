@@ -32,6 +32,17 @@ object Errors {
         }
     }
 
+    /** True when a name could not be resolved, also inside a wrapper error. */
+    fun isDnsProblem(t: Throwable): Boolean {
+        val seen = HashSet<Throwable>()
+        var current: Throwable? = t
+        while (current != null && seen.add(current)) {
+            if (current is UnknownHostException) return true
+            current = current.cause
+        }
+        return false
+    }
+
     private const val DEFAULT = "Etwas hat nicht geklappt. Bitte nochmal versuchen."
 
     /**

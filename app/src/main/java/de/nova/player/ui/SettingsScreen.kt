@@ -37,6 +37,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import de.nova.player.BuildConfig
+import de.nova.player.core.DnsProviders
+import de.nova.player.core.DnsResolver
 import de.nova.player.data.BackupLogic
 import de.nova.player.data.CheckInterval
 import de.nova.player.data.CheckMode
@@ -53,6 +55,7 @@ import de.nova.player.metadata.EmbeddedSecrets
 import de.nova.player.metadata.MdbListOAuth
 import de.nova.player.metadata.MetadataStore
 import de.nova.player.skip.SkipType
+import de.nova.player.source.SourceDomains
 import de.nova.player.update.Updater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -324,6 +327,10 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
 
     SettingsDivider()
 
+    DnsSettingsSection(store, settings)
+
+    SettingsDivider()
+
     SectionTitle("Profile")
     Text(
         text = "Jedes Profil hat eine eigene Favoritenliste und einen eigenen Fortschritt. " +
@@ -392,6 +399,82 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
     SettingsDivider()
 
     MetadataSettings(store, settings)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DnsSettingsSection(store: SettingsStore, settings: Settings) {
+    val scope = rememberCoroutineScope()
+    val providers = DnsProviders.all
+    val selected = providers.indexOfFirst { it.id == settings.dnsProvider }.coerceAtLeast(0)
+    var testing by remember { mutableStateOf(false) }
+    var testRun by remember { mutableStateOf(0) }
+    var note by remember { mutableStateOf<String?>(null) }
+
+    SectionTitle("DNS")
+    Text(
+        text = "Bei DNS-Sperren können die Quellen nicht laden. Mit DNS über HTTPS " +
+            "fragt Nova einen anderen DNS-Server. Die Einstellung gilt sofort für die App.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    ChipFlow(
+        labels = providers.map { it.label },
+        selected = selected,
+        onSelect = { index ->
+            val provider = providers.getOrNull(index) ?: return@ChipFlow
+            testRun++
+            testing = false
+            note = null
+            scope.launch { store.setDnsProvider(provider.id) }
+        },
+        markSelected = true
+    )
+    Text(
+        text = "„System“ nutzt den DNS-Server des Geräts. Die anderen Server nutzen " +
+            "DNS über HTTPS und können DNS-Sperren umgehen.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    FilledTonalButton(
+        onClick = {
+            if (testing) return@FilledTonalButton
+            testing = true
+            note = "DNS wird getestet …"
+            val run = ++testRun
+            val provider = settings.dnsProvider
+            scope.launch {
+                val result = DnsResolver.test(provider, SourceDomains.dnsTestHosts())
+                if (run != testRun) return@launch
+                note = when {
+                    result.allAnswered -> "DNS antwortet für alle Quellen."
+                    result.answered > 0 ->
+                        "DNS antwortet nur für ${result.answered} von ${result.total} Quellen."
+                    else -> "Keine Antwort. Bitte einen anderen Server wählen oder die Verbindung prüfen."
+                }
+                testing = false
+            }
+        },
+        modifier = Modifier
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .focusRing(RoundedCornerShape(24.dp))
+    ) {
+        Text(
+            if (testing) "Test läuft …" else "DNS testen",
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+    note?.let { text ->
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

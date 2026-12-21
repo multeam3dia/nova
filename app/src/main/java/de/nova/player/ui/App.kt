@@ -41,6 +41,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.compose.rememberNavController
 import de.nova.player.NovaApp
 import de.nova.player.core.Details
+import de.nova.player.core.DnsIssue
 import de.nova.player.core.Episode
 import de.nova.player.core.PersonHit
 import de.nova.player.data.CheckInterval
@@ -225,12 +226,19 @@ fun NovaRoot() {
     // The dialog shows above every screen except the player. During an
     // episode or film it waits until the player is left.
     val release = pendingUpdate
+    val dnsIssue by DnsIssue.visible.collectAsState()
     if (release != null && UpdatePolicy.showDialog(inPlayer)) {
         UpdateDialog(
             release = release,
             onLater = { app.dismissUpdate(false) },
             onSkip = { app.dismissUpdate(true) },
             onInstallStarted = { app.markUpdateInstallStarted(release) }
+        )
+    } else if (dnsIssue && !inPlayer) {
+        DnsDialog(
+            store = app.settings,
+            currentProvider = settings.dnsProvider,
+            onClose = { DnsIssue.dismiss() }
         )
     }
 }

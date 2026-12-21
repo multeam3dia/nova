@@ -1,5 +1,7 @@
 package de.nova.player.source
 
+import de.nova.player.core.DnsIssue
+import de.nova.player.core.Errors
 import de.nova.player.core.HttpError
 import de.nova.player.core.Net
 import de.nova.player.core.SourceId
@@ -19,6 +21,7 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Keeps one working base address per catalog.
@@ -133,6 +136,16 @@ object SourceDomains {
 
     /** Active base without a trailing slash. */
     fun base(id: SourceId): String = active[id] ?: site(id).defaultBase
+
+    /** Hostnames of the active catalog bases for the DNS test, never raw IPs. */
+    fun dnsTestHosts(): List<String> = SourceId.entries.mapNotNull { id ->
+        val current = hostOf(base(id))
+        if (current != null && !ipv4.matches(current)) {
+            current
+        } else {
+            hostOf(site(id).defaultBase)
+        }
+    }.distinct()
 
     /** Path and query of a catalog URL, independent of the host it uses. */
     fun path(url: String): String {
@@ -311,6 +324,18 @@ object SourceDomains {
             val tried = HashSet<String>()
             originOf(firstUrl)?.let { tried.add(it) }
             val timeout = timeoutSeconds ?: FALLBACK_TIMEOUT_SECONDS
+            val sawDns = AtomicBoolean(false)
+            val sawBlocked = AtomicBoolean(false)
+            val sawOther = AtomicBoolean(false)
+
+            fun noteFailure(t: Throwable) {
+                when {
+                    Errors.isDnsProblem(t) -> sawDns.set(true)
+                    t is HttpError && t.code in setOf(403, 451, 503) -> sawBlocked.set(true)
+                    else -> sawOther.set(true)
+                }
+            }
+            noteFailure(first)
 
             suspend fun findWorking(candidates: List<String>): CandidateHit<T>? {
                 val fresh = candidates
@@ -321,8 +346,18 @@ object SourceDomains {
                     val candidateReferer = referer?.let {
                         rewriteTo(id, it, candidate, onlySource = false)
                     }
-                    val out = call(candidateUrl, candidateReferer, timeout)
-                    if (candidateOk(out)) CandidateHit(candidate, out) else null
+                    val out = try {
+                        call(candidateUrl, candidateReferer, timeout)
+                    } catch (t: Throwable) {
+                        noteFailure(t)
+                        throw t
+                    }
+                    if (candidateOk(out)) {
+                        CandidateHit(candidate, out)
+                    } else {
+                        sawBlocked.set(true)
+                        null
+                    }
                 }
             }
 
@@ -353,6 +388,8 @@ object SourceDomains {
                 switchTo(id, hit.origin, finalUrl(hit.value))
                 return hit.value
             }
+            val dnsSuspect = sawDns.get() || (sawBlocked.get() && !sawOther.get())
+            if (dnsSuspect && DnsIssue.report()) log(id, "DNS-Problem erkannt")
             throw first
         }
     }

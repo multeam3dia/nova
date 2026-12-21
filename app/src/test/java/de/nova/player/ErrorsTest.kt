@@ -4,6 +4,7 @@ import de.nova.player.core.Errors
 import de.nova.player.core.HttpError
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -49,6 +50,14 @@ class ErrorsTest {
         assertEquals(generic, Errors.message(IllegalStateException("No stream found")))
         assertEquals(generic, Errors.message(IllegalStateException("Kein Stream gefunden")))
         assertEquals(generic, Errors.message(RuntimeException("java.io.IOException")))
+    }
+
+    @Test
+    fun dnsProblemIsRecognizedInCauseChain() {
+        assertTrue(Errors.isDnsProblem(UnknownHostException("blocked")))
+        assertTrue(Errors.isDnsProblem(IllegalStateException("wrap", UnknownHostException("blocked"))))
+        assertFalse(Errors.isDnsProblem(SocketTimeoutException("timeout")))
+        assertFalse(Errors.isDnsProblem(IllegalStateException("other")))
     }
 
     @Test

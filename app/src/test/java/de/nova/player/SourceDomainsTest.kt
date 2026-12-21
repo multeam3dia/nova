@@ -1,5 +1,6 @@
 package de.nova.player
 
+import de.nova.player.core.DnsIssue
 import de.nova.player.core.Net
 import de.nova.player.core.SourceId
 import de.nova.player.source.AniworldSource
@@ -10,6 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -21,6 +23,7 @@ class SourceDomainsTest {
     @Before
     fun setUp() {
         SourceDomains.resetForTests()
+        DnsIssue.resetForTests()
         Net.transport = null
         Net.followTransport = null
     }
@@ -28,6 +31,7 @@ class SourceDomainsTest {
     @After
     fun tearDown() {
         SourceDomains.resetForTests()
+        DnsIssue.resetForTests()
         Net.transport = null
         Net.followTransport = null
     }
@@ -208,6 +212,45 @@ class SourceDomainsTest {
         assertEquals(listOf("https://aniworld.cc/anime/dark"), cards.map { it.url })
         assertEquals("https://aniworld.cc", SourceDomains.base(SourceId.ANIWORLD))
         assertTrue(seen.contains("https://aniworld.cc/suche?term=dark"))
+        assertFalse(DnsIssue.visible.value)
+    }
+
+    @Test
+    fun dnsFailureOnAllDomainsReportsDnsIssue() = runBlocking {
+        val logs = ArrayList<String>()
+        SourceDomains.onTrace = { logs += it }
+        Net.transport = { throw UnknownHostException("no dns") }
+        runCatching { AniworldSource().search("dark") }
+        assertTrue(DnsIssue.visible.value)
+        assertTrue(logs.any { it == "Anime Quelle: DNS-Problem erkannt" })
+    }
+
+    @Test
+    fun otherFailureDoesNotReportDnsIssue() = runBlocking {
+        Net.transport = { throw IllegalStateException("broken") }
+        runCatching { AniworldSource().search("dark") }
+        assertFalse(DnsIssue.visible.value)
+    }
+
+    @Test
+    fun blockedPagesOnAllDomainsReportDnsIssue() = runBlocking {
+        Net.transport = { "<html><body><h1>Diese Seite ist gesperrt.</h1></body></html>" }
+        runCatching { AniworldSource().search("dark") }
+        assertTrue(DnsIssue.visible.value)
+    }
+
+    @Test
+    fun timeoutsOnAllDomainsDoNotReportDnsIssue() = runBlocking {
+        Net.transport = { throw java.net.SocketTimeoutException("timeout") }
+        runCatching { AniworldSource().search("dark") }
+        assertFalse(DnsIssue.visible.value)
+    }
+
+    @Test
+    fun dnsTestHostsUseDomainNames() {
+        val hosts = SourceDomains.dnsTestHosts()
+        assertEquals(3, hosts.size)
+        assertTrue(hosts.all { !it.matches(Regex("""\d{1,3}(?:\.\d{1,3}){3}""")) })
     }
 
     @Test
@@ -315,6 +358,7 @@ class SourceDomainsTest {
         assertEquals("http://45.10.243.23", SourceDomains.base(SourceId.FILMO))
         assertEquals("http://45.10.243.23/movies/x", SourceDomains.rewrite(SourceId.FILMO, "https://filmo.to/movies/x"))
         assertEquals("http://45.10.243.23", FilmoSource().base)
+        assertTrue(SourceDomains.dnsTestHosts().contains("filmo.to"))
     }
 
     @Test

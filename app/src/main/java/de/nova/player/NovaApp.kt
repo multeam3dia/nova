@@ -3,6 +3,10 @@ package de.nova.player
 import android.app.Application
 import android.os.Build
 import android.os.SystemClock
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import de.nova.player.core.DnsIssue
+import de.nova.player.core.DnsResolver
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
 import de.nova.player.core.SourceId
@@ -74,7 +78,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 
-class NovaApp : Application() {
+class NovaApp : Application(), ImageLoaderFactory {
 
     lateinit var settings: SettingsStore
         private set
@@ -133,6 +137,7 @@ class NovaApp : Application() {
         Diagnose.init(this)
         logStartInfo()
         Net.onTrace = { Diagnose.log("Netz", it) }
+        DnsResolver.onTrace = { Diagnose.log("DNS", it) }
         SourceDomains.onTrace = { Diagnose.log("Domain", it) }
         settings = SettingsStore(this)
         scope.launch {
@@ -255,6 +260,7 @@ class NovaApp : Application() {
         // background and keep it for the whole app run, so the first series
         // view and the first anime search do not wait for the list.
         scope.launch {
+            quietly { DnsResolver.setProvider(settings.flow.first().dnsProvider) }
             quietly { SourceDomains.checkAtStart() }
             quietly { SeriesAnimeFilter.prepare() }
         }
@@ -407,7 +413,21 @@ class NovaApp : Application() {
                 .drop(1)
                 .collect { updateScheduler.wake() }
         }
+        // A DNS change applies at once, also when it comes from a backup.
+        scope.launch {
+            settings.flow
+                .map { it.dnsProvider }
+                .distinctUntilChanged()
+                .collect { id ->
+                    DnsResolver.setProvider(id)
+                    DnsIssue.onProviderChanged()
+                }
+        }
     }
+
+    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+        .okHttpClient { Net.client }
+        .build()
 
     /**
      * Checks GitHub for a newer release. The automatic scheduler calls this

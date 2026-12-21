@@ -969,6 +969,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.71 (21.12.2026)
+
+- DNS: In den Einstellungen lässt sich ein anderer DNS-Server wählen. Die Auswahl nutzt DNS über HTTPS und gilt sofort für Quellen, Anbieter, Cover und Wiedergabe. „System“ bleibt Standard; ein Test-Knopf prüft die aktiven Quell-Domains.
+- Quellen: Scheitern die Film Quelle, Serien Quelle oder Anime Quelle nur wegen eines DNS-Problems oder einer Sperrseite auf allen Domains, zeigt Nova einen Dialog. Dort lässt sich direkt ein anderer DNS-Server wählen und testen, ohne Umweg über die Einstellungen. Der Dialog erscheint nicht im Player und nicht bei reinen Zeitüberschreitungen.
+
 ## Stand 0.9.70 (21.12.2026)
 
 - Quellen: Bei einem Domainwechsel prüft Nova die Alternativdomains gleichzeitig statt nacheinander und wartet nicht auf die Domainliste, wenn eine bekannte Alternative erreichbar ist. Antwortet die Domainliste nicht, laufen ihre Skripte parallel und haben kürzere Zeitlimits. Das normale Laden bleibt unverändert.

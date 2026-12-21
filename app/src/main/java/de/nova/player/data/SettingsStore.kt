@@ -7,6 +7,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import de.nova.player.core.DnsProviders
+import de.nova.player.core.DnsResolver
 import de.nova.player.player.PlayerResize
 import de.nova.player.skip.SkipType
 import kotlinx.coroutines.CoroutineScope
@@ -52,7 +54,8 @@ data class Settings(
     val skipAutoCountdownSeconds: Int = 5,
     val skipAutoTypes: Set<String> = SkipType.entries.map { it.name }.toSet(),
     val animeSkipClientId: String = "",
-    val externalMetadataEnabled: Boolean = false
+    val externalMetadataEnabled: Boolean = false,
+    val dnsProvider: String = DnsProviders.SYSTEM
 ) {
     /** Metadata lookups run only when chosen directly or needed by enabled skip services. */
     val metadataServicesEnabled: Boolean
@@ -106,6 +109,7 @@ class SettingsStore(private val context: Context) {
     private val keyAnimeSkip = stringPreferencesKey("animeskip_client_id")
     private val keySkipServices = booleanPreferencesKey("skip_services_enabled")
     private val keyExternalMetadata = booleanPreferencesKey("external_metadata_enabled")
+    private val keyDnsProvider = stringPreferencesKey("dns_provider")
     private val skipTypeNames = SkipType.entries.map { it.name }.toSet()
 
     val flow: Flow<Settings> = context.dataStore.data.map { prefs ->
@@ -153,7 +157,8 @@ class SettingsStore(private val context: Context) {
                 raw.split(",").map { it.trim() }.filter { it in skipTypeNames }.toSet()
             } ?: skipTypeNames,
             animeSkipClientId = prefs[keyAnimeSkip].orEmpty(),
-            externalMetadataEnabled = prefs[keyExternalMetadata] ?: false
+            externalMetadataEnabled = prefs[keyExternalMetadata] ?: false,
+            dnsProvider = DnsProviders.parse(prefs[keyDnsProvider])
         )
     }
 
@@ -273,6 +278,10 @@ class SettingsStore(private val context: Context) {
             }
             backup.externalMetadataEnabled?.let {
                 prefs[keyExternalMetadata] = it
+                applied++
+            }
+            backup.dnsProvider?.trim()?.takeIf { DnsProviders.isValid(it) }?.let {
+                prefs[keyDnsProvider] = it
                 applied++
             }
         }
@@ -430,6 +439,13 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setExternalMetadataEnabled(value: Boolean) {
         context.dataStore.edit { it[keyExternalMetadata] = value }
+    }
+
+    suspend fun setDnsProvider(value: String) {
+        if (!DnsProviders.isValid(value)) return
+        context.dataStore.edit { it[keyDnsProvider] = value }
+        // Apply right away, so a retry after the dialog uses the new DNS.
+        DnsResolver.setProvider(value)
     }
 
     /** Confirmed genre choices of one profile and category. */

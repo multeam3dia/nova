@@ -135,7 +135,8 @@ class BackupLogicTest {
             playerResize = "ZOOM",
             newEpisodesHours = 6,
             skipServicesEnabled = true,
-            externalMetadataEnabled = true
+            externalMetadataEnabled = true,
+            dnsProvider = "cloudflare"
         )
         val text = BackupLogic.encode(
             listOf(progress("e1")),

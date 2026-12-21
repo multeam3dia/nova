@@ -85,7 +85,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -1550,10 +1550,9 @@ private fun VideoSurface(
             stream.referer?.let { put("Referer", it) }
             putAll(stream.headers)
         }
-        val dataSource = DefaultHttpDataSource.Factory()
+        val dataSource = OkHttpDataSource.Factory(Net.streamClient)
             .setUserAgent(userAgent)
             .setDefaultRequestProperties(headers)
-            .setAllowCrossProtocolRedirects(true)
         val renderers = if (nightAudio) {
             object : DefaultRenderersFactory(context) {
                 override fun buildAudioSink(
