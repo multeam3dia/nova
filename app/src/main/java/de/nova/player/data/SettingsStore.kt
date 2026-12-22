@@ -1,6 +1,7 @@
 package de.nova.player.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -11,6 +12,16 @@ import de.nova.player.core.DnsProviders
 import de.nova.player.core.DnsResolver
 import de.nova.player.player.PlayerResize
 import de.nova.player.skip.SkipType
+import de.nova.player.tracking.AnimeTrackingMode
+import de.nova.player.tracking.StoredTokens
+import de.nova.player.tracking.TrackingConfig
+import de.nova.player.tracking.TrackingService
+import de.nova.player.tracking.normalizeTrackingAnimeMode
+import de.nova.player.tracking.normalizeTrackingImportService
+import de.nova.player.tracking.normalizeTrackingParallelTargets
+import de.nova.player.tracking.parseTrackingAnimeMode
+import de.nova.player.tracking.parseTrackingImportService
+import de.nova.player.tracking.parseTrackingParallelTargets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -56,11 +67,53 @@ data class Settings(
     val skipAutoTypes: Set<String> = SkipType.entries.map { it.name }.toSet(),
     val animeSkipClientId: String = "",
     val externalMetadataEnabled: Boolean = false,
-    val dnsProvider: String = DnsProviders.SYSTEM
+    val dnsProvider: String = DnsProviders.SYSTEM,
+    val trackingEnabled: Boolean = false,
+    val trackingImportService: String = "",
+    val trackingAnimeMode: String = AnimeTrackingMode.SIMKL_MDBLIST.name,
+    val trackingParallelEnabled: Boolean = false,
+    val trackingParallelTargets: String = "",
+    val trackingAutoSync: Boolean = true,
+    val trackingPlaybackProgress: Boolean = true,
+    val trackingSimklAccessToken: String = "",
+    val trackingSimklRefreshToken: String = "",
+    val trackingSimklExpiresAt: Long = 0,
+    val trackingMalAccessToken: String = "",
+    val trackingMalRefreshToken: String = "",
+    val trackingMalExpiresAt: Long = 0,
+    val trackingMdbListAccessToken: String = "",
+    val trackingMdbListRefreshToken: String = "",
+    val trackingMdbListExpiresAt: Long = 0,
+    val trackingMdbListKey: String = ""
 ) {
-    /** Metadata lookups run only when chosen directly or needed by enabled skip services. */
+    val trackingConnectedServices: Set<TrackingService>
+        get() = buildSet {
+            if (trackingSimklAccessToken.isNotBlank() || trackingSimklRefreshToken.isNotBlank()) {
+                add(TrackingService.SIMKL)
+            }
+            if (trackingMdbListAccessToken.isNotBlank() || trackingMdbListRefreshToken.isNotBlank() ||
+                trackingMdbListKey.isNotBlank()
+            ) {
+                add(TrackingService.MDBLIST)
+            }
+            if (trackingMalAccessToken.isNotBlank() || trackingMalRefreshToken.isNotBlank()) {
+                add(TrackingService.MAL)
+            }
+        }
+
+    fun trackingConfig(): TrackingConfig = TrackingConfig(
+        enabled = trackingEnabled,
+        connected = trackingConnectedServices,
+        importService = parseTrackingImportService(trackingImportService),
+        animeMode = parseTrackingAnimeMode(trackingAnimeMode),
+        parallelEnabled = trackingParallelEnabled,
+        parallelTargets = parseTrackingParallelTargets(trackingParallelTargets)
+    )
+
+    /** Metadata lookups run only when chosen directly or needed by enabled skip services or tracking. */
     val metadataServicesEnabled: Boolean
-        get() = externalMetadataEnabled || skipServicesEnabled
+        get() = externalMetadataEnabled || skipServicesEnabled ||
+            (trackingEnabled && trackingConnectedServices.isNotEmpty())
 }
 
 /** Values the settings screen offers and a backup may restore. */
@@ -114,8 +167,45 @@ class SettingsStore(private val context: Context) {
     private val keyDnsProvider = stringPreferencesKey("dns_provider")
     private val skipTypeNames = SkipType.entries.map { it.name }.toSet()
 
+    private fun keyTrackingEnabled(profile: String) =
+        booleanPreferencesKey("tracking_enabled_$profile")
+    private fun keyTrackingImportService(profile: String) =
+        stringPreferencesKey("tracking_import_service_$profile")
+    private fun keyTrackingAnimeMode(profile: String) =
+        stringPreferencesKey("tracking_anime_mode_$profile")
+    private fun keyTrackingParallelEnabled(profile: String) =
+        booleanPreferencesKey("tracking_parallel_enabled_$profile")
+    private fun keyTrackingParallelTargets(profile: String) =
+        stringPreferencesKey("tracking_parallel_targets_$profile")
+    private fun keyTrackingAutoSync(profile: String) =
+        booleanPreferencesKey("tracking_auto_sync_$profile")
+    private fun keyTrackingPlaybackProgress(profile: String) =
+        booleanPreferencesKey("tracking_playback_progress_$profile")
+    private fun keyTrackingSimklAccess(profile: String) =
+        stringPreferencesKey("tracking_simkl_access_token_$profile")
+    private fun keyTrackingSimklRefresh(profile: String) =
+        stringPreferencesKey("tracking_simkl_refresh_token_$profile")
+    private fun keyTrackingSimklExpires(profile: String) =
+        longPreferencesKey("tracking_simkl_expires_at_$profile")
+    private fun keyTrackingMalAccess(profile: String) =
+        stringPreferencesKey("tracking_mal_access_token_$profile")
+    private fun keyTrackingMalRefresh(profile: String) =
+        stringPreferencesKey("tracking_mal_refresh_token_$profile")
+    private fun keyTrackingMalExpires(profile: String) =
+        longPreferencesKey("tracking_mal_expires_at_$profile")
+    private fun keyTrackingMdbListAccess(profile: String) =
+        stringPreferencesKey("tracking_mdblist_access_token_$profile")
+    private fun keyTrackingMdbListRefresh(profile: String) =
+        stringPreferencesKey("tracking_mdblist_refresh_token_$profile")
+    private fun keyTrackingMdbListExpires(profile: String) =
+        longPreferencesKey("tracking_mdblist_expires_at_$profile")
+    private fun keyTrackingMdbListKey(profile: String) =
+        stringPreferencesKey("tracking_mdblist_key_$profile")
+
     val flow: Flow<Settings> = context.dataStore.data.map { prefs ->
         val profiles = Profiles.decode(prefs[keyProfiles])
+        val currentProfile = prefs[keyProfile]?.takeIf { it in profiles }
+            ?: LibraryStore.DEFAULT_PROFILE
         Settings(
             track = prefs[keyTrack]?.takeIf { it in SettingsChoices.tracks } ?: "Deutsch",
             hoster = prefs[keyHoster]?.takeIf { it in SettingsChoices.hosters } ?: "VOE",
@@ -132,8 +222,7 @@ class SettingsStore(private val context: Context) {
                 ?: SubtitleOptions.DEFAULT_POSITION,
             nightAudio = prefs[keyNightAudio] ?: false,
             playerResize = PlayerResize.parse(prefs[keyPlayerResize]).name,
-            profile = prefs[keyProfile]?.takeIf { it in profiles }
-                ?: LibraryStore.DEFAULT_PROFILE,
+            profile = currentProfile,
             profiles = profiles,
             updateRepo = prefs[keyRepo] ?: "multeam3dia/nova",
             skippedVersion = prefs[keySkipped].orEmpty(),
@@ -161,7 +250,30 @@ class SettingsStore(private val context: Context) {
             } ?: skipTypeNames,
             animeSkipClientId = prefs[keyAnimeSkip].orEmpty(),
             externalMetadataEnabled = prefs[keyExternalMetadata] ?: false,
-            dnsProvider = DnsProviders.parse(prefs[keyDnsProvider])
+            dnsProvider = DnsProviders.parse(prefs[keyDnsProvider]),
+            trackingEnabled = prefs[keyTrackingEnabled(currentProfile)] ?: false,
+            trackingImportService = normalizeTrackingImportService(
+                prefs[keyTrackingImportService(currentProfile)].orEmpty()
+            ),
+            trackingAnimeMode = normalizeTrackingAnimeMode(
+                prefs[keyTrackingAnimeMode(currentProfile)].orEmpty()
+            ),
+            trackingParallelEnabled = prefs[keyTrackingParallelEnabled(currentProfile)] ?: false,
+            trackingParallelTargets = normalizeTrackingParallelTargets(
+                prefs[keyTrackingParallelTargets(currentProfile)].orEmpty()
+            ),
+            trackingAutoSync = prefs[keyTrackingAutoSync(currentProfile)] ?: true,
+            trackingPlaybackProgress = prefs[keyTrackingPlaybackProgress(currentProfile)] ?: true,
+            trackingSimklAccessToken = prefs[keyTrackingSimklAccess(currentProfile)].orEmpty(),
+            trackingSimklRefreshToken = prefs[keyTrackingSimklRefresh(currentProfile)].orEmpty(),
+            trackingSimklExpiresAt = prefs[keyTrackingSimklExpires(currentProfile)] ?: 0L,
+            trackingMalAccessToken = prefs[keyTrackingMalAccess(currentProfile)].orEmpty(),
+            trackingMalRefreshToken = prefs[keyTrackingMalRefresh(currentProfile)].orEmpty(),
+            trackingMalExpiresAt = prefs[keyTrackingMalExpires(currentProfile)] ?: 0L,
+            trackingMdbListAccessToken = prefs[keyTrackingMdbListAccess(currentProfile)].orEmpty(),
+            trackingMdbListRefreshToken = prefs[keyTrackingMdbListRefresh(currentProfile)].orEmpty(),
+            trackingMdbListExpiresAt = prefs[keyTrackingMdbListExpires(currentProfile)] ?: 0L,
+            trackingMdbListKey = prefs[keyTrackingMdbListKey(currentProfile)].orEmpty()
         )
     }
 
@@ -422,6 +534,108 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun setTrackingEnabled(value: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[keyTrackingEnabled(currentProfile(prefs))] = value
+        }
+    }
+
+    suspend fun setTrackingImportService(value: String) {
+        val valid = parseTrackingImportService(value)?.name
+        context.dataStore.edit { prefs ->
+            val key = keyTrackingImportService(currentProfile(prefs))
+            if (valid == null) prefs.remove(key) else prefs[key] = valid
+        }
+    }
+
+    suspend fun setTrackingAnimeMode(value: String) {
+        val valid = AnimeTrackingMode.entries.firstOrNull { it.name == value.trim() }
+        context.dataStore.edit { prefs ->
+            val key = keyTrackingAnimeMode(currentProfile(prefs))
+            if (valid == null) prefs.remove(key) else prefs[key] = valid.name
+        }
+    }
+
+    suspend fun setTrackingParallelEnabled(value: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[keyTrackingParallelEnabled(currentProfile(prefs))] = value
+        }
+    }
+
+    suspend fun setTrackingParallelTargets(value: String) {
+        val clean = normalizeTrackingParallelTargets(value)
+        context.dataStore.edit { prefs ->
+            val key = keyTrackingParallelTargets(currentProfile(prefs))
+            if (clean.isEmpty()) prefs.remove(key) else prefs[key] = clean
+        }
+    }
+
+    suspend fun setTrackingAutoSync(value: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[keyTrackingAutoSync(currentProfile(prefs))] = value
+        }
+    }
+
+    suspend fun setTrackingPlaybackProgress(value: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[keyTrackingPlaybackProgress(currentProfile(prefs))] = value
+        }
+    }
+
+    suspend fun trackingTokens(profile: String, service: TrackingService): StoredTokens? {
+        val prefs = context.dataStore.data.first()
+        val (accessKey, refreshKey, expiresKey) = trackingTokenKeys(profile, service)
+        val access = prefs[accessKey].orEmpty()
+        val refresh = prefs[refreshKey].orEmpty()
+        if (access.isBlank() && refresh.isBlank()) return null
+        return StoredTokens(access, refresh, prefs[expiresKey] ?: 0L)
+    }
+
+    suspend fun saveTrackingTokens(profile: String, service: TrackingService, tokens: StoredTokens) {
+        context.dataStore.edit { prefs ->
+            val (accessKey, refreshKey, expiresKey) = trackingTokenKeys(profile, service)
+            if (tokens.accessToken.isBlank() && tokens.refreshToken.isBlank()) {
+                prefs.remove(accessKey)
+                prefs.remove(refreshKey)
+                prefs.remove(expiresKey)
+            } else {
+                prefs[accessKey] = tokens.accessToken
+                prefs[refreshKey] = tokens.refreshToken
+                prefs[expiresKey] = tokens.expiresAt
+            }
+        }
+    }
+
+    suspend fun clearTrackingTokens(profile: String, service: TrackingService) {
+        context.dataStore.edit { prefs ->
+            val (accessKey, refreshKey, expiresKey) = trackingTokenKeys(profile, service)
+            prefs.remove(accessKey)
+            prefs.remove(refreshKey)
+            prefs.remove(expiresKey)
+        }
+    }
+
+    suspend fun trackingMdbListKey(profile: String): String? =
+        context.dataStore.data.first()[keyTrackingMdbListKey(profile)]
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+
+    suspend fun saveTrackingMdbListKey(profile: String, key: String) {
+        val clean = key.trim().take(200)
+        context.dataStore.edit { prefs ->
+            val prefKey = keyTrackingMdbListKey(profile)
+            if (clean.isEmpty()) prefs.remove(prefKey) else prefs[prefKey] = clean
+        }
+    }
+
+    suspend fun trackingConfigFor(profile: String): TrackingConfig {
+        val prefs = context.dataStore.data.first()
+        return trackingConfigFrom(prefs, profile)
+    }
+
+    suspend fun trackingPlaybackProgressFor(profile: String): Boolean =
+        context.dataStore.data.first()[keyTrackingPlaybackProgress(profile)] ?: true
+
     suspend fun setSkipServicesEnabled(value: Boolean) {
         context.dataStore.edit { it[keySkipServices] = value }
     }
@@ -456,6 +670,59 @@ class SettingsStore(private val context: Context) {
     }
 
     /** Confirmed genre choices of one profile and category. */
+    private fun currentProfile(prefs: Preferences): String {
+        val profiles = Profiles.decode(prefs[keyProfiles])
+        return prefs[keyProfile]?.takeIf { it in profiles } ?: LibraryStore.DEFAULT_PROFILE
+    }
+
+    private fun trackingTokenKeys(
+        profile: String,
+        service: TrackingService
+    ): Triple<Preferences.Key<String>, Preferences.Key<String>, Preferences.Key<Long>> = when (service) {
+        TrackingService.SIMKL -> Triple(
+            keyTrackingSimklAccess(profile),
+            keyTrackingSimklRefresh(profile),
+            keyTrackingSimklExpires(profile)
+        )
+        TrackingService.MAL -> Triple(
+            keyTrackingMalAccess(profile),
+            keyTrackingMalRefresh(profile),
+            keyTrackingMalExpires(profile)
+        )
+        TrackingService.MDBLIST -> Triple(
+            keyTrackingMdbListAccess(profile),
+            keyTrackingMdbListRefresh(profile),
+            keyTrackingMdbListExpires(profile)
+        )
+    }
+
+    private fun trackingConnectedServicesFrom(prefs: Preferences, profile: String): Set<TrackingService> =
+        buildSet {
+            val (simklAccess, simklRefresh, _) = trackingTokenKeys(profile, TrackingService.SIMKL)
+            if (!prefs[simklAccess].isNullOrBlank() || !prefs[simklRefresh].isNullOrBlank()) {
+                add(TrackingService.SIMKL)
+            }
+            val (mdbListAccess, mdbListRefresh, _) = trackingTokenKeys(profile, TrackingService.MDBLIST)
+            if (!prefs[mdbListAccess].isNullOrBlank() || !prefs[mdbListRefresh].isNullOrBlank() ||
+                !prefs[keyTrackingMdbListKey(profile)].isNullOrBlank()
+            ) {
+                add(TrackingService.MDBLIST)
+            }
+            val (malAccess, malRefresh, _) = trackingTokenKeys(profile, TrackingService.MAL)
+            if (!prefs[malAccess].isNullOrBlank() || !prefs[malRefresh].isNullOrBlank()) {
+                add(TrackingService.MAL)
+            }
+        }
+
+    private fun trackingConfigFrom(prefs: Preferences, profile: String): TrackingConfig = TrackingConfig(
+        enabled = prefs[keyTrackingEnabled(profile)] ?: false,
+        connected = trackingConnectedServicesFrom(prefs, profile),
+        importService = parseTrackingImportService(prefs[keyTrackingImportService(profile)].orEmpty()),
+        animeMode = parseTrackingAnimeMode(prefs[keyTrackingAnimeMode(profile)].orEmpty()),
+        parallelEnabled = prefs[keyTrackingParallelEnabled(profile)] ?: false,
+        parallelTargets = parseTrackingParallelTargets(prefs[keyTrackingParallelTargets(profile)].orEmpty())
+    )
+
     suspend fun genreCounts(profile: String, kind: String): Map<String, Int> =
         GenreUsage.counts(
             GenreUsage.decode(context.dataStore.data.first()[keyGenreUsage]),
