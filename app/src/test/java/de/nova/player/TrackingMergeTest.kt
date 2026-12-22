@@ -47,6 +47,32 @@ class TrackingMergeTest {
         assertFalse(k in r.nextBase.watched)
     }
 
+    @Test fun localStatusChangeToUnknownIsPushed() {
+        val r = merge(
+            state(st = WatchStatus.WATCHING),
+            state(st = WatchStatus.UNKNOWN),
+            state(st = WatchStatus.WATCHING)
+        )
+        assertEquals(listOf(PushChange(MediaKey.MOVIE, status = WatchStatus.UNKNOWN)), r.push)
+        assertTrue(r.apply.isEmpty())
+        assertTrue(r.conflicts.isEmpty())
+        assertEquals(WatchStatus.UNKNOWN, r.nextBase.status)
+    }
+
+    @Test fun targetLocalStatusChangeToUnknownIsPushedAndDoesNotCommitBase() {
+        val target = TrackingMerge.mergeTarget(
+            state(st = WatchStatus.WATCHING),
+            state(st = WatchStatus.UNKNOWN),
+            state(st = WatchStatus.WATCHING),
+            s,
+            "title",
+            "title"
+        )
+        assertEquals(listOf(PushChange(MediaKey.MOVIE, status = WatchStatus.UNKNOWN)), target.push)
+        assertTrue(target.conflicts.isEmpty())
+        assertFalse(target.canCommitBase)
+    }
+
     @Test fun conflictingStatusKeepsLocalAndOldBase() {
         val r = merge(
             state(st = WatchStatus.WATCHING),

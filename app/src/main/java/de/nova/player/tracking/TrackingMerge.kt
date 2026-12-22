@@ -108,9 +108,7 @@ object TrackingMerge {
         val nextStatus = when {
             localStatus == remoteStatus -> localStatus
             localStatus != baseStatus && remoteStatus == baseStatus -> {
-                if (localStatus != WatchStatus.UNKNOWN) {
-                    push += PushChange(STATUS_KEY, status = localStatus)
-                }
+                push += PushChange(STATUS_KEY, status = localStatus)
                 localStatus
             }
             remoteStatus != baseStatus && localStatus == baseStatus -> {
@@ -203,9 +201,7 @@ object TrackingMerge {
         val nextStatus = when {
             targetStatus == localStatus -> localStatus
             targetStatus == baseStatus -> {
-                if (localStatus != WatchStatus.UNKNOWN) {
-                    push += PushChange(STATUS_KEY, status = localStatus)
-                }
+                push += PushChange(STATUS_KEY, status = localStatus)
                 localStatus
             }
             else -> {
