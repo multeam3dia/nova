@@ -628,6 +628,25 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    /** Explicit user action: copy metadata OAuth tokens into tracking, never the API key. */
+    suspend fun copyMdbListOAuthToTracking(profile: String): Boolean {
+        var copied = false
+        context.dataStore.edit { prefs ->
+            val access = prefs[keyMdbListAccess].orEmpty()
+            val refresh = prefs[keyMdbListRefresh].orEmpty()
+            if (access.isBlank() && refresh.isBlank()) {
+                copied = false
+                return@edit
+            }
+            val (accessKey, refreshKey, expiresKey) = trackingTokenKeys(profile, TrackingService.MDBLIST)
+            if (access.isNotBlank()) prefs[accessKey] = access else prefs.remove(accessKey)
+            if (refresh.isNotBlank()) prefs[refreshKey] = refresh else prefs.remove(refreshKey)
+            prefs[expiresKey] = prefs[keyMdbListExpires]?.toLongOrNull() ?: 0L
+            copied = true
+        }
+        return copied
+    }
+
     suspend fun trackingConfigFor(profile: String): TrackingConfig {
         val prefs = context.dataStore.data.first()
         return trackingConfigFrom(prefs, profile)

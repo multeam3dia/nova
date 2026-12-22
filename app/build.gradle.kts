@@ -26,6 +26,9 @@ android {
         // Client-ID aus dem MDBList-Developer-Portal (Device-Code-App). Sie ist
         // öffentlich, kein Secret. Leer → OAuth-Schaltfläche in der UI deaktiviert.
         buildConfigField("String", "MDBLIST_CLIENT_ID", "\"\"")
+        buildConfigField("String", "SIMKL_CLIENT_ID", "\"\"")
+        buildConfigField("String", "MAL_CLIENT_ID", "\"\"")
+        buildConfigField("String", "MAL_REDIRECT_URI", "\"nova://oauth/mal\"")
     }
 
     // A fixed key is needed: Android installs an update only from the same key.

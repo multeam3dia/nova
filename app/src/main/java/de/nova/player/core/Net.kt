@@ -89,6 +89,7 @@ object Net {
         "serienstream.to", "serienstream.cx", "s.to", "serien.domains",
         "filmo.to", "filmo.domains",
         "api.themoviedb.org", "api.mdblist.com", "kitsu.io",
+        "api.simkl.com", "simkl.com", "api.myanimelist.net", "myanimelist.net",
         "v3.sg.media-imdb.com", "api.graphql.imdb.com",
         "raw.githubusercontent.com", "api.github.com"
     )
