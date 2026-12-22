@@ -1,0 +1,86 @@
+package de.nova.player
+
+import de.nova.player.core.Kind
+import de.nova.player.core.SourceId
+import de.nova.player.tracking.MediaKey
+import de.nova.player.tracking.PlaybackSignal
+import de.nova.player.tracking.TrackingCodec
+import de.nova.player.tracking.TrackingIntent
+import de.nova.player.tracking.TrackingOutboxPolicy
+import de.nova.player.tracking.TrackingState
+import de.nova.player.tracking.WatchStatus
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class TrackingPersistenceTest {
+    private fun watch(id: String, n: Int = 0) = TrackingIntent.Watch(
+        titleKey = "show", kind = Kind.SERIES, title = "Show", source = SourceId.ANIWORLD,
+        season = 1, number = 1, episodeKey = "ep-$n", eventId = id, at = 100L + n
+    )
+
+    private fun pause(id: String, percent: Int) = TrackingIntent.Playback(
+        titleKey = "show", kind = Kind.SERIES, title = "Show", source = SourceId.ANIWORLD,
+        season = 1, number = 1, episodeKey = "ep-1", eventId = id, at = 200L,
+        signal = PlaybackSignal.PAUSE, percent = percent
+    )
+
+    @Test fun retryDelayDoublesAndCapsAtSixHours() {
+        assertEquals(60_000L, TrackingOutboxPolicy.retryDelayMs(0))
+        assertEquals(120_000L, TrackingOutboxPolicy.retryDelayMs(1))
+        assertEquals(21_600_000L, TrackingOutboxPolicy.retryDelayMs(20))
+    }
+
+    @Test fun watchAndUnwatchAreNeverCombined() {
+        val watch = watch("w1")
+        val unwatch = TrackingIntent.Unwatch("show", Kind.SERIES, "Show", SourceId.ANIWORLD, 1, 1, "ep-1", "u1", 300L)
+        val result = TrackingOutboxPolicy.apply(listOf(watch), unwatch)
+        assertEquals(listOf(watch, unwatch), result)
+    }
+
+    @Test fun newerPauseReplacesOlderPauseForSameEpisode() {
+        val result = TrackingOutboxPolicy.apply(listOf(pause("p1", 10)), pause("p2", 45))
+        assertEquals(1, result.size)
+        assertEquals(45, (result.single() as TrackingIntent.Playback).percent)
+        assertEquals("p2", result.single().eventId)
+    }
+
+    @Test fun stopThenStartKeepsStopAndAppendsStart() {
+        val stop = pause("s1", 100).copy(signal = PlaybackSignal.STOP)
+        val start = pause("s2", 0).copy(signal = PlaybackSignal.START)
+        assertEquals(listOf(stop, start), TrackingOutboxPolicy.apply(listOf(stop), start))
+    }
+
+    @Test fun stopThenPauseKeepsStopAndAppendsPause() {
+        val stop = pause("s1", 100).copy(signal = PlaybackSignal.STOP)
+        val next = pause("s2", 20)
+        val result = TrackingOutboxPolicy.apply(listOf(stop), next)
+        assertEquals(listOf(stop, next), result)
+        assertNull(TrackingOutboxPolicy.coalesceKey(watch("w1")))
+    }
+
+    @Test fun repositoryCodecRoundTripsAllMediaKeyForms() {
+        val state = TrackingState(
+            watched = setOf(MediaKey.MOVIE, MediaKey(2, 4), MediaKey(null, 7)),
+            resume = mapOf(MediaKey(1, 3) to 42),
+            status = WatchStatus.WATCHING
+        )
+        assertEquals(state, TrackingCodec.decodeState(TrackingCodec.encodeState(state)))
+        assertEquals(MediaKey(null, 7), MediaKey.parse("a:7"))
+        assertEquals("s:2:e:4", MediaKey(2, 4).wire())
+    }
+
+    @Test fun intentCodecRoundTripsAllVariants() {
+        val watch = watch("w1")
+        val unwatch = TrackingIntent.Unwatch("show", Kind.SERIES, "Show", SourceId.ANIWORLD, 1, 1, "ep-1", "u1", 300L)
+        val playback = pause("p1", 45)
+        val status = TrackingIntent.Status(
+            titleKey = "show", kind = Kind.SERIES, title = "Show", source = SourceId.ANIWORLD,
+            season = 1, number = 1, episodeKey = "ep-1", eventId = "st1", at = 400L,
+            status = WatchStatus.COMPLETED
+        )
+        for (intent in listOf(watch, unwatch, playback, status)) {
+            assertEquals(intent, TrackingCodec.decodeIntent(TrackingCodec.encodeIntent(intent)))
+        }
+    }
+}
