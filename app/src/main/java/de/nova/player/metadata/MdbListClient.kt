@@ -96,10 +96,11 @@ class MdbListClient(private val auth: MdbListAuth) : MetadataProvider {
         val tvdb = int(ids, "tvdbid", "tvdb")
         val mal = int(ids, "malid", "mal")
         val mdblist = str(ids, "mdblist")
+        val kitsu = int(ids, "kitsu", "kitsuid")
         val year = obj["year"]?.jsonPrimitive?.intOrNull
         return MetadataCandidate(
             title, year, type,
-            ExternalIds(imdb = imdb, tmdb = tmdb, trakt = trakt, tvdb = tvdb, mal = mal, mdblist = mdblist)
+            ExternalIds(imdb = imdb, tmdb = tmdb, trakt = trakt, tvdb = tvdb, mal = mal, mdblist = mdblist, kitsu = kitsu)
         )
     }
 

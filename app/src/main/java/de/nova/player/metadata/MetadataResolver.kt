@@ -78,7 +78,8 @@ class MetadataResolver(
                                 trakt = cached.ids.trakt ?: hit.ids.trakt,
                                 tvdb = cached.ids.tvdb ?: hit.ids.tvdb,
                                 mal = cached.ids.mal ?: hit.ids.mal,
-                                mdblist = cached.ids.mdblist ?: hit.ids.mdblist
+                                mdblist = cached.ids.mdblist ?: hit.ids.mdblist,
+                                kitsu = cached.ids.kitsu ?: hit.ids.kitsu
                             )
                         )
                         store.put(updated)
@@ -413,7 +414,8 @@ private fun mergeCandidate(primary: MetadataCandidate, secondary: MetadataCandid
             trakt = primary.ids.trakt ?: secondary.ids.trakt,
             tvdb = primary.ids.tvdb ?: secondary.ids.tvdb,
             mal = primary.ids.mal ?: secondary.ids.mal,
-            mdblist = primary.ids.mdblist ?: secondary.ids.mdblist
+            mdblist = primary.ids.mdblist ?: secondary.ids.mdblist,
+            kitsu = primary.ids.kitsu ?: secondary.ids.kitsu
         ),
         episodeCount = primary.episodeCount ?: secondary.episodeCount,
         alternativeTitles = (primary.alternativeTitles + secondary.alternativeTitles)

@@ -105,6 +105,16 @@ class MetadataProvidersTest {
     }
 
     @Test
+    fun mdbListReadsKitsuIdFromNumericString() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            assertTrue(url.contains("/imdb/show/tt2560140"))
+            """{"title":"Attack on Titan","type":"show","ids":{"imdb":"tt2560140","tmdb":1429,"tvdb":267440,"mal":16498,"kitsu":"7442"}}"""
+        }
+        val candidate = MdbListClient(MdbListAuth.ApiKey("k")).byImdb("tt2560140", Kind.ANIME)!!
+        assertEquals(7442, candidate.ids.kitsu)
+    }
+
+    @Test
     fun mdbListOAuthUsesBearerHeader() = runBlocking {
         var seenUrl = ""
         var seenHeaders: Map<String, String> = emptyMap()

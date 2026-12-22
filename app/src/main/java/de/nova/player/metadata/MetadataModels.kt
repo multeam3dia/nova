@@ -14,7 +14,8 @@ data class ExternalIds(
     val trakt: Int? = null,
     val tvdb: Int? = null,
     val mal: Int? = null,
-    val mdblist: String? = null
+    val mdblist: String? = null,
+    val kitsu: Int? = null
 )
 
 @Serializable
