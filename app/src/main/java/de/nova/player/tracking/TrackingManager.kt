@@ -328,11 +328,13 @@ class TrackingManager(
     ) {
         val service = run.service
         val snapshot = run.snapshot ?: return
+        val sourceScopes = MediaScope.entries.filter { plan.imports(it) == service }.toSet()
+        if (sourceScopes.isEmpty()) return
         val scoped = allTitles.filter { plan.imports(it.scope) == service }
-        if (scoped.isEmpty()) return
         val bindings = store.bindings(profile).toMutableList()
         autoBind(profile, scoped, service, snapshot, bindings)
         val localBindings = bindings.filter { it.service == service }
+        val boundItems = mutableSetOf<Pair<String, String>>()
         for (binding in localBindings) {
             val local = scoped.firstOrNull { it.titleKey == binding.titleKey } ?: continue
             if (plan.imports(local.scope) != service) continue
@@ -343,6 +345,7 @@ class TrackingManager(
                         idsMatch(local.resolved.ids, it.ids)
                 }
                 ?: continue
+            boundItems += remote.remoteId to remote.bucket
             val mapping = mapLocalEntries(local, service, binding.bucket)
             val localState = localState(mapping)
             val fullRemote = remoteState(remote)
@@ -414,6 +417,13 @@ class TrackingManager(
                 }
             }
         }
+        val unboundSeen = mutableSetOf<Pair<String, String>>()
+        for (item in snapshot.items) {
+            val key = item.remoteId to item.bucket
+            if (key in boundItems || !unboundSeen.add(key)) continue
+            if (!sourceHandlesKind(item.kind, service, sourceScopes)) continue
+            counts.unassigned++
+        }
     }
 
     private suspend fun processTarget(
@@ -423,6 +433,8 @@ class TrackingManager(
         allTitles: List<LocalTitle>
     ) {
         val service = run.service
+        val provider = run.provider ?: return
+        val caps = provider.capabilities
         val snapshot = run.snapshot ?: return
         fun isParallel(local: LocalTitle): Boolean {
             val scope = local.scope
@@ -436,6 +448,7 @@ class TrackingManager(
         for (binding in localBindings) {
             val local = scoped.firstOrNull { it.titleKey == binding.titleKey } ?: continue
             if (!isParallel(local)) continue
+            if (trackKindOf(local.kind) !in caps.kinds) continue
             val remote = snapshot.items.firstOrNull { it.remoteId == binding.remoteId && it.bucket == binding.bucket }
                 ?: snapshot.items.firstOrNull {
                     it.bucket == binding.bucket &&
@@ -444,9 +457,10 @@ class TrackingManager(
                 }
                 ?: continue
             val mapping = mapLocalEntries(local, service, binding.bucket)
-            val localState = localState(mapping)
-            val targetState = remoteState(remote)
+            val localState = localState(mapping).forCapabilities(caps)
+            val targetState = remoteState(remote).forCapabilities(caps)
             val base = store.baseline(profile, binding.titleKey, service, binding.bucket)
+                .forCapabilities(caps)
             val merged = TrackingMerge.mergeTarget(
                 base, localState, targetState, service, binding.titleKey, binding.bucket
             )
@@ -456,6 +470,9 @@ class TrackingManager(
             val direct = mutableListOf<PushCommand>()
             val deferred = mutableListOf<PushChange>()
             for (change in merged.push) {
+                if (change.watched != null && trackKindOf(local.kind) !in caps.kinds) continue
+                if (change.resumePercent != null && !caps.resume) continue
+                if (change.status != null && !caps.status) continue
                 val entry = mapping[change.key] ?: local.progress.firstOrNull()
                 val ref = refFor(local, entry, binding, remote, service) ?: continue
                 val command = commandForChange(ref, change)
@@ -476,9 +493,8 @@ class TrackingManager(
 
             var directOk = true
             if (direct.isNotEmpty()) {
-                val provider = run.provider
                 val serviceAuth = run.auth
-                if (provider == null || serviceAuth == null) {
+                if (serviceAuth == null) {
                     directOk = false
                     run.fail("Nicht verbunden")
                 } else {
@@ -505,16 +521,12 @@ class TrackingManager(
             }
 
             if (directOk) {
-                if (direct.isEmpty() && merged.push.isEmpty() && merged.conflicts.isEmpty()) {
-                    store.saveBaseline(profile, binding.titleKey, service, binding.bucket, merged.nextBase)
-                } else if (deferred.isNotEmpty()) {
-                    store.saveBaseline(
-                        profile, binding.titleKey, service, binding.bucket,
-                        baselineWithDeferred(merged.nextBase, base, deferred)
-                    )
-                } else if (merged.conflicts.isEmpty()) {
-                    store.saveBaseline(profile, binding.titleKey, service, binding.bucket, merged.nextBase)
+                val nextBase = if (deferred.isNotEmpty()) {
+                    baselineWithDeferred(merged.nextBase, base, deferred)
+                } else {
+                    merged.nextBase
                 }
+                store.saveBaseline(profile, binding.titleKey, service, binding.bucket, nextBase)
             }
         }
     }
@@ -836,11 +848,14 @@ class TrackingManager(
     }
 
     suspend fun resolveConflict(profile: String, conflictId: Long, chooseLocal: Boolean) {
+        val plan = TrackingSelection.plan(configForProfile(profile))
+        if (!plan.active) return
         val conflict = store.conflict(profile, conflictId) ?: return
         if (conflict.resolvedAt != null) return
         val context = conflictContext(profile, conflict)
         if (chooseLocal) {
             if (context == null) return
+            if (conflict.service !in plan.targets(scopeOf(context.kind))) return
             val title = context.title
             val intent = when (conflict.field) {
                 MergeField.WATCHED.name -> when (conflict.localValue.trim().lowercase()) {
@@ -1011,7 +1026,11 @@ class TrackingManager(
             val existing = allProgress.firstOrNull { it.key == episode.url }
                 ?: allProgress.firstOrNull { it.url == episode.url }
             if (target.key in item.watched) {
-                if (existing != null && !existing.finished && existing.positionMs >= LibraryLogic.MIN_PROGRESS_MS) continue
+                val watchedAt = item.watchedAt[target.key]?.takeIf { it > 0 } ?: now()
+                if (existing != null && !existing.finished &&
+                    existing.positionMs >= LibraryLogic.MIN_PROGRESS_MS &&
+                    existing.updatedAt >= watchedAt
+                ) continue
                 val base = existing ?: ProgressEntry(
                     key = episode.url, title = episode.title, showTitle = title, url = episode.url,
                     source = source.name, kind = kind.name, season = episode.season, number = episode.number
@@ -1020,7 +1039,7 @@ class TrackingManager(
                 val watchedEntry = base.copy(
                     positionMs = maxOf(duration, 1L),
                     durationMs = duration,
-                    updatedAt = item.watchedAt[target.key]?.takeIf { it > 0 } ?: now()
+                    updatedAt = watchedAt
                 )
                 libraryPort.saveRemote(profile, listOf(watchedEntry))
                 changed++
@@ -1120,6 +1139,20 @@ class TrackingManager(
         }
         return result
     }
+
+    private fun TrackingState.forCapabilities(caps: TrackerCapabilities): TrackingState =
+        copy(
+            resume = if (caps.resume) resume else emptyMap(),
+            status = if (caps.status) status else WatchStatus.UNKNOWN
+        )
+
+    private fun sourceHandlesKind(kind: TrackKind, service: TrackingService, scopes: Set<MediaScope>): Boolean =
+        when (kind) {
+            TrackKind.MOVIE -> MediaScope.VIDEO in scopes
+            TrackKind.SHOW -> MediaScope.VIDEO in scopes ||
+                (MediaScope.ANIME in scopes && service == TrackingService.MDBLIST)
+            TrackKind.ANIME -> MediaScope.ANIME in scopes
+        }
 
     private fun localState(mapping: Map<MediaKey, ProgressEntry>): TrackingState {
         val watched = linkedSetOf<MediaKey>()
