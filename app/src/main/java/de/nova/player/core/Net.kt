@@ -169,6 +169,34 @@ object Net {
     /** Test seam for API calls with a JSON request body. */
     var jsonTransport: (suspend (url: String, headers: Map<String, String>, json: String) -> String)? = null
 
+    /** Test seam for API calls with PUT/POST form or DELETE. */
+    var apiSendTransport: (suspend (method: String, url: String, headers: Map<String, String>, form: Map<String, String>?) -> String)? = null
+
+    suspend fun apiSend(
+        method: String,
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        form: Map<String, String>? = null
+    ): String {
+        apiSendTransport?.let { return it(method, url, headers, form) }
+        val verb = method.uppercase(Locale.US)
+        val body = form?.let { fields ->
+            FormBody.Builder().apply { fields.forEach { (k, v) -> add(k, v) } }.build()
+        }
+        val builder = Request.Builder()
+            .url(url)
+            .header("User-Agent", UA)
+            .header("Accept", "application/json")
+            .apply { headers.forEach { (k, v) -> header(k, v) } }
+        when (verb) {
+            "PUT" -> builder.put(body ?: ByteArray(0).toRequestBody(null))
+            "POST" -> builder.post(body ?: ByteArray(0).toRequestBody(null))
+            "DELETE" -> builder.delete()
+            else -> builder.method(verb, body)
+        }
+        return execute(builder.build()).body
+    }
+
     suspend fun apiText(url: String, headers: Map<String, String> = emptyMap()): String {
         apiTransport?.let { return it(url, headers, null) }
         val request = Request.Builder()
