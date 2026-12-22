@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import de.nova.player.BuildConfig
+import de.nova.player.NovaApp
 import de.nova.player.data.BackupLogic
 import de.nova.player.data.CheckInterval
 import de.nova.player.data.CheckMode
@@ -64,6 +65,7 @@ import kotlinx.coroutines.withContext
 private enum class SettingsCategory(val label: String) {
     PLAYBACK("Wiedergabe"),
     GENERAL("Allgemein"),
+    TRACKING("Tracking"),
     DATA("Sicherung & Updates"),
     INFO("Diagnose & Info")
 }
@@ -75,6 +77,7 @@ fun SettingsScreen(
     metadata: MetadataStore
 ) {
     val settings by store.flow.collectAsState(initial = Settings())
+    val app = LocalContext.current.applicationContext as NovaApp
     val scroll = rememberScrollState()
     // The chosen area stays while the screen is open.
     var category by rememberSaveable { mutableStateOf(SettingsCategory.PLAYBACK.ordinal) }
@@ -99,6 +102,7 @@ fun SettingsScreen(
             when (chosen) {
                 SettingsCategory.PLAYBACK -> PlaybackSettings(store, settings)
                 SettingsCategory.GENERAL -> GeneralSettings(store, settings)
+                SettingsCategory.TRACKING -> TrackingSettings(app, store, library, settings)
                 SettingsCategory.DATA -> DataSettings(store, settings, library)
                 SettingsCategory.INFO -> InfoSettings(metadata)
             }
