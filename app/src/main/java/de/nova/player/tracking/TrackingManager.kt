@@ -667,12 +667,16 @@ class TrackingManager(
         val fields = intentFields(intent)
         val open = store.conflicts(profile).first()
         return open.any { conflict ->
+            val fieldMatches = if (conflict.field == MergeField.STATUS.name) {
+                conflict.field in fields && conflict.mediaKey == null
+            } else {
+                conflict.field in fields && conflict.mediaKey == key
+            }
             conflict.resolvedAt == null &&
                 conflict.service == service &&
                 conflict.titleKey == titleKey &&
                 conflict.bucket == bucket &&
-                conflict.mediaKey == key &&
-                conflict.field in fields
+                fieldMatches
         }
     }
 
@@ -747,12 +751,14 @@ class TrackingManager(
         val service = target.service
         return when (intent) {
             is TrackingIntent.Watch -> {
-                if (service == TrackingService.MAL) malWatchedCommand(profile, title, target, intent.at)
-                else PushCommand.Watched(target.ref, target.key, intent.at)
+                if (service == TrackingService.MAL) {
+                    malWatchedCommand(profile, title, target, intent.at, watched = true)
+                } else PushCommand.Watched(target.ref, target.key, intent.at)
             }
             is TrackingIntent.Unwatch -> {
-                if (service == TrackingService.MAL) malWatchedCommand(profile, title, target, intent.at)
-                else PushCommand.Unwatched(target.ref, target.key)
+                if (service == TrackingService.MAL) {
+                    malWatchedCommand(profile, title, target, intent.at, watched = false)
+                } else PushCommand.Unwatched(target.ref, target.key)
             }
             is TrackingIntent.Playback -> PushCommand.Playback(
                 target.ref, target.key, intent.signal, intent.percent.coerceIn(0, 100),
@@ -766,11 +772,14 @@ class TrackingManager(
         profile: String,
         title: TrackingTitle,
         target: TrackingTarget,
-        at: Long
-    ): PushCommand {
+        at: Long,
+        watched: Boolean
+    ): PushCommand? {
         val keys = malWatchedKeys(profile, title, target.ref.bucket)
         val prefix = MalTracker.contiguousPrefix(keys)
-        if (prefix <= 0) return PushCommand.Unwatched(target.ref, target.key)
+        if (prefix <= 0) {
+            return if (watched) null else PushCommand.Unwatched(target.ref, target.key)
+        }
         return PushCommand.Watched(target.ref, target.key, at, count = prefix)
     }
 

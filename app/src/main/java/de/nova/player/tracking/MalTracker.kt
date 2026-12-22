@@ -50,22 +50,22 @@ class MalTracker(
                 pages++
                 throttle()
                 val raw = Net.apiText(url, headers)
-                val root = parseObject(raw) ?: break
+                val root = parseObject(raw)
+                    ?: throw TrackingApiException(0, null, "Antwort konnte nicht gelesen werden")
                 val data = root["data"] as? JsonArray
-                if (data != null) {
-                    for (entry in data) {
-                        val obj = entry as? JsonObject ?: continue
-                        val item = parseItem(obj) ?: continue
-                        val old = items[item.remoteId]
-                        items[item.remoteId] = if (old == null) {
-                            item
-                        } else {
-                            old.copy(
-                                watched = old.watched + item.watched,
-                                watchedAt = old.watchedAt + item.watchedAt,
-                                status = if (item.status != null) item.status else old.status
-                            )
-                        }
+                    ?: throw TrackingApiException(0, null, "Antwort konnte nicht gelesen werden")
+                for (entry in data) {
+                    val obj = entry as? JsonObject ?: continue
+                    val item = parseItem(obj) ?: continue
+                    val old = items[item.remoteId]
+                    items[item.remoteId] = if (old == null) {
+                        item
+                    } else {
+                        old.copy(
+                            watched = old.watched + item.watched,
+                            watchedAt = old.watchedAt + item.watchedAt,
+                            status = if (item.status != null) item.status else old.status
+                        )
                     }
                 }
                 val paging = root["paging"] as? JsonObject

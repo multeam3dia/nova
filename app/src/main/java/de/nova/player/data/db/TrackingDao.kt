@@ -64,6 +64,12 @@ interface TrackingDao {
     @Query("DELETE FROM tracking_outbox WHERE profile = :profile AND service = :service AND intentKey = :intentKey AND state = 'PENDING' AND id != :keepId")
     suspend fun deletePendingIntentKey(profile: String, service: String, intentKey: String, keepId: Long)
 
+    @Query("DELETE FROM tracking_outbox WHERE profile = :profile AND service = :service AND intentKey = :intentKey AND state != 'PENDING'")
+    suspend fun deleteNonPendingIntentKey(profile: String, service: String, intentKey: String)
+
+    @Query("DELETE FROM tracking_outbox WHERE profile = :profile AND service = :service AND intentKey = :intentKey")
+    suspend fun deleteIntentKey(profile: String, service: String, intentKey: String)
+
     @Query("UPDATE tracking_outbox SET state = :state, attempts = attempts + CASE WHEN :state = 'PENDING' THEN 1 ELSE 0 END, nextAttemptAt = :nextAttemptAt, lastError = :lastError, updatedAt = :updatedAt WHERE id = :id")
     suspend fun updateOutbox(id: Long, state: String, nextAttemptAt: Long, lastError: String?, updatedAt: Long): Int
 

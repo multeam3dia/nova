@@ -9,6 +9,7 @@ import de.nova.player.tracking.PushCommand
 import de.nova.player.tracking.PushStatus
 import de.nova.player.tracking.RemoteRef
 import de.nova.player.tracking.TrackerAuth
+import de.nova.player.tracking.TrackingApiException
 import de.nova.player.tracking.TrackKind
 import de.nova.player.tracking.TrackingIds
 import de.nova.player.tracking.WatchStatus
@@ -16,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class MalTrackerTest {
@@ -46,6 +48,22 @@ class MalTrackerTest {
         assertEquals(setOf(MediaKey(null, 1), MediaKey(null, 2), MediaKey(null, 3)), item.watched)
         assertEquals(WatchStatus.WATCHING, item.status)
         assertTrue(item.resume.isEmpty())
+    }
+
+    @Test fun malformedPageFailsWholePull() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            if (!url.contains("offset=1000")) {
+                """{"data":[{"node":{"id":16498,"title":"Anime"},"list_status":{"status":"watching","num_episodes_watched":3}}],"paging":{"next":"https://api.myanimelist.net/v2/users/@me/animelist?fields=list_status&limit=1000&offset=1000"}}"""
+            } else {
+                "kein json"
+            }
+        }
+        try {
+            tracker.pull(auth)
+            fail("Teilantwort darf nicht als Erfolg gelten")
+        } catch (e: TrackingApiException) {
+            assertTrue(e.status == 0)
+        }
     }
 
     @Test fun watchedUsesPutFormFieldAndUnwatchDeletes() = runBlocking {

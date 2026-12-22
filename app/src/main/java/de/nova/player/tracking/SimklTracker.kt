@@ -598,7 +598,8 @@ class SimklTracker(
         year: Int?,
         status: WatchStatus?
     ): ItemBuilder? {
-        val key = primaryKey(info, kind) ?: return null
+        val baseKey = primaryKey(info, kind) ?: return null
+        val key = "${kind.name}:$baseKey"
         val existing = builders[key]
         if (existing != null) {
             if (existing.title.isBlank() && title.isNotBlank()) existing.title = title
@@ -614,12 +615,12 @@ class SimklTracker(
         }
         val bucket = when {
             kind == TrackKind.ANIME && info.ids.mal != null -> "mal:${info.ids.mal}"
-            kind == TrackKind.ANIME -> "simkl:${info.simkl ?: key.substringAfter(':')}"
+            kind == TrackKind.ANIME -> "simkl:${info.simkl ?: baseKey.substringAfter(':')}"
             else -> "title"
         }
         val idPart = info.simkl ?: outIds.imdb ?: outIds.tmdb?.toString()
             ?: outIds.tvdb?.toString() ?: outIds.mal?.toString() ?: outIds.kitsu?.toString()
-            ?: key.substringAfter(':')
+            ?: baseKey.substringAfter(':')
         val builder = ItemBuilder(
             remoteId = "simkl:${kind.name.lowercase(Locale.US)}:$idPart",
             kind = kind,
@@ -638,13 +639,17 @@ class SimklTracker(
         info: IdsInfo,
         kind: TrackKind
     ): ItemBuilder? {
-        primaryKey(info, kind)?.let { builders[it] }?.let { return it }
+        primaryKey(info, kind)?.let { builders["${kind.name}:$it"] }
+            ?.takeIf { it.kind == kind }
+            ?.let { return it }
         return builders.values.firstOrNull { builder ->
-            (info.ids.imdb != null && builder.ids.imdb == info.ids.imdb) ||
-                (info.ids.tmdb != null && builder.ids.tmdb == info.ids.tmdb) ||
-                (info.ids.tvdb != null && builder.ids.tvdb == info.ids.tvdb) ||
-                (info.ids.mal != null && builder.ids.mal == info.ids.mal) ||
-                (info.ids.kitsu != null && builder.ids.kitsu == info.ids.kitsu)
+            builder.kind == kind && (
+                (info.ids.imdb != null && builder.ids.imdb == info.ids.imdb) ||
+                    (info.ids.tmdb != null && builder.ids.tmdb == info.ids.tmdb) ||
+                    (info.ids.tvdb != null && builder.ids.tvdb == info.ids.tvdb) ||
+                    (info.ids.mal != null && builder.ids.mal == info.ids.mal) ||
+                    (info.ids.kitsu != null && builder.ids.kitsu == info.ids.kitsu)
+                )
         }
     }
 

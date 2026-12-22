@@ -415,6 +415,7 @@ class TrackingRepository(private val db: NovaDatabase) : TrackingStore {
     }
 
     override suspend fun enqueue(profile: String, plan: TrackingPlan, intent: TrackingIntent): Boolean {
+        if (!plan.active) return false
         val scope = if (intent.kind == Kind.ANIME) MediaScope.ANIME else MediaScope.VIDEO
         val targets = plan.targets(scope)
         if (targets.isEmpty()) return false
@@ -434,6 +435,7 @@ class TrackingRepository(private val db: NovaDatabase) : TrackingStore {
                         if (applied.size == 1) {
                             val newIntentKey = TrackingOutboxPolicy.intentKey(intent)
                             dao.deletePendingIntentKey(profile, service.name, newIntentKey, existingRow.id)
+                            dao.deleteNonPendingIntentKey(profile, service.name, newIntentKey)
                             val updated = dao.updatePlayback(
                                 existingRow.id,
                                 newIntentKey,
@@ -442,10 +444,14 @@ class TrackingRepository(private val db: NovaDatabase) : TrackingStore {
                             )
                             if (updated > 0) changed = true
                         } else {
+                            val newIntentKey = TrackingOutboxPolicy.intentKey(intent)
+                            dao.deleteIntentKey(profile, service.name, newIntentKey)
                             val id = dao.insertOutbox(newOutbox(profile, service, intent, now))
                             if (id != -1L) changed = true
                         }
                     } else {
+                        val newIntentKey = TrackingOutboxPolicy.intentKey(intent)
+                        dao.deleteIntentKey(profile, service.name, newIntentKey)
                         val id = dao.insertOutbox(newOutbox(profile, service, intent, now))
                         if (id != -1L) changed = true
                     }

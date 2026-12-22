@@ -126,6 +126,29 @@ class SimklTrackerTest {
         assertTrue(bodies.any { it.contains("\"to\":\"watching\"") })
     }
 
+    @Test fun playbackDoesNotAttachAcrossKindsWithSameIds() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            when {
+                url.contains("/sync/all-items/movies") ->
+                    """{"movies":[{"title":"Film","ids":{"imdb":"tt1","tmdb":1}}]}"""
+                url.contains("/sync/all-items/shows") ->
+                    """{"shows":[{"title":"Serie","ids":{"imdb":"tt1","tmdb":1,"tvdb":22}}]}"""
+                url.contains("/sync/all-items/anime") -> """{"anime":[]}"""
+                url.contains("/sync/playback") ->
+                    """[{"movie":{"title":"Film","ids":{"imdb":"tt1","tmdb":1}},"progress":60}]"""
+                else -> "[]"
+            }
+        }
+        val snapshot = tracker.pull(auth)
+        assertEquals(2, snapshot.items.size)
+        val movie = snapshot.items.single { it.kind == TrackKind.MOVIE }
+        val show = snapshot.items.single { it.kind == TrackKind.SHOW }
+        assertEquals("Film", movie.title)
+        assertEquals("Serie", show.title)
+        assertEquals(60, movie.resume.single().percent)
+        assertTrue(show.resume.isEmpty())
+    }
+
     @Test fun searchUsesKindPathAndDropsItemsWithoutIds() = runBlocking {
         Net.apiTransport = { url, headers, _ ->
             assertTrue(url.startsWith("https://api.simkl.com/search/show?"))

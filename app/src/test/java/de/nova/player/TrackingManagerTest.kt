@@ -13,6 +13,7 @@ import de.nova.player.metadata.MetadataStatus
 import de.nova.player.metadata.ServiceEpisode
 import de.nova.player.metadata.TitleMetadata
 import de.nova.player.source.Sources
+import de.nova.player.tracking.AnimeTrackingMode
 import de.nova.player.tracking.MediaKey
 import de.nova.player.tracking.MediaScope
 import de.nova.player.tracking.OutboxState
@@ -48,6 +49,7 @@ import de.nova.player.tracking.TrackingService
 import de.nova.player.tracking.TrackingState
 import de.nova.player.tracking.TrackingStore
 import de.nova.player.tracking.TrackingTokenStore
+import de.nova.player.tracking.WatchStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -573,6 +575,78 @@ class TrackingManagerTest {
             remoteManager.applyRemoteToEpisodes("p", titleKey, Kind.SERIES, "Show", SourceId.ANIWORLD, listOf(episode))
         )
         assertEquals(40, store.resumePercent("p", episode.url))
+    }
+
+    @Test fun openStatusConflictKeepsQueuedStatusPending() = runBlocking {
+        val localEntry = entry()
+        val titleKey = titleUrl(localEntry.url)
+        val store = MemoryStore()
+        val library = ProgressPort(listOf(localEntry))
+        val remoteItem = RemoteItem(
+            remoteId = "simkl:1", kind = TrackKind.SHOW,
+            ids = TrackingIds(imdb = "tt1", tmdb = 1, tvdb = 22), title = "Show",
+            status = WatchStatus.WATCHING
+        )
+        val source = Provider(TrackingService.SIMKL).apply {
+            snapshot = RemoteSnapshot(TrackingService.SIMKL, listOf(remoteItem), 1L)
+        }
+        store.putBinding(
+            TrackingBinding(
+                profile = "p", titleKey = titleKey, service = TrackingService.SIMKL, bucket = "title",
+                remoteId = "simkl:1", manual = true, numbering = "STANDARD", title = "Show", updatedAt = 1L
+            )
+        )
+        store.saveConflict(
+            "p",
+            TrackingConflict(
+                id = 0, service = TrackingService.SIMKL, titleKey = titleKey, bucket = "title",
+                mediaKey = null, field = "STATUS", localValue = "COMPLETED", remoteValue = "WATCHING"
+            )
+        )
+        val intent = TrackingIntent.Status(
+            titleKey = titleKey, kind = Kind.SERIES, title = "Show", source = SourceId.ANIWORLD,
+            season = 1, number = 1, episodeKey = "ep-1", eventId = "st1", at = 100L,
+            status = WatchStatus.COMPLETED
+        )
+        assertTrue(store.enqueue("p", singlePlan(TrackingService.SIMKL), intent))
+        val config = TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL)
+        manager(config, store, listOf(source), library).sync("p")
+        assertTrue(source.pushed.isEmpty())
+        assertTrue(store.pending("p", TrackingService.SIMKL).any { it.intent == intent })
+    }
+
+    @Test fun malWatchWithNoFinishedPrefixDoesNotPushUnwatched() = runBlocking {
+        val localEntry = entry(
+            key = "ep1", finished = false, positionMs = 1_000L, kind = Kind.ANIME,
+            url = "/anime/show/staffel-1/episode-1"
+        )
+        val titleKey = titleUrl(localEntry.url)
+        val remoteItem = RemoteItem(
+            remoteId = "mal:16498", kind = TrackKind.ANIME, ids = TrackingIds(mal = 16498),
+            title = "Show", bucket = "mal:16498"
+        )
+        val source = Provider(
+            TrackingService.MAL,
+            TrackerCapabilities(setOf(TrackKind.ANIME), status = true, resume = false)
+        ).apply { snapshot = RemoteSnapshot(TrackingService.MAL, listOf(remoteItem), 1L) }
+        val store = MemoryStore()
+        val library = ProgressPort(listOf(localEntry))
+        val config = TrackingConfig(
+            enabled = true, connected = setOf(TrackingService.MAL), importService = null,
+            animeMode = AnimeTrackingMode.MAL
+        )
+        val intent = TrackingIntent.Watch(
+            titleKey = titleKey, kind = Kind.ANIME, title = "Show", source = SourceId.ANIWORLD,
+            season = 1, number = 1, episodeKey = "ep1", eventId = "w1", at = 100L
+        )
+        assertTrue(store.enqueue("p", TrackingSelection.plan(config), intent))
+        val report = manager(config, store, listOf(source), library).sync("p")
+        assertTrue(source.pushed.isEmpty())
+        assertTrue(store.pending("p", TrackingService.MAL).isEmpty())
+        assertEquals(OutboxState.FAILED, store.outbox.single().state)
+        val malReport = report.services.first { it.service == "MAL" }
+        assertFalse(malReport.ok)
+        assertTrue(malReport.failed > 0)
     }
 
     @Test fun resolveConflictDoesNothingWhenTrackingOffOrServiceDisallowed() = runBlocking {
