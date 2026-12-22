@@ -1,0 +1,1332 @@
+package de.nova.player.tracking
+
+import de.nova.player.core.Episode
+import de.nova.player.core.Kind
+import de.nova.player.core.SourceId
+import de.nova.player.data.LibraryLogic
+import de.nova.player.data.LibraryStore
+import de.nova.player.data.ProgressEntry
+import de.nova.player.data.WatchEntry
+import de.nova.player.data.WriteSource
+import de.nova.player.source.Sources
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import java.util.UUID
+import kotlin.math.roundToInt
+
+interface TrackingLibraryPort {
+    suspend fun progress(profile: String): List<ProgressEntry>
+    suspend fun watchlist(profile: String): List<WatchEntry>
+    suspend fun saveRemote(profile: String, entries: List<ProgressEntry>)
+    suspend fun removeRemote(profile: String, keys: Set<String>)
+}
+
+class LibraryTrackingPort(private val libraryFor: (String) -> LibraryStore) : TrackingLibraryPort {
+    override suspend fun progress(profile: String): List<ProgressEntry> =
+        libraryFor(profile).progress.value.values.toList()
+
+    override suspend fun watchlist(profile: String): List<WatchEntry> =
+        libraryFor(profile).watchlist.value.values.toList()
+
+    override suspend fun saveRemote(profile: String, entries: List<ProgressEntry>) {
+        libraryFor(profile).saveProgress(entries, WriteSource.REMOTE)
+    }
+
+    override suspend fun removeRemote(profile: String, keys: Set<String>) {
+        if (keys.isNotEmpty()) libraryFor(profile).removeProgress(keys, WriteSource.REMOTE)
+    }
+}
+
+class TrackingManager(
+    private val configForProfile: suspend (String) -> TrackingConfig,
+    private val store: TrackingStore,
+    private val providers: Map<TrackingService, TrackerProvider>,
+    private val auth: TrackingAuthManager,
+    private val resolver: TrackingResolver,
+    private val libraryPort: TrackingLibraryPort,
+    private val now: () -> Long = { System.currentTimeMillis() },
+    private val newId: () -> String = { UUID.randomUUID().toString() }
+) {
+
+    private data class LocalTitle(
+        val titleKey: String,
+        val titleText: String,
+        val kind: Kind,
+        val source: SourceId,
+        val resolved: TrackingTitle,
+        val progress: List<ProgressEntry>,
+        val watch: WatchEntry?
+    ) {
+        val scope: MediaScope get() = scopeOf(kind)
+    }
+
+    private class SyncCounts(var unassigned: Int = 0)
+
+    private class ServiceRun(
+        val service: TrackingService,
+        val provider: TrackerProvider?,
+        val startedAt: Long
+    ) {
+        var auth: TrackerAuth? = null
+        var snapshot: RemoteSnapshot? = null
+        var available: Boolean = false
+        var ok: Boolean = true
+        var imported: Int = 0
+        var pushed: Int = 0
+        var failed: Int = 0
+        var error: String? = null
+
+        fun fail(message: String) {
+            ok = false
+            failed++
+            if (error == null) error = message
+        }
+    }
+
+    suspend fun sync(profile: String): TrackingReport {
+        val at = now()
+        val config = configForProfile(profile)
+        val plan = TrackingSelection.plan(config)
+        if (!plan.active) return TrackingReport(at)
+
+        val importServices = linkedSetOf<TrackingService>()
+        plan.imports(MediaScope.VIDEO)?.let { importServices += it }
+        plan.imports(MediaScope.ANIME)?.let { importServices += it }
+        val targetServices = linkedSetOf<TrackingService>()
+        targetServices += plan.targets(MediaScope.VIDEO)
+        targetServices += plan.targets(MediaScope.ANIME)
+        val services = linkedSetOf<TrackingService>().apply {
+            addAll(importServices)
+            addAll(targetServices)
+        }
+
+        // A removed target must not receive a provider call, but its pending rows
+        // become skipped so they cannot be retried forever.
+        for (service in providers.keys - services) {
+            for (row in store.pending(profile, service)) {
+                if (service !in plan.targets(scopeOf(row.intent.kind))) {
+                    store.updateOutbox(row.id, OutboxState.SKIPPED, 0L, null)
+                }
+            }
+        }
+
+        val runs = LinkedHashMap<TrackingService, ServiceRun>()
+        for (service in services) {
+            val run = ServiceRun(service, providers[service], at)
+            runs[service] = run
+            val provider = run.provider
+            if (provider == null) {
+                run.fail("Nicht konfiguriert")
+                continue
+            }
+            val serviceAuth = auth.auth(profile, service)
+            if (serviceAuth == null) {
+                run.fail("Nicht verbunden")
+                continue
+            }
+            run.auth = serviceAuth
+            val snapshot = pullWithRefresh(profile, run, serviceAuth)
+            if (snapshot == null) {
+                run.available = false
+            } else {
+                run.snapshot = snapshot
+                run.available = true
+                store.saveRemote(profile, snapshot)
+            }
+        }
+
+        val counts = SyncCounts()
+        val sourceTitles = collectLocalTitles(profile)
+        for (service in importServices) {
+            val run = runs[service] ?: continue
+            if (!run.available) continue
+            processSource(profile, run, plan, sourceTitles, counts)
+        }
+
+        val targetTitles = collectLocalTitles(profile)
+        for (service in targetServices) {
+            val run = runs[service] ?: continue
+            if (!run.available) continue
+            processTarget(profile, run, plan, targetTitles)
+        }
+
+        for (run in runs.values) {
+            drainOutbox(profile, plan, run)
+        }
+
+        val reports = runs.values.map { run ->
+            ServiceReport(
+                service = run.service.name,
+                at = at,
+                ok = run.ok,
+                imported = run.imported,
+                pushed = run.pushed,
+                failed = run.failed,
+                error = run.error
+            )
+        }
+        for (report in reports) store.saveServiceReport(profile, report)
+        return TrackingReport(at, reports, counts.unassigned)
+    }
+
+    private suspend fun pullWithRefresh(
+        profile: String,
+        run: ServiceRun,
+        firstAuth: TrackerAuth
+    ): RemoteSnapshot? {
+        val provider = run.provider ?: return null
+        return try {
+            provider.pull(firstAuth)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: TrackingApiException) {
+            if (e.status == 401) {
+                val refreshed = auth.refresh(profile, run.service)
+                if (refreshed != null) {
+                    run.auth = refreshed
+                    try {
+                        provider.pull(refreshed)
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (e2: Throwable) {
+                        run.fail(publicError(e2))
+                        null
+                    }
+                } else {
+                    run.fail("Anmeldung erneuern")
+                    null
+                }
+            } else {
+                run.fail(publicError(e))
+                null
+            }
+        } catch (e: Throwable) {
+            run.fail(publicError(e))
+            null
+        }
+    }
+
+    private suspend fun collectLocalTitles(profile: String): List<LocalTitle> {
+        class Accum(val text: String) {
+            val progress = mutableListOf<ProgressEntry>()
+            var watch: WatchEntry? = null
+        }
+
+        val groups = LinkedHashMap<Triple<String, Kind, SourceId>, Accum>()
+        for (entry in libraryPort.progress(profile)) {
+            val source = runCatching { SourceId.valueOf(entry.source) }.getOrNull() ?: continue
+            val kind = runCatching { Kind.valueOf(entry.kind) }.getOrNull() ?: continue
+            val titleKey = runCatching { Sources.byId(source).titleUrl(entry.url) }.getOrNull() ?: continue
+            val key = Triple(titleKey, kind, source)
+            val accum = groups.getOrPut(key) { Accum(entry.showTitle.ifBlank { entry.title }) }
+            accum.progress += entry
+        }
+        for (entry in libraryPort.watchlist(profile)) {
+            val source = runCatching { SourceId.valueOf(entry.source) }.getOrNull() ?: continue
+            val kind = runCatching { Kind.valueOf(entry.kind) }.getOrNull() ?: continue
+            val titleKey = runCatching { Sources.byId(source).titleUrl(entry.url) }.getOrNull() ?: continue
+            val key = Triple(titleKey, kind, source)
+            val accum = groups.getOrPut(key) { Accum(entry.title) }
+            accum.watch = entry
+        }
+        val result = mutableListOf<LocalTitle>()
+        for ((groupKey, accum) in groups) {
+            val (titleKey, kind, source) = groupKey
+            val resolved = resolver.resolveTitle(
+                profile, kind, titleKey, accum.text, source
+            ) ?: continue
+            result += LocalTitle(
+                titleKey = resolved.titleKey,
+                titleText = resolved.title.ifBlank { accum.text },
+                kind = kind,
+                source = source,
+                resolved = resolved,
+                progress = accum.progress,
+                watch = accum.watch
+            )
+        }
+        return result
+    }
+
+    private suspend fun autoBind(
+        profile: String,
+        titles: List<LocalTitle>,
+        service: TrackingService,
+        snapshot: RemoteSnapshot,
+        bindings: MutableList<TrackingBinding>
+    ) {
+        val known = bindings.map { Triple(it.titleKey, it.service, it.bucket) }.toMutableSet()
+        for (local in titles) {
+            val targets = mutableListOf<TrackingTarget>()
+            for (entry in local.progress) {
+                resolver.target(local.resolved, service, entry.season, entry.number)?.let { targets += it }
+            }
+            if (local.kind == Kind.MOVIE) {
+                resolver.target(local.resolved, service, 0, 0)?.let { targets += it }
+            }
+            val distinct = targets.distinctBy { it.ref.bucket + "|" + it.ref.ids + "|" + it.key }
+            for (target in distinct) {
+                val item = snapshot.items.firstOrNull { remote ->
+                    remote.bucket == target.ref.bucket &&
+                        kindCompatible(local.kind, remote.kind, service) &&
+                        idsMatch(target.ref.ids, remote.ids)
+                } ?: continue
+                val key = Triple(local.titleKey, service, item.bucket)
+                if (key in known) continue
+                val binding = TrackingBinding(
+                    profile = profile,
+                    titleKey = local.titleKey,
+                    service = service,
+                    bucket = item.bucket,
+                    remoteId = item.remoteId,
+                    manual = false,
+                    numbering = numberingFor(local.kind, target.key, item),
+                    title = local.titleText,
+                    updatedAt = now()
+                )
+                store.putBinding(binding)
+                bindings += binding
+                known += key
+            }
+            if (local.watch != null) {
+                val item = snapshot.items.firstOrNull { remote ->
+                    kindCompatible(local.kind, remote.kind, service) &&
+                        idsMatch(local.resolved.ids, remote.ids) &&
+                        (remote.bucket == "title" ||
+                            (local.kind == Kind.ANIME && remote.bucket.startsWith("mal:") &&
+                                local.resolved.ids.mal != null && remote.ids.mal == local.resolved.ids.mal))
+                }
+                if (item != null) {
+                    val key = Triple(local.titleKey, service, item.bucket)
+                    if (key !in known) {
+                        val binding = TrackingBinding(
+                            profile = profile,
+                            titleKey = local.titleKey,
+                            service = service,
+                            bucket = item.bucket,
+                            remoteId = item.remoteId,
+                            manual = false,
+                            numbering = numberingFor(local.kind, null, item),
+                            title = local.titleText,
+                            updatedAt = now()
+                        )
+                        store.putBinding(binding)
+                        bindings += binding
+                        known += key
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun processSource(
+        profile: String,
+        run: ServiceRun,
+        plan: TrackingPlan,
+        allTitles: List<LocalTitle>,
+        counts: SyncCounts
+    ) {
+        val service = run.service
+        val snapshot = run.snapshot ?: return
+        val scoped = allTitles.filter { plan.imports(it.scope) == service }
+        if (scoped.isEmpty()) return
+        val bindings = store.bindings(profile).toMutableList()
+        autoBind(profile, scoped, service, snapshot, bindings)
+        val localBindings = bindings.filter { it.service == service }
+        for (binding in localBindings) {
+            val local = scoped.firstOrNull { it.titleKey == binding.titleKey } ?: continue
+            if (plan.imports(local.scope) != service) continue
+            val remote = snapshot.items.firstOrNull { it.remoteId == binding.remoteId && it.bucket == binding.bucket }
+                ?: snapshot.items.firstOrNull {
+                    it.bucket == binding.bucket &&
+                        kindCompatible(local.kind, it.kind, service) &&
+                        idsMatch(local.resolved.ids, it.ids)
+                }
+                ?: continue
+            val mapping = mapLocalEntries(local, service, binding.bucket)
+            val localState = localState(mapping)
+            val fullRemote = remoteState(remote)
+            val known = mapping.keys
+            val unknown = (fullRemote.watched + fullRemote.resume.keys).filter { it !in known }.toSet()
+            counts.unassigned += unknown.size
+            val filteredRemote = fullRemote.copy(
+                watched = fullRemote.watched.filter { it in known }.toSet(),
+                resume = fullRemote.resume.filterKeys { it in known }
+            )
+            val base = store.baseline(profile, binding.titleKey, service, binding.bucket)
+            val merged = TrackingMerge.merge(
+                base, localState, filteredRemote, service, binding.titleKey, binding.bucket
+            )
+
+            val toSave = mutableListOf<ProgressEntry>()
+            val toRemove = mutableSetOf<String>()
+            for (action in merged.apply) {
+                var applied = false
+                if (action.watched != null) {
+                    val entry = mapping[action.key]
+                    if (entry != null) {
+                        if (action.watched) {
+                            val duration = if (entry.durationMs > 0) entry.durationMs else 1L
+                            val updated = entry.copy(
+                                positionMs = maxOf(duration, 1L),
+                                durationMs = duration,
+                                updatedAt = remote.watchedAt[action.key]?.takeIf { it > 0 } ?: now()
+                            )
+                            toSave += updated
+                            toRemove -= entry.key
+                        } else {
+                            toRemove += entry.key
+                            toSave.removeAll { it.key == entry.key }
+                        }
+                        applied = true
+                    }
+                } else if (action.clearResume || action.resumePercent != null) {
+                    val entry = mapping[action.key]
+                    if (entry != null) {
+                        if (action.resumePercent != null) {
+                            val percent = action.resumePercent.coerceIn(1, 93)
+                            store.saveResume(profile, entry.url, service, percent, now())
+                            applied = true
+                        } else if (action.clearResume && !entry.finished) {
+                            toRemove += entry.key
+                            toSave.removeAll { it.key == entry.key }
+                            applied = true
+                        }
+                    }
+                } else if (action.applyStatus && action.status != null) {
+                    applied = true
+                }
+                if (applied) run.imported++
+            }
+            if (toSave.isNotEmpty()) libraryPort.saveRemote(profile, toSave)
+            if (toRemove.isNotEmpty()) libraryPort.removeRemote(profile, toRemove)
+
+            store.saveBaseline(profile, binding.titleKey, service, binding.bucket, merged.nextBase)
+            for (conflict in merged.conflicts) saveConflictIfNew(profile, conflict)
+
+            val pending = store.pending(profile, service).map { it.intent }.toMutableList()
+            for (change in merged.push) {
+                val entry = mapping[change.key] ?: local.progress.firstOrNull()
+                val intent = intentForChange(local, entry, change) ?: continue
+                if (pending.any { equivalent(it, intent) }) continue
+                if (store.enqueue(profile, singleServicePlan(intent.kind, service), intent)) {
+                    pending += intent
+                }
+            }
+        }
+    }
+
+    private suspend fun processTarget(
+        profile: String,
+        run: ServiceRun,
+        plan: TrackingPlan,
+        allTitles: List<LocalTitle>
+    ) {
+        val service = run.service
+        val snapshot = run.snapshot ?: return
+        fun isParallel(local: LocalTitle): Boolean {
+            val scope = local.scope
+            return plan.imports(scope) != service && service in plan.targets(scope)
+        }
+        val scoped = allTitles.filter { isParallel(it) }
+        if (scoped.isEmpty()) return
+        val bindings = store.bindings(profile).toMutableList()
+        autoBind(profile, scoped, service, snapshot, bindings)
+        val localBindings = bindings.filter { it.service == service }
+        for (binding in localBindings) {
+            val local = scoped.firstOrNull { it.titleKey == binding.titleKey } ?: continue
+            if (!isParallel(local)) continue
+            val remote = snapshot.items.firstOrNull { it.remoteId == binding.remoteId && it.bucket == binding.bucket }
+                ?: snapshot.items.firstOrNull {
+                    it.bucket == binding.bucket &&
+                        kindCompatible(local.kind, it.kind, service) &&
+                        idsMatch(local.resolved.ids, it.ids)
+                }
+                ?: continue
+            val mapping = mapLocalEntries(local, service, binding.bucket)
+            val localState = localState(mapping)
+            val targetState = remoteState(remote)
+            val base = store.baseline(profile, binding.titleKey, service, binding.bucket)
+            val merged = TrackingMerge.mergeTarget(
+                base, localState, targetState, service, binding.titleKey, binding.bucket
+            )
+            for (conflict in merged.conflicts) saveConflictIfNew(profile, conflict)
+
+            val pendingIntents = store.pending(profile, service).map { it.intent }
+            val direct = mutableListOf<PushCommand>()
+            val deferred = mutableListOf<PushChange>()
+            for (change in merged.push) {
+                val entry = mapping[change.key] ?: local.progress.firstOrNull()
+                val ref = refFor(local, entry, binding, remote, service) ?: continue
+                val command = commandForChange(ref, change)
+                if (command == null) {
+                    val marker = intentForChange(local, entry, change)
+                    if (marker != null && pendingIntents.any { equivalent(it, marker) }) {
+                        deferred += change
+                    }
+                    continue
+                }
+                val marker = intentForChange(local, entry, change)
+                if (marker != null && pendingIntents.any { equivalent(it, marker) }) {
+                    deferred += change
+                } else {
+                    direct += command
+                }
+            }
+
+            var directOk = true
+            if (direct.isNotEmpty()) {
+                val provider = run.provider
+                val serviceAuth = run.auth
+                if (provider == null || serviceAuth == null) {
+                    directOk = false
+                    run.fail("Nicht verbunden")
+                } else {
+                    val outcomes = try {
+                        provider.push(serviceAuth, direct)
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (e: Throwable) {
+                        run.fail(publicError(e))
+                        directOk = false
+                        emptyList()
+                    }
+                    if (outcomes.size != direct.size || outcomes.any { it.status != PushStatus.OK && it.status != PushStatus.DUPLICATE }) {
+                        directOk = false
+                        if (outcomes.isEmpty()) run.fail("Zielabgleich fehlgeschlagen")
+                        else {
+                            val bad = outcomes.firstOrNull { it.status != PushStatus.OK && it.status != PushStatus.DUPLICATE }
+                            run.fail(bad?.message?.let { sanitizeText(it) } ?: "Zielabgleich fehlgeschlagen")
+                        }
+                    } else {
+                        run.pushed += direct.size
+                    }
+                }
+            }
+
+            if (directOk) {
+                if (direct.isEmpty() && merged.push.isEmpty() && merged.conflicts.isEmpty()) {
+                    store.saveBaseline(profile, binding.titleKey, service, binding.bucket, merged.nextBase)
+                } else if (deferred.isNotEmpty()) {
+                    store.saveBaseline(
+                        profile, binding.titleKey, service, binding.bucket,
+                        baselineWithDeferred(merged.nextBase, base, deferred)
+                    )
+                } else if (merged.conflicts.isEmpty()) {
+                    store.saveBaseline(profile, binding.titleKey, service, binding.bucket, merged.nextBase)
+                }
+            }
+        }
+    }
+
+    private suspend fun drainOutbox(profile: String, plan: TrackingPlan, run: ServiceRun) {
+        val service = run.service
+        val provider = run.provider
+        val rows = store.pending(profile, service).sortedBy { it.id }
+        for (row in rows) {
+            val intent = row.intent
+            val scope = scopeOf(intent.kind)
+            if (service !in plan.targets(scope)) {
+                store.updateOutbox(row.id, OutboxState.SKIPPED, 0L, null)
+                continue
+            }
+            if (!run.available || provider == null) continue
+            if (row.nextAttemptAt > now()) continue
+            val serviceAuth = run.auth
+            if (serviceAuth == null) continue
+
+            val title = resolver.resolveTitle(profile, intent.kind, intent.titleKey, intent.title, intent.source)
+            if (title == null) {
+                store.updateOutbox(row.id, OutboxState.NEEDS_BINDING, row.nextAttemptAt, "Zuordnung fehlt")
+                run.fail("Zuordnung fehlt")
+                continue
+            }
+            val target = resolver.target(title, service, intent.season, intent.number)
+            if (target == null) {
+                store.updateOutbox(row.id, OutboxState.NEEDS_BINDING, row.nextAttemptAt, "Zuordnung fehlt")
+                run.fail("Zuordnung fehlt")
+                continue
+            }
+            if (target.ref.kind !in provider.capabilities.kinds) {
+                store.updateOutbox(row.id, OutboxState.SKIPPED, row.nextAttemptAt, null)
+                continue
+            }
+            if (intent is TrackingIntent.Playback && !provider.capabilities.resume) {
+                store.updateOutbox(row.id, OutboxState.SKIPPED, row.nextAttemptAt, null)
+                continue
+            }
+            if (intent is TrackingIntent.Status && !provider.capabilities.status) {
+                store.updateOutbox(row.id, OutboxState.SKIPPED, row.nextAttemptAt, null)
+                continue
+            }
+            if (blockedByConflict(profile, service, title.titleKey, target.ref.bucket, target.key, intent)) {
+                continue
+            }
+            if (service != plan.imports(scope)) {
+                val conflict = targetSafetyConflict(profile, service, run.snapshot, title.titleKey, target, intent)
+                if (conflict != null) {
+                    saveConflictIfNew(profile, conflict)
+                    store.updateOutbox(row.id, OutboxState.SKIPPED, row.nextAttemptAt, "Konflikt")
+                    continue
+                }
+            }
+            val command = commandForIntent(profile, title, target, intent)
+            if (command == null) {
+                store.updateOutbox(row.id, OutboxState.FAILED, row.nextAttemptAt, "Ungültig")
+                run.fail("Ungültig")
+                continue
+            }
+            var outcome = pushOutcome(provider, run.auth ?: serviceAuth, command)
+            if (outcome.status == PushStatus.AUTH) {
+                val refreshed = auth.refresh(profile, service)
+                if (refreshed != null) {
+                    run.auth = refreshed
+                    outcome = pushOutcome(provider, refreshed, command)
+                }
+            }
+            when (outcome.status) {
+                PushStatus.OK, PushStatus.DUPLICATE -> {
+                    store.updateOutbox(row.id, OutboxState.SENT, 0L, null)
+                    updateBaselineAfterPush(profile, title, target, intent)
+                    run.pushed++
+                }
+                PushStatus.AUTH -> {
+                    store.updateOutbox(row.id, OutboxState.FAILED, row.nextAttemptAt, "Anmeldung erneuern")
+                    run.fail("Anmeldung erneuern")
+                }
+                PushStatus.RATE_LIMIT -> {
+                    val delayMs = outcome.retryAfterMs ?: 300_000L
+                    val message = outcome.message?.let { sanitizeText(it) } ?: "Zu viele Anfragen"
+                    store.updateOutbox(row.id, OutboxState.PENDING, now() + delayMs, message)
+                    run.fail(message)
+                }
+                PushStatus.RETRY -> {
+                    val message = outcome.message?.let { sanitizeText(it) } ?: "Netzwerkfehler"
+                    store.updateOutbox(
+                        row.id, OutboxState.PENDING,
+                        now() + TrackingOutboxPolicy.retryDelayMs(row.attempts), message
+                    )
+                    run.fail(message)
+                }
+                PushStatus.NOT_FOUND -> {
+                    store.updateOutbox(row.id, OutboxState.FAILED, row.nextAttemptAt, "Nicht gefunden")
+                    run.fail("Nicht gefunden")
+                }
+                PushStatus.INVALID -> {
+                    val message = outcome.message?.let { sanitizeText(it) } ?: "Ungültig"
+                    store.updateOutbox(row.id, OutboxState.FAILED, row.nextAttemptAt, message)
+                    run.fail(message)
+                }
+            }
+        }
+    }
+
+    private suspend fun pushOutcome(
+        provider: TrackerProvider,
+        serviceAuth: TrackerAuth,
+        command: PushCommand
+    ): PushOutcome {
+        return try {
+            provider.push(serviceAuth, listOf(command)).firstOrNull() ?: PushOutcome(PushStatus.RETRY)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: TrackingApiException) {
+            when (e.status) {
+                401 -> PushOutcome(PushStatus.AUTH)
+                429 -> PushOutcome(PushStatus.RATE_LIMIT, e.retryAfterSeconds?.times(1000L), "Zu viele Anfragen")
+                404 -> PushOutcome(PushStatus.NOT_FOUND)
+                400, 422 -> PushOutcome(PushStatus.INVALID)
+                else -> PushOutcome(PushStatus.RETRY, null, publicError(e))
+            }
+        } catch (e: Throwable) {
+            PushOutcome(PushStatus.RETRY, null, publicError(e))
+        }
+    }
+
+    private suspend fun blockedByConflict(
+        profile: String,
+        service: TrackingService,
+        titleKey: String,
+        bucket: String,
+        key: MediaKey,
+        intent: TrackingIntent
+    ): Boolean {
+        val fields = intentFields(intent)
+        val open = store.conflicts(profile).first()
+        return open.any { conflict ->
+            conflict.resolvedAt == null &&
+                conflict.service == service &&
+                conflict.titleKey == titleKey &&
+                conflict.bucket == bucket &&
+                conflict.mediaKey == key &&
+                conflict.field in fields
+        }
+    }
+
+    private suspend fun targetSafetyConflict(
+        profile: String,
+        service: TrackingService,
+        snapshot: RemoteSnapshot?,
+        titleKey: String,
+        target: TrackingTarget,
+        intent: TrackingIntent
+    ): ConflictSpec? {
+        val binding = store.bindings(profile).firstOrNull {
+            it.service == service && it.titleKey == titleKey && it.bucket == target.ref.bucket
+        } ?: return null
+        val item = snapshot?.items?.firstOrNull {
+            it.remoteId == binding.remoteId && it.bucket == binding.bucket
+        } ?: snapshot?.items?.firstOrNull {
+            it.bucket == binding.bucket && idsMatch(target.ref.ids, it.ids)
+        } ?: return null
+        val base = store.baseline(profile, binding.titleKey, service, binding.bucket)
+        val targetState = remoteState(item)
+        val key = target.key
+        return when (intent) {
+            is TrackingIntent.Watch -> {
+                val baseV = key in base.watched
+                val targetV = key in targetState.watched
+                if (targetV != baseV && !targetV) {
+                    ConflictSpec(service, titleKey, binding.bucket, key, MergeField.WATCHED, "true", targetV.toString())
+                } else null
+            }
+            is TrackingIntent.Unwatch -> {
+                val baseV = key in base.watched
+                val targetV = key in targetState.watched
+                if (targetV != baseV && targetV) {
+                    ConflictSpec(service, titleKey, binding.bucket, key, MergeField.WATCHED, "false", targetV.toString())
+                } else null
+            }
+            is TrackingIntent.Playback -> {
+                if (intent.signal == PlaybackSignal.STOP) {
+                    val baseV = key in base.watched
+                    val targetV = key in targetState.watched
+                    if (targetV != baseV && !targetV) {
+                        ConflictSpec(service, titleKey, binding.bucket, key, MergeField.WATCHED, "true", targetV.toString())
+                    } else null
+                } else {
+                    val baseV = base.resume[key]
+                    val targetV = targetState.resume[key]
+                    if (targetV != baseV && targetV != intent.percent) {
+                        ConflictSpec(
+                            service, titleKey, binding.bucket, key, MergeField.RESUME,
+                            intent.percent.toString(), targetV?.toString().orEmpty()
+                        )
+                    } else null
+                }
+            }
+            is TrackingIntent.Status -> {
+                val baseV = base.status
+                val targetV = targetState.status
+                if (targetV != baseV && targetV != intent.status) {
+                    ConflictSpec(service, titleKey, binding.bucket, null, MergeField.STATUS, intent.status.name, targetV.name)
+                } else null
+            }
+        }
+    }
+
+    private suspend fun commandForIntent(
+        profile: String,
+        title: TrackingTitle,
+        target: TrackingTarget,
+        intent: TrackingIntent
+    ): PushCommand? {
+        val service = target.service
+        return when (intent) {
+            is TrackingIntent.Watch -> {
+                if (service == TrackingService.MAL) malWatchedCommand(profile, title, target, intent.at)
+                else PushCommand.Watched(target.ref, target.key, intent.at)
+            }
+            is TrackingIntent.Unwatch -> {
+                if (service == TrackingService.MAL) malWatchedCommand(profile, title, target, intent.at)
+                else PushCommand.Unwatched(target.ref, target.key)
+            }
+            is TrackingIntent.Playback -> PushCommand.Playback(
+                target.ref, target.key, intent.signal, intent.percent.coerceIn(0, 100),
+                intent.signal == PlaybackSignal.STOP
+            )
+            is TrackingIntent.Status -> PushCommand.Status(target.ref, intent.status)
+        }
+    }
+
+    private suspend fun malWatchedCommand(
+        profile: String,
+        title: TrackingTitle,
+        target: TrackingTarget,
+        at: Long
+    ): PushCommand {
+        val keys = malWatchedKeys(profile, title, target.ref.bucket)
+        val prefix = MalTracker.contiguousPrefix(keys)
+        if (prefix <= 0) return PushCommand.Unwatched(target.ref, target.key)
+        return PushCommand.Watched(target.ref, target.key, at, count = prefix)
+    }
+
+    private suspend fun malWatchedKeys(
+        profile: String,
+        title: TrackingTitle,
+        bucket: String
+    ): Set<MediaKey> {
+        val result = linkedSetOf<MediaKey>()
+        for (entry in libraryPort.progress(profile)) {
+            if (!entry.finished) continue
+            val source = runCatching { SourceId.valueOf(entry.source) }.getOrNull() ?: continue
+            val kind = runCatching { Kind.valueOf(entry.kind) }.getOrNull() ?: continue
+            val titleKey = runCatching { Sources.byId(source).titleUrl(entry.url) }.getOrNull() ?: continue
+            val localTitle = if (titleKey == title.titleKey && kind == title.kind && source == title.source) {
+                title
+            } else {
+                resolver.resolveTitle(profile, kind, titleKey, entry.showTitle.ifBlank { entry.title }, source) ?: continue
+            }
+            val target = resolver.target(localTitle, TrackingService.MAL, entry.season, entry.number) ?: continue
+            if (target.ref.bucket == bucket) result += target.key
+        }
+        return result
+    }
+
+    private suspend fun updateBaselineAfterPush(
+        profile: String,
+        title: TrackingTitle,
+        target: TrackingTarget,
+        intent: TrackingIntent
+    ) {
+        val service = target.service
+        val base = store.baseline(profile, title.titleKey, service, target.ref.bucket)
+        val next = when (intent) {
+            is TrackingIntent.Watch -> base.copy(watched = base.watched + target.key)
+            is TrackingIntent.Unwatch -> base.copy(watched = base.watched - target.key)
+            is TrackingIntent.Playback -> when (intent.signal) {
+                PlaybackSignal.STOP -> base.copy(
+                    watched = base.watched + target.key,
+                    resume = base.resume - target.key
+                )
+                PlaybackSignal.START, PlaybackSignal.PAUSE -> {
+                    val percent = intent.percent.coerceIn(0, 100)
+                    if (percent > 0) base.copy(resume = base.resume + (target.key to percent))
+                    else base.copy(resume = base.resume - target.key)
+                }
+            }
+            is TrackingIntent.Status -> base.copy(status = intent.status)
+        }
+        store.saveBaseline(profile, title.titleKey, service, target.ref.bucket, next)
+    }
+
+    private suspend fun saveConflictIfNew(profile: String, spec: ConflictSpec): Long {
+        val existing = store.conflicts(profile).first().firstOrNull { conflict ->
+            conflict.resolvedAt == null &&
+                conflict.service == spec.service &&
+                conflict.titleKey == spec.titleKey &&
+                conflict.bucket == spec.bucket &&
+                conflict.mediaKey == spec.key &&
+                conflict.field == spec.field.name
+        }
+        if (existing != null) return existing.id
+        return store.saveConflict(
+            profile,
+            TrackingConflict(
+                id = 0,
+                service = spec.service,
+                titleKey = spec.titleKey,
+                bucket = spec.bucket,
+                mediaKey = spec.key,
+                field = spec.field.name,
+                localValue = spec.localValue,
+                remoteValue = spec.remoteValue
+            )
+        )
+    }
+
+    suspend fun resolveConflict(profile: String, conflictId: Long, chooseLocal: Boolean) {
+        val conflict = store.conflict(profile, conflictId) ?: return
+        if (conflict.resolvedAt != null) return
+        val context = conflictContext(profile, conflict)
+        if (chooseLocal) {
+            if (context == null) return
+            val title = context.title
+            val intent = when (conflict.field) {
+                MergeField.WATCHED.name -> when (conflict.localValue.trim().lowercase()) {
+                    "true" -> TrackingIntent.Watch(
+                        title.titleKey, context.kind, title.title, context.source,
+                        context.season, context.number, context.episodeKey, newId(), now()
+                    )
+                    "false" -> TrackingIntent.Unwatch(
+                        title.titleKey, context.kind, title.title, context.source,
+                        context.season, context.number, context.episodeKey, newId(), now()
+                    )
+                    else -> null
+                }
+                MergeField.RESUME.name -> {
+                    val percent = conflict.localValue.trim().toIntOrNull()
+                    if (percent == null) null else TrackingIntent.Playback(
+                        title.titleKey, context.kind, title.title, context.source,
+                        context.season, context.number, context.episodeKey, newId(), now(),
+                        PlaybackSignal.PAUSE, percent.coerceIn(0, 100)
+                    )
+                }
+                MergeField.STATUS.name -> {
+                    val status = WatchStatus.entries.firstOrNull { it.name == conflict.localValue.trim() }
+                    if (status == null) null else TrackingIntent.Status(
+                        title.titleKey, context.kind, title.title, context.source,
+                        context.season, context.number, context.episodeKey, newId(), now(), status
+                    )
+                }
+                else -> null
+            } ?: return
+            store.enqueue(profile, singleServicePlan(context.kind, conflict.service), intent)
+            store.resolveConflict(profile, conflict.id, now())
+        } else {
+            if (context != null) applyRemoteConflict(profile, conflict, context)
+            val key = conflict.mediaKey
+            val base = store.baseline(profile, conflict.titleKey, conflict.service, conflict.bucket)
+            val next = when (conflict.field) {
+                MergeField.WATCHED.name -> if (key == null) base else {
+                    val watched = conflict.remoteValue.trim().lowercase() == "true"
+                    base.copy(watched = if (watched) base.watched + key else base.watched - key)
+                }
+                MergeField.RESUME.name -> if (key == null) base else {
+                    val percent = conflict.remoteValue.trim().toIntOrNull()
+                    base.copy(
+                        resume = if (percent != null && percent in 1..93) {
+                            base.resume + (key to percent)
+                        } else {
+                            base.resume - key
+                        }
+                    )
+                }
+                MergeField.STATUS.name -> {
+                    val status = WatchStatus.entries.firstOrNull { it.name == conflict.remoteValue.trim() }
+                    if (status == null) base else base.copy(status = status)
+                }
+                else -> base
+            }
+            store.saveBaseline(profile, conflict.titleKey, conflict.service, conflict.bucket, next)
+            store.resolveConflict(profile, conflict.id, now())
+        }
+    }
+
+    private data class ConflictContext(
+        val title: TrackingTitle,
+        val kind: Kind,
+        val source: SourceId,
+        val season: Int,
+        val number: Int,
+        val episodeKey: String,
+        val entry: ProgressEntry?
+    )
+
+    private suspend fun conflictContext(profile: String, conflict: TrackingConflict): ConflictContext? {
+        for (entry in libraryPort.progress(profile)) {
+            val source = runCatching { SourceId.valueOf(entry.source) }.getOrNull() ?: continue
+            val kind = runCatching { Kind.valueOf(entry.kind) }.getOrNull() ?: continue
+            val key = runCatching { Sources.byId(source).titleUrl(entry.url) }.getOrNull() ?: continue
+            if (key != conflict.titleKey) continue
+            val title = resolver.resolveTitle(profile, kind, key, entry.showTitle.ifBlank { entry.title }, source) ?: continue
+            val target = resolver.target(title, conflict.service, entry.season, entry.number) ?: continue
+            if (target.ref.bucket != conflict.bucket) continue
+            if (conflict.mediaKey != null && target.key != conflict.mediaKey) continue
+            return ConflictContext(title, kind, source, entry.season, entry.number, entry.url, entry)
+        }
+        for (watch in libraryPort.watchlist(profile)) {
+            val source = runCatching { SourceId.valueOf(watch.source) }.getOrNull() ?: continue
+            val kind = runCatching { Kind.valueOf(watch.kind) }.getOrNull() ?: continue
+            val key = runCatching { Sources.byId(source).titleUrl(watch.url) }.getOrNull() ?: continue
+            if (key != conflict.titleKey) continue
+            val title = resolver.resolveTitle(profile, kind, key, watch.title, source) ?: continue
+            val season = if (kind == Kind.MOVIE) 0 else 1
+            val number = if (kind == Kind.MOVIE) 0 else 1
+            val target = resolver.target(title, conflict.service, season, number) ?: continue
+            if (target.ref.bucket != conflict.bucket) continue
+            if (conflict.mediaKey != null && target.key != conflict.mediaKey) continue
+            return ConflictContext(title, kind, source, season, number, watch.url, null)
+        }
+        return null
+    }
+
+    private suspend fun applyRemoteConflict(
+        profile: String,
+        conflict: TrackingConflict,
+        context: ConflictContext
+    ) {
+        val local = libraryPort.progress(profile)
+        val entry = context.entry?.let { e -> local.firstOrNull { it.key == e.key } ?: e }
+            ?: local.firstOrNull { it.url == context.episodeKey }
+        when (conflict.field) {
+            MergeField.WATCHED.name -> {
+                val watched = conflict.remoteValue.trim().lowercase() == "true"
+                if (watched) {
+                    if (entry != null) {
+                        val duration = if (entry.durationMs > 0) entry.durationMs else 1L
+                        libraryPort.saveRemote(
+                            profile,
+                            listOf(entry.copy(positionMs = maxOf(duration, 1L), durationMs = duration, updatedAt = now()))
+                        )
+                    }
+                } else if (entry != null) {
+                    libraryPort.removeRemote(profile, setOf(entry.key))
+                }
+            }
+            MergeField.RESUME.name -> {
+                val percent = conflict.remoteValue.trim().toIntOrNull()
+                if (entry != null) {
+                    if (percent != null && percent in 1..93 && entry.durationMs > 0) {
+                        val pos = (entry.durationMs * percent / 100L).coerceAtLeast(1L)
+                        libraryPort.saveRemote(profile, listOf(entry.copy(positionMs = pos, updatedAt = now())))
+                    } else if (!entry.finished) {
+                        libraryPort.removeRemote(profile, setOf(entry.key))
+                    }
+                }
+            }
+            MergeField.STATUS.name -> Unit
+        }
+    }
+
+    suspend fun applyRemoteToEpisodes(
+        profile: String,
+        titleKey: String,
+        kind: Kind,
+        title: String,
+        source: SourceId,
+        episodes: List<Episode>
+    ): Int {
+        val config = configForProfile(profile)
+        val plan = TrackingSelection.plan(config)
+        if (!plan.active) return 0
+        val scope = scopeOf(kind)
+        val service = plan.imports(scope) ?: return 0
+        val snapshot = store.remote(profile, service) ?: return 0
+        val resolvedTitle = resolver.resolveTitle(profile, kind, titleKey, title, source) ?: return 0
+        val bindings = store.bindings(profile).filter {
+            it.service == service && it.titleKey == resolvedTitle.titleKey
+        }
+        if (bindings.isEmpty()) return 0
+        var changed = 0
+        for (episode in episodes) {
+            val target = resolver.target(resolvedTitle, service, episode.season, episode.number) ?: continue
+            val binding = bindings.firstOrNull { it.bucket == target.ref.bucket } ?: continue
+            val item = snapshot.items.firstOrNull {
+                it.remoteId == binding.remoteId && it.bucket == binding.bucket
+            } ?: snapshot.items.firstOrNull {
+                it.bucket == binding.bucket && idsMatch(target.ref.ids, it.ids)
+            } ?: continue
+            val allProgress = libraryPort.progress(profile)
+            val existing = allProgress.firstOrNull { it.key == episode.url }
+                ?: allProgress.firstOrNull { it.url == episode.url }
+            if (target.key in item.watched) {
+                if (existing != null && !existing.finished && existing.positionMs >= LibraryLogic.MIN_PROGRESS_MS) continue
+                val base = existing ?: ProgressEntry(
+                    key = episode.url, title = episode.title, showTitle = title, url = episode.url,
+                    source = source.name, kind = kind.name, season = episode.season, number = episode.number
+                )
+                val duration = if (base.durationMs > 0) base.durationMs else 1L
+                val watchedEntry = base.copy(
+                    positionMs = maxOf(duration, 1L),
+                    durationMs = duration,
+                    updatedAt = item.watchedAt[target.key]?.takeIf { it > 0 } ?: now()
+                )
+                libraryPort.saveRemote(profile, listOf(watchedEntry))
+                changed++
+                continue
+            }
+            val resume = item.resume.firstOrNull { it.key == target.key }
+            if (resume != null && resume.percent in 1..93) {
+                if (existing == null || existing.positionMs < LibraryLogic.MIN_PROGRESS_MS) {
+                    store.saveResume(profile, episode.url, service, resume.percent, now())
+                    changed++
+                }
+            }
+        }
+        return changed
+    }
+
+    suspend fun searchForBinding(
+        profile: String,
+        service: TrackingService,
+        query: String,
+        kind: TrackKind
+    ): List<RemoteItem> {
+        val config = configForProfile(profile)
+        val plan = TrackingSelection.plan(config)
+        if (!plan.active) return emptyList()
+        val scope = if (kind == TrackKind.ANIME) MediaScope.ANIME else MediaScope.VIDEO
+        if (service !in plan.targets(scope)) return emptyList()
+        val provider = providers[service] ?: return emptyList()
+        if (kind !in provider.capabilities.kinds) return emptyList()
+        val serviceAuth = auth.auth(profile, service) ?: return emptyList()
+        return try {
+            provider.search(serviceAuth, query, kind)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    suspend fun bindManually(
+        profile: String,
+        service: TrackingService,
+        titleKey: String,
+        kind: Kind,
+        title: String,
+        source: SourceId,
+        remote: RemoteItem
+    ): Boolean {
+        val config = configForProfile(profile)
+        val plan = TrackingSelection.plan(config)
+        if (!plan.active) return false
+        val scope = scopeOf(kind)
+        if (service !in plan.targets(scope)) return false
+        val provider = providers[service] ?: return false
+        if (trackKindOf(kind) !in provider.capabilities.kinds) return false
+        if (remote.remoteId.isBlank() || remote.bucket.isBlank() || !hasAnyId(remote.ids)) return false
+        val resolved = resolver.resolveTitle(profile, kind, titleKey, title, source) ?: return false
+        val numbering = if (kind == Kind.ANIME && (
+                remote.bucket.startsWith("mal:") ||
+                    remote.watched.any { it.season == null } ||
+                    remote.resume.any { it.key.season == null }
+                )
+        ) "ANIME_ABSOLUTE" else "STANDARD"
+        store.putBinding(
+            TrackingBinding(
+                profile = profile,
+                titleKey = resolved.titleKey,
+                service = service,
+                bucket = remote.bucket,
+                remoteId = remote.remoteId,
+                manual = true,
+                numbering = numbering,
+                title = remote.title.ifBlank { resolved.title },
+                updatedAt = now()
+            )
+        )
+        return true
+    }
+
+    suspend fun resumePercent(profile: String, episodeKey: String): Int? =
+        store.resumePercent(profile, episodeKey)
+
+    suspend fun consumeResume(profile: String, episodeKey: String) =
+        store.consumeResume(profile, episodeKey)
+
+    private suspend fun mapLocalEntries(
+        local: LocalTitle,
+        service: TrackingService,
+        bucket: String
+    ): Map<MediaKey, ProgressEntry> {
+        val result = LinkedHashMap<MediaKey, ProgressEntry>()
+        for (entry in local.progress) {
+            val target = resolver.target(local.resolved, service, entry.season, entry.number) ?: continue
+            if (target.ref.bucket != bucket) continue
+            val old = result[target.key]
+            if (old == null || entry.updatedAt >= old.updatedAt) result[target.key] = entry
+        }
+        return result
+    }
+
+    private fun localState(mapping: Map<MediaKey, ProgressEntry>): TrackingState {
+        val watched = linkedSetOf<MediaKey>()
+        val resume = linkedMapOf<MediaKey, Int>()
+        for ((key, entry) in mapping) {
+            if (entry.finished) {
+                watched += key
+            } else if (entry.durationMs > 0 && entry.positionMs >= LibraryLogic.MIN_PROGRESS_MS) {
+                val percent = ((entry.positionMs.toDouble() / entry.durationMs) * 100.0)
+                    .roundToInt().coerceIn(0, 100)
+                if (percent in 1..93) resume[key] = percent
+            }
+        }
+        return TrackingState(watched, resume, WatchStatus.UNKNOWN)
+    }
+
+    private fun remoteState(item: RemoteItem): TrackingState = TrackingState(
+        watched = item.watched,
+        resume = item.resume.associate { it.key to it.percent.coerceIn(0, 100) },
+        status = item.status ?: WatchStatus.UNKNOWN
+    )
+
+    private fun intentForChange(
+        local: LocalTitle,
+        entry: ProgressEntry?,
+        change: PushChange
+    ): TrackingIntent? {
+        val season = entry?.season ?: 0
+        val number = entry?.number ?: 0
+        val episodeKey = entry?.url ?: local.watch?.url ?: local.titleKey
+        return when {
+            change.watched != null -> if (change.watched) {
+                TrackingIntent.Watch(
+                    local.titleKey, local.kind, local.titleText, local.source,
+                    season, number, episodeKey, newId(), now()
+                )
+            } else {
+                TrackingIntent.Unwatch(
+                    local.titleKey, local.kind, local.titleText, local.source,
+                    season, number, episodeKey, newId(), now()
+                )
+            }
+            change.resumePercent != null -> TrackingIntent.Playback(
+                local.titleKey, local.kind, local.titleText, local.source,
+                season, number, episodeKey, newId(), now(),
+                PlaybackSignal.PAUSE, change.resumePercent.coerceIn(0, 100)
+            )
+            change.status != null -> TrackingIntent.Status(
+                local.titleKey, local.kind, local.titleText, local.source,
+                season, number, episodeKey, newId(), now(), change.status
+            )
+            else -> null
+        }
+    }
+
+    private fun commandForChange(ref: RemoteRef, change: PushChange): PushCommand? = when {
+        change.watched != null -> if (change.watched) {
+            PushCommand.Watched(ref, change.key, now())
+        } else {
+            PushCommand.Unwatched(ref, change.key)
+        }
+        change.resumePercent != null && change.resumePercent > 0 -> PushCommand.Playback(
+            ref, change.key, PlaybackSignal.PAUSE, change.resumePercent.coerceIn(0, 100), false
+        )
+        change.status != null -> PushCommand.Status(ref, change.status)
+        else -> null
+    }
+
+    private suspend fun refFor(
+        local: LocalTitle,
+        entry: ProgressEntry?,
+        binding: TrackingBinding,
+        remote: RemoteItem,
+        service: TrackingService
+    ): RemoteRef? {
+        val item = remote.takeIf { it.bucket == binding.bucket }
+        if (item != null) {
+            return RemoteRef(item.kind, item.ids, binding.bucket, item.title.ifBlank { local.titleText }, item.year)
+        }
+        if (entry == null) return null
+        return resolver.target(local.resolved, service, entry.season, entry.number)?.ref
+    }
+
+    private fun equivalent(a: TrackingIntent, b: TrackingIntent): Boolean {
+        if (a::class != b::class) return false
+        if (a.titleKey != b.titleKey || a.kind != b.kind || a.title != b.title ||
+            a.source != b.source || a.season != b.season || a.number != b.number ||
+            a.episodeKey != b.episodeKey
+        ) return false
+        return when (a) {
+            is TrackingIntent.Watch, is TrackingIntent.Unwatch -> true
+            is TrackingIntent.Playback -> b is TrackingIntent.Playback &&
+                a.signal == b.signal && a.percent == b.percent
+            is TrackingIntent.Status -> b is TrackingIntent.Status && a.status == b.status
+        }
+    }
+
+    private fun baselineWithDeferred(
+        next: TrackingState,
+        old: TrackingState,
+        deferred: List<PushChange>
+    ): TrackingState {
+        var watched = next.watched
+        var resume = next.resume
+        var status = next.status
+        for (change in deferred) {
+            if (change.watched != null) {
+                watched = if (change.key in old.watched) watched + change.key else watched - change.key
+            }
+            if (change.resumePercent != null) {
+                resume = if (change.key in old.resume) resume + (change.key to old.resume.getValue(change.key))
+                else resume - change.key
+            }
+            if (change.status != null) status = old.status
+        }
+        return TrackingState(watched, resume, status)
+    }
+
+    private fun intentFields(intent: TrackingIntent): List<String> = when (intent) {
+        is TrackingIntent.Watch, is TrackingIntent.Unwatch -> listOf(MergeField.WATCHED.name)
+        is TrackingIntent.Playback -> if (intent.signal == PlaybackSignal.STOP) {
+            listOf(MergeField.WATCHED.name, MergeField.RESUME.name)
+        } else {
+            listOf(MergeField.RESUME.name)
+        }
+        is TrackingIntent.Status -> listOf(MergeField.STATUS.name)
+    }
+
+    private fun singleServicePlan(kind: Kind, service: TrackingService): TrackingPlan {
+        val scope = scopeOf(kind)
+        return TrackingPlan(
+            active = true,
+            importSource = mapOf(scope to service),
+            pushTargets = mapOf(scope to setOf(service))
+        )
+    }
+
+    private fun numberingFor(kind: Kind, key: MediaKey?, item: RemoteItem): String {
+        if (kind == Kind.ANIME && (
+                key?.season == null ||
+                    item.bucket.startsWith("mal:") ||
+                    item.watched.any { it.season == null } ||
+                    item.resume.any { it.key.season == null }
+                )
+        ) return "ANIME_ABSOLUTE"
+        return "STANDARD"
+    }
+
+    private fun kindCompatible(local: Kind, remote: TrackKind, service: TrackingService): Boolean =
+        when (local) {
+            Kind.MOVIE -> remote == TrackKind.MOVIE
+            Kind.SERIES -> remote == TrackKind.SHOW
+            Kind.ANIME -> when (service) {
+                TrackingService.MAL, TrackingService.SIMKL -> remote == TrackKind.ANIME
+                TrackingService.MDBLIST -> remote == TrackKind.SHOW || remote == TrackKind.ANIME
+            }
+        }
+
+    private fun idsMatch(a: TrackingIds, b: TrackingIds): Boolean {
+        val pairs: List<Pair<Any?, Any?>> = listOf(
+            a.imdb?.takeIf { it.isNotBlank() } to b.imdb?.takeIf { it.isNotBlank() },
+            a.tmdb to b.tmdb,
+            a.tvdb to b.tvdb,
+            a.mal to b.mal,
+            a.kitsu to b.kitsu,
+            a.mdblist?.takeIf { it.isNotBlank() } to b.mdblist?.takeIf { it.isNotBlank() }
+        )
+        var shared = false
+        for ((x, y) in pairs) {
+            if (x != null && y != null) {
+                if (x != y) return false
+                shared = true
+            }
+        }
+        return shared
+    }
+
+    private fun hasAnyId(ids: TrackingIds): Boolean =
+        ids.imdb != null || ids.tmdb != null || ids.tvdb != null ||
+            ids.mal != null || ids.kitsu != null || ids.mdblist != null
+
+    private fun trackKindOf(kind: Kind): TrackKind = when (kind) {
+        Kind.MOVIE -> TrackKind.MOVIE
+        Kind.SERIES -> TrackKind.SHOW
+        Kind.ANIME -> TrackKind.ANIME
+    }
+
+    private fun publicError(e: Throwable): String = when (e) {
+        is TrackingApiException -> when (e.status) {
+            401 -> "Anmeldung erneuern"
+            429 -> "Zu viele Anfragen"
+            else -> "Dienstfehler (${e.status})"
+        }
+        else -> "Netzwerkfehler"
+    }
+
+    private fun sanitizeText(raw: String): String {
+        val noUrl = raw.replace(Regex("https?://\\S+"), "").trim()
+        val noToken = noUrl.replace(
+            Regex("(?i)(apikey|access_token|refresh_token|token)=[^\\s&]+"),
+            "$1=…"
+        )
+        return noToken.take(80).ifBlank { "Fehler" }
+    }
+
+    private companion object {
+        fun scopeOf(kind: Kind): MediaScope =
+            if (kind == Kind.ANIME) MediaScope.ANIME else MediaScope.VIDEO
+    }
+}

@@ -1,0 +1,386 @@
+package de.nova.player
+
+import de.nova.player.core.Kind
+import de.nova.player.core.SourceId
+import de.nova.player.data.ProgressEntry
+import de.nova.player.data.WatchEntry
+import de.nova.player.metadata.ExternalIds
+import de.nova.player.metadata.MappedMalEpisode
+import de.nova.player.metadata.MappedSkipEpisodes
+import de.nova.player.metadata.MetadataOrigin
+import de.nova.player.metadata.MetadataStatus
+import de.nova.player.metadata.ServiceEpisode
+import de.nova.player.metadata.TitleMetadata
+import de.nova.player.source.Sources
+import de.nova.player.tracking.MediaKey
+import de.nova.player.tracking.MediaScope
+import de.nova.player.tracking.OutboxState
+import de.nova.player.tracking.PlaybackSignal
+import de.nova.player.tracking.PushCommand
+import de.nova.player.tracking.PushOutcome
+import de.nova.player.tracking.PushStatus
+import de.nova.player.tracking.RemoteItem
+import de.nova.player.tracking.RemoteRef
+import de.nova.player.tracking.RemoteResume
+import de.nova.player.tracking.RemoteSnapshot
+import de.nova.player.tracking.ServiceReport
+import de.nova.player.tracking.StoredTokens
+import de.nova.player.tracking.TrackKind
+import de.nova.player.tracking.TrackerAuth
+import de.nova.player.tracking.TrackerCapabilities
+import de.nova.player.tracking.TrackerProvider
+import de.nova.player.tracking.TrackingApiException
+import de.nova.player.tracking.TrackingAuthManager
+import de.nova.player.tracking.TrackingBinding
+import de.nova.player.tracking.TrackingConfig
+import de.nova.player.tracking.TrackingConflict
+import de.nova.player.tracking.TrackingIds
+import de.nova.player.tracking.TrackingIntent
+import de.nova.player.tracking.TrackingLibraryPort
+import de.nova.player.tracking.TrackingManager
+import de.nova.player.tracking.TrackingMediaLookup
+import de.nova.player.tracking.TrackingOutboxRow
+import de.nova.player.tracking.TrackingPlan
+import de.nova.player.tracking.TrackingResolver
+import de.nova.player.tracking.TrackingSelection
+import de.nova.player.tracking.TrackingService
+import de.nova.player.tracking.TrackingState
+import de.nova.player.tracking.TrackingStore
+import de.nova.player.tracking.TrackingTokenStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TrackingManagerTest {
+    private class Tokens : TrackingTokenStore {
+        override suspend fun load(profile: String, service: TrackingService) =
+            StoredTokens("access-${service.name}", "refresh", Long.MAX_VALUE)
+        override suspend fun save(profile: String, service: TrackingService, tokens: StoredTokens) = Unit
+        override suspend fun clear(profile: String, service: TrackingService) = Unit
+        override suspend fun loadMdbListKey(profile: String): String? = "own-key"
+        override suspend fun saveMdbListKey(profile: String, key: String) = Unit
+    }
+
+    private class Provider(override val service: TrackingService) : TrackerProvider {
+        override val capabilities = TrackerCapabilities(setOf(TrackKind.MOVIE, TrackKind.SHOW, TrackKind.ANIME), true, true)
+        var snapshot = RemoteSnapshot(service, emptyList(), 0L)
+        var pullError: Throwable? = null
+        val pulled = mutableListOf<TrackerAuth>()
+        val pushed = mutableListOf<PushCommand>()
+        override suspend fun pull(auth: TrackerAuth): RemoteSnapshot {
+            pulled += auth
+            pullError?.let { throw it }
+            return snapshot
+        }
+        override suspend fun push(auth: TrackerAuth, commands: List<PushCommand>): List<PushOutcome> {
+            pushed += commands
+            return commands.map { PushOutcome(PushStatus.OK) }
+        }
+        override suspend fun search(auth: TrackerAuth, query: String, kind: TrackKind) = emptyList<RemoteItem>()
+    }
+
+    private class ProgressPort(initial: List<ProgressEntry>) : TrackingLibraryPort {
+        var progress = initial
+        val saved = mutableListOf<ProgressEntry>()
+        val removed = mutableListOf<String>()
+        override suspend fun progress(profile: String) = progress
+        override suspend fun watchlist(profile: String) = emptyList<WatchEntry>()
+        override suspend fun saveRemote(profile: String, entries: List<ProgressEntry>) {
+            saved += entries
+            progress = progress.filterNot { old -> entries.any { it.key == old.key } } + entries
+        }
+        override suspend fun removeRemote(profile: String, keys: Set<String>) {
+            removed += keys
+            progress = progress.filterNot { it.key in keys }
+        }
+    }
+
+    private class MemoryStore : TrackingStore {
+        val bindings = mutableListOf<TrackingBinding>()
+        val remotes = mutableMapOf<TrackingService, RemoteSnapshot>()
+        val baselines = mutableMapOf<String, TrackingState>()
+        val outbox = mutableListOf<TrackingOutboxRow>()
+        val conflicts = mutableListOf<TrackingConflict>()
+        val reports = mutableListOf<ServiceReport>()
+        private var nextId = 1L
+
+        override fun bindingFlow(profile: String) = flowOf(bindings.filter { it.profile == profile })
+        override suspend fun bindings(profile: String) = bindings.filter { it.profile == profile }
+        override suspend fun putBinding(binding: TrackingBinding) {
+            bindings.removeAll { it.profile == binding.profile && it.titleKey == binding.titleKey && it.service == binding.service && it.bucket == binding.bucket }
+            bindings += binding
+        }
+        override suspend fun deleteBinding(profile: String, titleKey: String, service: TrackingService, bucket: String) {
+            bindings.removeAll { it.profile == profile && it.titleKey == titleKey && it.service == service && it.bucket == bucket }
+        }
+        override suspend fun remote(profile: String, service: TrackingService) = remotes[service]
+        override suspend fun saveRemote(profile: String, snapshot: RemoteSnapshot) { remotes[snapshot.service] = snapshot }
+        override suspend fun baseline(profile: String, titleKey: String, service: TrackingService, bucket: String) =
+            baselines["$profile|$titleKey|${service.name}|$bucket"] ?: TrackingState()
+        override suspend fun saveBaseline(profile: String, titleKey: String, service: TrackingService, bucket: String, state: TrackingState) {
+            baselines["$profile|$titleKey|${service.name}|$bucket"] = state
+        }
+        override suspend fun saveResume(profile: String, episodeKey: String, service: TrackingService, percent: Int, at: Long) = Unit
+        override suspend fun resumePercent(profile: String, episodeKey: String): Int? = null
+        override suspend fun consumeResume(profile: String, episodeKey: String) = Unit
+        override suspend fun enqueue(profile: String, plan: TrackingPlan, intent: TrackingIntent): Boolean {
+            val scope = if (intent.kind == Kind.ANIME) MediaScope.ANIME else MediaScope.VIDEO
+            val targets = plan.targets(scope)
+            targets.forEach { service ->
+                outbox += TrackingOutboxRow(nextId++, profile, service, intent, OutboxState.PENDING, 0, 0L, null)
+            }
+            return targets.isNotEmpty()
+        }
+        override suspend fun pending(profile: String, service: TrackingService) =
+            outbox.filter { it.profile == profile && it.service == service && it.state == OutboxState.PENDING }
+        override suspend fun updateOutbox(id: Long, state: OutboxState, nextAttemptAt: Long, lastError: String?) {
+            val index = outbox.indexOfFirst { it.id == id }
+            if (index >= 0) outbox[index] = outbox[index].copy(
+                state = state,
+                attempts = if (state == OutboxState.PENDING) outbox[index].attempts + 1 else outbox[index].attempts,
+                nextAttemptAt = nextAttemptAt,
+                lastError = lastError
+            )
+        }
+        override fun pendingCount(profile: String) = flowOf(outbox.count { it.profile == profile && it.state == OutboxState.PENDING })
+        override suspend fun saveConflict(profile: String, conflict: TrackingConflict): Long {
+            val id = nextId++
+            conflicts += conflict.copy(id = id)
+            return id
+        }
+        override fun conflicts(profile: String) = flowOf(conflicts.toList())
+        override suspend fun conflict(profile: String, id: Long) = conflicts.firstOrNull { it.id == id }
+        override suspend fun resolveConflict(profile: String, id: Long, resolvedAt: Long) {
+            val index = conflicts.indexOfFirst { it.id == id }
+            if (index >= 0) conflicts[index] = conflicts[index].copy(resolvedAt = resolvedAt)
+        }
+        override suspend fun saveServiceReport(profile: String, report: ServiceReport) { reports += report }
+        override fun reports(profile: String): Flow<List<ServiceReport>> = flowOf(reports.toList())
+        override suspend fun clearService(profile: String, service: TrackingService) = Unit
+    }
+
+    private open class Lookup : TrackingMediaLookup {
+        override suspend fun metadata(kind: Kind, titleUrl: String, title: String, source: SourceId) =
+            TitleMetadata(titleUrl, "Show", 2020, kind, source, "tt1",
+                ExternalIds(imdb = "tt1", tmdb = 1, tvdb = 22, mal = 16498), MetadataStatus.FILLED,
+                MetadataOrigin.MDBLIST, 1L, null, null)
+        override suspend fun malEpisode(titleUrl: String, source: SourceId, malId: Int, season: Int, number: Int): MappedMalEpisode? =
+            MappedMalEpisode(if (season == 2) 2 else malId, number, number, season, number, false)
+        override suspend fun absoluteEpisode(titleUrl: String, source: SourceId, season: Int, number: Int) = number
+        override suspend fun skipEpisodes(absolute: Int, tmdbId: Int?, tvdbId: Int?) =
+            MappedSkipEpisodes(ServiceEpisode(1, absolute), ServiceEpisode(1, absolute))
+    }
+
+    private fun entry(
+        key: String = "ep-1",
+        season: Int = 1,
+        number: Int = 1,
+        finished: Boolean = false,
+        positionMs: Long = if (finished) 100_000L else 1_000L,
+        durationMs: Long = 100_000L,
+        kind: Kind = Kind.SERIES,
+        url: String = "/show/staffel-$season/episode-$number"
+    ) = ProgressEntry(
+        key = key, title = "Folge $number", showTitle = "Show", url = url,
+        source = SourceId.ANIWORLD.name, kind = kind.name, season = season, number = number,
+        positionMs = positionMs, durationMs = durationMs
+    )
+
+    private fun snapshot(service: TrackingService, watched: Set<MediaKey>) =
+        RemoteSnapshot(service, listOf(RemoteItem(
+            remoteId = "simkl:1", kind = TrackKind.SHOW, ids = TrackingIds(imdb = "tt1", tmdb = 1, tvdb = 22),
+            title = "Show", watched = watched
+        )), 1L)
+
+    private fun manager(
+        config: TrackingConfig,
+        store: MemoryStore,
+        providers: List<Provider>,
+        library: ProgressPort,
+        lookup: Lookup = Lookup()
+    ): TrackingManager = TrackingManager(
+        configForProfile = { config }, store = store, providers = providers.associateBy { it.service },
+        auth = TrackingAuthManager(Tokens(), emptyMap(), now = { 0L }),
+        resolver = TrackingResolver(lookup), libraryPort = library, now = { 1_000L }, newId = { "id" }
+    )
+
+    private fun plan() = TrackingPlan(
+        active = true,
+        importSource = mapOf(MediaScope.VIDEO to TrackingService.SIMKL, MediaScope.ANIME to TrackingService.SIMKL),
+        pushTargets = mapOf(MediaScope.VIDEO to setOf(TrackingService.SIMKL), MediaScope.ANIME to setOf(TrackingService.SIMKL))
+    )
+
+    private fun singlePlan(service: TrackingService): TrackingPlan =
+        TrackingPlan(
+            active = true,
+            importSource = mapOf(MediaScope.VIDEO to service, MediaScope.ANIME to service),
+            pushTargets = mapOf(MediaScope.VIDEO to setOf(service), MediaScope.ANIME to setOf(service))
+        )
+
+    private fun titleUrl(url: String): String = Sources.byId(SourceId.ANIWORLD).titleUrl(url)
+
+    @Test fun disabledTrackingMakesNoProviderCalls() = runBlocking {
+        val source = Provider(TrackingService.SIMKL)
+        val store = MemoryStore(); val library = ProgressPort(listOf(entry()))
+        val report = manager(TrackingConfig(enabled = false, connected = setOf(TrackingService.SIMKL), importService = TrackingService.SIMKL), store, listOf(source), library).sync("p")
+        assertTrue(source.pulled.isEmpty())
+        assertTrue(source.pushed.isEmpty())
+        assertTrue(report.services.isEmpty())
+    }
+
+    @Test fun remoteWatchIsSavedWithoutOutboxEcho() = runBlocking {
+        val source = Provider(TrackingService.SIMKL).apply { snapshot = snapshot(TrackingService.SIMKL, setOf(MediaKey(1, 1))) }
+        val store = MemoryStore(); val library = ProgressPort(listOf(entry()))
+        val report = manager(TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL), store, listOf(source), library).sync("p")
+        assertEquals(1, library.saved.size)
+        assertTrue(library.saved.single().finished)
+        assertTrue(source.pushed.isEmpty())
+        assertEquals(1, store.bindings.size)
+        assertTrue(report.services.single().ok)
+    }
+
+    @Test fun remoteWatchForUnknownEpisodeDoesNotCreateProgress() = runBlocking {
+        val source = Provider(TrackingService.SIMKL).apply { snapshot = snapshot(TrackingService.SIMKL, setOf(MediaKey(9, 9))) }
+        val store = MemoryStore(); val library = ProgressPort(listOf(entry()))
+        val report = manager(TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL), store, listOf(source), library).sync("p")
+        assertTrue(library.saved.isEmpty())
+        assertTrue(source.pushed.isEmpty())
+        assertEquals(1, report.unassigned)
+    }
+
+    @Test fun targetFailureDoesNotBlockSourcePush() = runBlocking {
+        val source = Provider(TrackingService.SIMKL)
+        val target = Provider(TrackingService.MDBLIST).apply { pullError = TrackingApiException(500, null, "down") }
+        val store = MemoryStore(); val library = ProgressPort(listOf(entry()))
+        val config = TrackingConfig(true, setOf(TrackingService.SIMKL, TrackingService.MDBLIST), TrackingService.SIMKL, parallelEnabled = true, parallelTargets = setOf(TrackingService.MDBLIST))
+        val intent = TrackingIntent.Watch("/show", Kind.SERIES, "Show", SourceId.ANIWORLD, 1, 1, "ep-1", "w1", 100L)
+        assertTrue(store.enqueue("p", TrackingSelection.plan(config), intent))
+        val report = manager(config, store, listOf(source, target), library).sync("p")
+        assertTrue(source.pushed.any { it is PushCommand.Watched })
+        assertTrue(target.pushed.isEmpty())
+        assertTrue(store.pending("p", TrackingService.MDBLIST).isNotEmpty())
+        assertTrue(report.services.any { !it.ok })
+    }
+
+    @Test fun sourcePullFailureSkipsSourceWritesButKeepsOutbox() = runBlocking {
+        val source = Provider(TrackingService.SIMKL).apply { pullError = TrackingApiException(500, null, "down") }
+        val store = MemoryStore(); val library = ProgressPort(listOf(entry()))
+        val intent = TrackingIntent.Watch("/show", Kind.SERIES, "Show", SourceId.ANIWORLD, 1, 1, "ep-1", "w1", 100L)
+        assertTrue(store.enqueue("p", plan(), intent))
+        manager(TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL), store, listOf(source), library).sync("p")
+        assertTrue(source.pushed.isEmpty())
+        assertTrue(store.pending("p", TrackingService.SIMKL).isNotEmpty())
+    }
+
+    @Test fun pendingOutboxIsResolvedPushedAndNotDuplicated() = runBlocking {
+        val source = Provider(TrackingService.SIMKL).apply { snapshot = snapshot(TrackingService.SIMKL, emptySet()) }
+        val store = MemoryStore(); val library = ProgressPort(listOf(entry(finished = true)))
+        val intent = TrackingIntent.Watch(
+            titleUrl(entry(finished = true).url), Kind.SERIES, "Show", SourceId.ANIWORLD, 1, 1,
+            entry(finished = true).url, "w1", 100L
+        )
+        assertTrue(store.enqueue("p", singlePlan(TrackingService.SIMKL), intent))
+        val config = TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL)
+        val m = manager(config, store, listOf(source), library)
+        m.sync("p")
+        assertEquals(1, source.pushed.filterIsInstance<PushCommand.Watched>().size)
+        assertTrue(store.pending("p", TrackingService.SIMKL).isEmpty())
+        assertTrue(store.outbox.single().state == OutboxState.SENT)
+        source.snapshot = snapshot(TrackingService.SIMKL, setOf(MediaKey(1, 1)))
+        m.sync("p")
+        assertEquals(1, source.pushed.filterIsInstance<PushCommand.Watched>().size)
+    }
+
+    @Test fun twoAnimeBucketsStaySeparate() = runBlocking {
+        val source = Provider(TrackingService.SIMKL).apply {
+            snapshot = RemoteSnapshot(
+                TrackingService.SIMKL,
+                listOf(
+                    RemoteItem("simkl:16498", TrackKind.ANIME, TrackingIds(mal = 16498), "Show", bucket = "mal:16498"),
+                    RemoteItem("simkl:2", TrackKind.ANIME, TrackingIds(mal = 2), "Show", bucket = "mal:2", watched = setOf(MediaKey(null, 1)))
+                ),
+                1L
+            )
+        }
+        val store = MemoryStore()
+        val ep1 = entry(key = "ep1", season = 1, number = 1, finished = false, positionMs = 50_000L, kind = Kind.ANIME, url = "/anime/show/staffel-1/episode-1")
+        val ep2 = entry(key = "ep2", season = 2, number = 1, finished = false, positionMs = 50_000L, kind = Kind.ANIME, url = "/anime/show/staffel-2/episode-1")
+        val library = ProgressPort(listOf(ep1, ep2))
+        manager(TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL), store, listOf(source), library).sync("p")
+        val bindings = store.bindings.filter { it.service == TrackingService.SIMKL }
+        assertEquals(setOf("mal:16498", "mal:2"), bindings.map { it.bucket }.toSet())
+        val untouched = library.progress.first { it.key == "ep1" }
+        assertEquals(50_000L, untouched.positionMs)
+        assertFalse(untouched.finished)
+        assertTrue(library.progress.first { it.key == "ep2" }.finished)
+    }
+
+    @Test fun conflictResolveLocalQueuesPushAndRemoteAppliesWithoutEcho() = runBlocking {
+        val localEntry = entry(finished = false, positionMs = 50_000L, durationMs = 100_000L)
+        val conflictTitle = titleUrl(localEntry.url)
+
+        val localStore = MemoryStore()
+        localStore.baselines["p|$conflictTitle|SIMKL|title"] = TrackingState(resume = mapOf(MediaKey(1, 1) to 40))
+        val localConflict = localStore.saveConflict("p", TrackingConflict(
+            id = 0, service = TrackingService.SIMKL, titleKey = conflictTitle, bucket = "title",
+            mediaKey = MediaKey(1, 1), field = "RESUME", localValue = "50", remoteValue = "70"
+        ))
+        val localProvider = Provider(TrackingService.SIMKL)
+        val localLibrary = ProgressPort(listOf(localEntry))
+        val localManager = manager(TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL), localStore, listOf(localProvider), localLibrary)
+        localManager.resolveConflict("p", localConflict, chooseLocal = true)
+        val queued = localStore.pending("p", TrackingService.SIMKL).single().intent as TrackingIntent.Playback
+        assertEquals(PlaybackSignal.PAUSE, queued.signal)
+        assertEquals(50, queued.percent)
+        assertTrue(localProvider.pushed.isEmpty())
+        assertNotNull(localStore.conflicts.first { it.id == localConflict }.resolvedAt)
+        assertEquals(40, localStore.baseline("p", conflictTitle, TrackingService.SIMKL, "title").resume[MediaKey(1, 1)])
+
+        val remoteStore = MemoryStore()
+        remoteStore.baselines["p|$conflictTitle|SIMKL|title"] = TrackingState(resume = mapOf(MediaKey(1, 1) to 40))
+        val remoteConflict = remoteStore.saveConflict("p", TrackingConflict(
+            id = 0, service = TrackingService.SIMKL, titleKey = conflictTitle, bucket = "title",
+            mediaKey = MediaKey(1, 1), field = "RESUME", localValue = "50", remoteValue = "70"
+        ))
+        val remoteProvider = Provider(TrackingService.SIMKL)
+        val remoteLibrary = ProgressPort(listOf(localEntry))
+        val remoteManager = manager(TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL), remoteStore, listOf(remoteProvider), remoteLibrary)
+        remoteManager.resolveConflict("p", remoteConflict, chooseLocal = false)
+        assertTrue(remoteStore.pending("p", TrackingService.SIMKL).isEmpty())
+        assertTrue(remoteProvider.pushed.isEmpty())
+        val applied = remoteLibrary.saved.single()
+        assertEquals(70_000L, applied.positionMs)
+        assertFalse(applied.finished)
+        assertEquals(70, remoteStore.baseline("p", conflictTitle, TrackingService.SIMKL, "title").resume[MediaKey(1, 1)])
+        assertNotNull(remoteStore.conflicts.first { it.id == remoteConflict }.resolvedAt)
+    }
+
+    @Test fun malPushReceivesContiguousPrefixCount() = runBlocking {
+        val source = Provider(TrackingService.MAL).apply {
+            snapshot = RemoteSnapshot(
+                TrackingService.MAL,
+                listOf(RemoteItem("mal:16498", TrackKind.ANIME, TrackingIds(mal = 16498), "Show", bucket = "mal:16498")),
+                1L
+            )
+        }
+        val store = MemoryStore()
+        val entries = listOf(1, 2, 4).map { n ->
+            entry(key = "ep$n", season = 1, number = n, finished = true, kind = Kind.ANIME, url = "/anime/show/staffel-1/episode-$n")
+        }
+        val library = ProgressPort(entries)
+        val config = TrackingConfig(
+            enabled = true, connected = setOf(TrackingService.MAL), importService = null,
+            animeMode = de.nova.player.tracking.AnimeTrackingMode.MAL
+        )
+        manager(config, store, listOf(source), library).sync("p")
+        val watched = source.pushed.filterIsInstance<PushCommand.Watched>()
+        assertTrue(watched.isNotEmpty())
+        assertTrue(watched.all { it.count == 2 })
+    }
+}
