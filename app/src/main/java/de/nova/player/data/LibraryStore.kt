@@ -44,6 +44,14 @@ data class ProgressEntry(
         get() = if (durationMs <= 0) 0f else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
 }
 
+enum class WriteSource { MANUAL, PLAYBACK, REMOTE }
+
+data class LibraryChange(
+    val source: WriteSource,
+    val saved: List<ProgressEntry> = emptyList(),
+    val removed: List<ProgressEntry> = emptyList()
+)
+
 @Serializable
 data class WatchEntry(
     val url: String,
@@ -130,7 +138,8 @@ private fun WatchEntity.toDomain() = WatchEntry(
  */
 class LibraryStore(
     private val context: Context,
-    private val profile: String = DEFAULT_PROFILE
+    private val profile: String = DEFAULT_PROFILE,
+    private val onChange: (LibraryChange) -> Unit = {}
 ) {
 
     private val dao: LibraryDao = NovaDatabase.get(context).libraryDao()
@@ -205,15 +214,27 @@ class LibraryStore(
         }
     }
 
-    suspend fun saveProgress(entry: ProgressEntry) = withContext(Dispatchers.IO) {
+    suspend fun saveProgress(
+        entry: ProgressEntry,
+        source: WriteSource = WriteSource.MANUAL
+    ) = withContext(Dispatchers.IO) {
         progressLock.withLock { dao.upsertProgress(entry.toEntity(profile)) }
+        if (source == WriteSource.MANUAL) {
+            onChange(LibraryChange(source, saved = listOf(entry)))
+        }
     }
 
     /** Saves several progress entries at once, e.g. a whole season as watched. */
-    suspend fun saveProgress(entries: List<ProgressEntry>) = withContext(Dispatchers.IO) {
+    suspend fun saveProgress(
+        entries: List<ProgressEntry>,
+        source: WriteSource = WriteSource.MANUAL
+    ) = withContext(Dispatchers.IO) {
         if (entries.isEmpty()) return@withContext
         progressLock.withLock {
             dao.upsertProgress(entries.map { it.toEntity(profile) })
+        }
+        if (source == WriteSource.MANUAL) {
+            onChange(LibraryChange(source, saved = entries))
         }
     }
 
@@ -251,19 +272,26 @@ class LibraryStore(
         }
     }
 
-    fun removeProgress(key: String) {
+    fun removeProgress(key: String, source: WriteSource = WriteSource.MANUAL) {
         val old = _progress.value
-        if (!old.containsKey(key)) return
+        val removed = old[key] ?: return
         _progress.value = old - key
         scope.launch { progressLock.withLock { dao.deleteProgress(profile, key) } }
+        if (source == WriteSource.MANUAL) {
+            onChange(LibraryChange(source, removed = listOf(removed)))
+        }
     }
 
     /** Removes several progress entries at once, e.g. a season set to unwatched. */
-    fun removeProgress(keys: Collection<String>) {
-        val unique = keys.distinct().filter { _progress.value.containsKey(it) }
-        if (unique.isEmpty()) return
-        _progress.value = _progress.value - unique.toSet()
-        scope.launch { progressLock.withLock { dao.deleteProgress(profile, unique) } }
+    fun removeProgress(keys: Collection<String>, source: WriteSource = WriteSource.MANUAL) {
+        val old = _progress.value
+        val removed = keys.distinct().mapNotNull { old[it] }
+        if (removed.isEmpty()) return
+        _progress.value = old - removed.map { it.key }.toSet()
+        scope.launch { progressLock.withLock { dao.deleteProgress(profile, removed.map { it.key }) } }
+        if (source == WriteSource.MANUAL) {
+            onChange(LibraryChange(source, removed = removed))
+        }
     }
 
     /**

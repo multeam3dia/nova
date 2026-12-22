@@ -111,6 +111,7 @@ import de.nova.player.data.ProgressEntry
 import de.nova.player.data.Settings
 import de.nova.player.data.SubtitleOptions
 import de.nova.player.data.TitleDiagnose
+import de.nova.player.data.WriteSource
 import de.nova.player.metadata.TitleMetadata
 import de.nova.player.player.DynamicRangeCompressor
 import de.nova.player.player.PlaybackChoice
@@ -1480,7 +1481,7 @@ internal object ProgressSink {
             if (!force && now - (lastSave[entry.key] ?: 0L) < 4000L) return
             lastSave[entry.key] = now
         }
-        scope.launch { library.saveProgress(entry) }
+        scope.launch { library.saveProgress(entry, WriteSource.PLAYBACK) }
     }
 }
 
