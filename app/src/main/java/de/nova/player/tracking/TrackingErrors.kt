@@ -17,8 +17,29 @@ object TrackingErrors {
     fun publicMessage(serviceName: String?, stored: String?): String {
         val label = label(serviceName)
         if (stored.isNullOrBlank()) return "$label: Fehler"
-        val code = Regex("""\bHTTP\s+(\d{3})\b""").find(stored)?.groupValues?.get(1)
-        return if (code != null) "$label: HTTP $code" else "$label: Fehler"
+        val text = stored.trim()
+        val code = Regex("""\bHTTP\s+(\d{3})\b""").find(text)?.groupValues?.get(1)
+        if (code != null) return "$label: HTTP $code"
+        val detail = safeStoredDetail(text) ?: return "$label: Fehler"
+        val withoutPrefix = listOf("Simkl", "MDBList", "MAL").firstOrNull {
+            detail.startsWith("$it:", ignoreCase = true)
+        }?.let { detail.substringAfter(':').trim() } ?: detail
+        if (withoutPrefix.isBlank() || withoutPrefix.equals("Fehler", ignoreCase = true)) {
+            return "$label: Fehler"
+        }
+        if (withoutPrefix.startsWith("$label ", ignoreCase = true)) return withoutPrefix
+        return "$label: $withoutPrefix"
+    }
+
+    private fun safeStoredDetail(text: String): String? {
+        if (text.length > 80) return null
+        if (text.any { it == '\n' || it == '\r' || Character.isISOControl(it) }) return null
+        if (text.any { it == '?' || it == '&' || it == '=' || it == '@' }) return null
+        val unsafe = Regex(
+            """(?i)(https?://|www\.|\b(?:apikey|access_token|refresh_token|client_id|client_secret|secret|token|bearer)\b)"""
+        )
+        if (unsafe.containsMatchIn(text)) return null
+        return text
     }
 
     fun publicMessage(serviceName: String?, throwable: Throwable): String {

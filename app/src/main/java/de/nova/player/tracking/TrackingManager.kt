@@ -1085,7 +1085,9 @@ class TrackingManager(
         if (kind !in provider.capabilities.kinds) return emptyList()
         val serviceAuth = auth.auth(profile, service) ?: return emptyList()
         return try {
-            provider.search(serviceAuth, query, kind)
+            provider.search(serviceAuth, query, kind).filter {
+                it.remoteId.isNotBlank() && it.bucket.isNotBlank() && hasAnyId(it.ids)
+            }
         } catch (c: CancellationException) {
             throw c
         } catch (_: Throwable) {

@@ -30,6 +30,12 @@ sealed interface PlaybackStart {
             }
             return remotePercent?.takeIf { it in 1..93 }?.let(::Percent)
         }
+
+        /** Returns the seek target only near the start; a late lookup must not override playback. */
+        fun remoteSeekMs(durationMs: Long, percent: Float, currentPositionMs: Long): Long? {
+            if (durationMs <= 0L || currentPositionMs !in 0 until 1_000L) return null
+            return (durationMs * percent).toLong().coerceAtLeast(0L)
+        }
     }
 }
 

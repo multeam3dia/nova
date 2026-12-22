@@ -14,6 +14,9 @@ object TrackingSettingsLogic {
     fun importServices(connected: Set<TrackingService>): List<TrackingService> =
         listOf(TrackingService.SIMKL, TrackingService.MDBLIST).filter { it in connected }
 
+    fun connectEnabled(hasDeviceCode: Boolean, starting: Boolean): Boolean =
+        !hasDeviceCode && !starting
+
     fun reportLines(reports: List<ServiceReport>): List<String> = reports.map { report ->
         val service = TrackingService.entries.firstOrNull {
             it.name == report.service.trim().uppercase()

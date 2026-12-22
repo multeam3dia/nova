@@ -1777,12 +1777,17 @@ private fun VideoSurface(
         ) {
             delay(50)
         }
-        if (player.playbackState == Player.STATE_READY && player.duration > 0L &&
-            player.currentPosition < 1_000L
-        ) {
-            player.seekTo((player.duration * startPercent).toLong().coerceAtLeast(0L))
+        if (player.playbackState == Player.STATE_READY) {
+            val targetMs = PlaybackStart.remoteSeekMs(
+                player.duration,
+                startPercent,
+                player.currentPosition
+            )
+            if (targetMs != null) {
+                player.seekTo(targetMs)
+                if (startPercentApplied.compareAndSet(false, true)) onStartPercentHandled()
+            }
         }
-        if (startPercentApplied.compareAndSet(false, true)) onStartPercentHandled()
     }
 
     val gate = remember(stream) { PlaybackStartGate() }

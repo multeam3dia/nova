@@ -78,6 +78,14 @@ class TrackingPlaybackTest {
         assertNull(PlaybackStart.choose(null, 120))
     }
 
+    @Test fun remoteSeekTargetOnlyAppliesNearStart() {
+        assertEquals(40_000L, PlaybackStart.remoteSeekMs(100_000L, 0.4f, 0L))
+        assertEquals(40_000L, PlaybackStart.remoteSeekMs(100_000L, 0.4f, 999L))
+        assertNull(PlaybackStart.remoteSeekMs(100_000L, 0.4f, 1_000L))
+        assertNull(PlaybackStart.remoteSeekMs(0L, 0.4f, 0L))
+        assertNull(PlaybackStart.remoteSeekMs(100_000L, 0.4f, -1L))
+    }
+
     private fun localAt(ms: Long) = ProgressEntry(
         "e", "t", "s", "u", "ANIWORLD", "ANIME",
         season = 1, number = 1, positionMs = ms, durationMs = 100_000L

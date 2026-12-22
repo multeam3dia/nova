@@ -262,6 +262,7 @@ private fun SimklAccountCard(
     var device by remember(profile) { mutableStateOf<SimklOAuth.DeviceCode?>(null) }
     var note by remember(profile) { mutableStateOf<String?>(null) }
     var pollJob by remember(profile) { mutableStateOf<Job?>(null) }
+    var starting by remember(profile) { mutableStateOf(false) }
 
     DisposableEffect(profile) {
         onDispose { pollJob?.cancel() }
@@ -277,54 +278,63 @@ private fun SimklAccountCard(
         service = TrackingService.SIMKL,
         status = TrackingSettingsLogic.accountStatus(TrackingService.SIMKL, connected, configured)
     )
-    if (!connected) {
+    if (!connected && device == null) {
         FilledTonalButton(
             onClick = {
+                if (!TrackingSettingsLogic.connectEnabled(device != null, starting)) {
+                    return@FilledTonalButton
+                }
+                starting = true
                 note = null
                 scope.launch {
-                    val started = app.tracking.startSimklDevice()
-                    if (started == null) {
-                        note = "Client-ID fehlt"
-                        return@launch
-                    }
-                    device = started
-                    runCatching {
-                        val uri = started.verificationUriComplete ?: started.verificationUri
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
-                    }
-                    pollJob?.cancel()
-                    pollJob = scope.launch {
-                        var wait = started.interval.coerceAtLeast(1)
-                        while (true) {
-                            delay(wait * 1000L)
-                            when (val result = app.tracking.pollSimkl(started.deviceCode, wait)) {
-                                is SimklOAuth.PollResult.Pending -> {
-                                    wait = result.interval.coerceAtLeast(1)
-                                }
-                                is SimklOAuth.PollResult.Approved -> {
-                                    app.tracking.saveSimklTokens(profile, result.tokens)
-                                    device = null
-                                    note = null
-                                    pollJob = null
-                                    break
-                                }
-                                SimklOAuth.PollResult.Denied, SimklOAuth.PollResult.Expired -> {
-                                    note = "Anmeldung nicht abgeschlossen."
-                                    device = null
-                                    pollJob = null
-                                    break
-                                }
-                                null -> {
-                                    note = "Anmeldung nicht abgeschlossen."
-                                    device = null
-                                    pollJob = null
-                                    break
+                    try {
+                        val started = app.tracking.startSimklDevice()
+                        if (started == null) {
+                            note = "Client-ID fehlt"
+                            return@launch
+                        }
+                        device = started
+                        runCatching {
+                            val uri = started.verificationUriComplete ?: started.verificationUri
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
+                        }
+                        pollJob?.cancel()
+                        pollJob = scope.launch {
+                            var wait = started.interval.coerceAtLeast(1)
+                            while (true) {
+                                delay(wait * 1000L)
+                                when (val result = app.tracking.pollSimkl(started.deviceCode, wait)) {
+                                    is SimklOAuth.PollResult.Pending -> {
+                                        wait = result.interval.coerceAtLeast(1)
+                                    }
+                                    is SimklOAuth.PollResult.Approved -> {
+                                        app.tracking.saveSimklTokens(profile, result.tokens)
+                                        device = null
+                                        note = null
+                                        pollJob = null
+                                        break
+                                    }
+                                    SimklOAuth.PollResult.Denied, SimklOAuth.PollResult.Expired -> {
+                                        note = "Anmeldung nicht abgeschlossen."
+                                        device = null
+                                        pollJob = null
+                                        break
+                                    }
+                                    null -> {
+                                        note = "Anmeldung nicht abgeschlossen."
+                                        device = null
+                                        pollJob = null
+                                        break
+                                    }
                                 }
                             }
                         }
+                    } finally {
+                        starting = false
                     }
                 }
             },
+            enabled = TrackingSettingsLogic.connectEnabled(device != null, starting),
             modifier = Modifier
                 .padding(horizontal = 14.dp, vertical = 4.dp)
                 .focusRing(RoundedCornerShape(24.dp))
@@ -383,6 +393,7 @@ private fun MdbListAccountCard(
     var note by remember(profile) { mutableStateOf<String?>(null) }
     var key by remember(profile) { mutableStateOf("") }
     var pollJob by remember(profile) { mutableStateOf<Job?>(null) }
+    var starting by remember(profile) { mutableStateOf(false) }
 
     DisposableEffect(profile) {
         onDispose { pollJob?.cancel() }
@@ -414,55 +425,64 @@ private fun MdbListAccountCard(
                 .focusRing(RoundedCornerShape(24.dp))
         ) { Text("Eigenes MDBList-OAuth für Tracking übernehmen") }
     }
-    if (!connected) {
+    if (!connected && device == null) {
         FilledTonalButton(
             onClick = {
+                if (!TrackingSettingsLogic.connectEnabled(device != null, starting)) {
+                    return@FilledTonalButton
+                }
+                starting = true
                 note = null
                 scope.launch {
-                    val started = app.tracking.startMdbListDevice()
-                    if (started == null) {
-                        note = "Client-ID fehlt"
-                        return@launch
-                    }
-                    device = started
-                    runCatching {
-                        val uri = started.verificationUriComplete ?: started.verificationUri
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
-                    }
-                    pollJob?.cancel()
-                    pollJob = scope.launch {
-                        var wait = started.interval.coerceAtLeast(1)
-                        while (true) {
-                            delay(wait * 1000L)
-                            when (val result = app.tracking.pollMdbList(started.deviceCode, wait)) {
-                                is MdbListOAuth.PollResult.Pending -> {
-                                    wait = result.interval.coerceAtLeast(1)
-                                }
-                                is MdbListOAuth.PollResult.Approved -> {
-                                    app.tracking.saveMdbListTokens(profile, result.tokens)
-                                    device = null
-                                    note = null
-                                    pollJob = null
-                                    break
-                                }
-                                MdbListOAuth.PollResult.Denied,
-                                MdbListOAuth.PollResult.Expired -> {
-                                    note = "Anmeldung nicht abgeschlossen."
-                                    device = null
-                                    pollJob = null
-                                    break
-                                }
-                                null -> {
-                                    note = "Anmeldung nicht abgeschlossen."
-                                    device = null
-                                    pollJob = null
-                                    break
+                    try {
+                        val started = app.tracking.startMdbListDevice()
+                        if (started == null) {
+                            note = "Client-ID fehlt"
+                            return@launch
+                        }
+                        device = started
+                        runCatching {
+                            val uri = started.verificationUriComplete ?: started.verificationUri
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
+                        }
+                        pollJob?.cancel()
+                        pollJob = scope.launch {
+                            var wait = started.interval.coerceAtLeast(1)
+                            while (true) {
+                                delay(wait * 1000L)
+                                when (val result = app.tracking.pollMdbList(started.deviceCode, wait)) {
+                                    is MdbListOAuth.PollResult.Pending -> {
+                                        wait = result.interval.coerceAtLeast(1)
+                                    }
+                                    is MdbListOAuth.PollResult.Approved -> {
+                                        app.tracking.saveMdbListTokens(profile, result.tokens)
+                                        device = null
+                                        note = null
+                                        pollJob = null
+                                        break
+                                    }
+                                    MdbListOAuth.PollResult.Denied,
+                                    MdbListOAuth.PollResult.Expired -> {
+                                        note = "Anmeldung nicht abgeschlossen."
+                                        device = null
+                                        pollJob = null
+                                        break
+                                    }
+                                    null -> {
+                                        note = "Anmeldung nicht abgeschlossen."
+                                        device = null
+                                        pollJob = null
+                                        break
+                                    }
                                 }
                             }
                         }
+                    } finally {
+                        starting = false
                     }
                 }
             },
+            enabled = TrackingSettingsLogic.connectEnabled(device != null, starting),
             modifier = Modifier
                 .padding(horizontal = 14.dp, vertical = 4.dp)
                 .focusRing(RoundedCornerShape(24.dp))

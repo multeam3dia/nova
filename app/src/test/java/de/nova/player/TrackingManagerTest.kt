@@ -80,6 +80,7 @@ class TrackingManagerTest {
         var pullError: Throwable? = null
         val pulled = mutableListOf<TrackerAuth>()
         val pushed = mutableListOf<PushCommand>()
+        var searchItems: List<RemoteItem> = emptyList()
         override suspend fun pull(auth: TrackerAuth): RemoteSnapshot {
             pulled += auth
             pullError?.let { throw it }
@@ -89,7 +90,7 @@ class TrackingManagerTest {
             pushed += commands
             return commands.map { PushOutcome(PushStatus.OK) }
         }
-        override suspend fun search(auth: TrackerAuth, query: String, kind: TrackKind) = emptyList<RemoteItem>()
+        override suspend fun search(auth: TrackerAuth, query: String, kind: TrackKind) = searchItems
     }
 
     private class ProgressPort(initial: List<ProgressEntry>) : TrackingLibraryPort {
@@ -245,6 +246,23 @@ class TrackingManagerTest {
         assertTrue(source.pulled.isEmpty())
         assertTrue(source.pushed.isEmpty())
         assertTrue(report.services.isEmpty())
+    }
+
+    @Test fun searchDropsResultsWithoutUsableIds() = runBlocking {
+        val source = Provider(TrackingService.SIMKL).apply {
+            searchItems = listOf(
+                RemoteItem("mdblist:search:Ohne", TrackKind.MOVIE, TrackingIds(), "Ohne"),
+                RemoteItem("simkl:movie:1", TrackKind.MOVIE, TrackingIds(tmdb = 1), "Mit")
+            )
+        }
+        val manager = manager(
+            TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL),
+            MemoryStore(),
+            listOf(source),
+            ProgressPort(emptyList())
+        )
+        val results = manager.searchForBinding("p", TrackingService.SIMKL, "Mit", TrackKind.MOVIE)
+        assertEquals(listOf("Mit"), results.map { it.title })
     }
 
     @Test fun remoteWatchIsSavedWithoutOutboxEcho() = runBlocking {

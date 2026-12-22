@@ -127,9 +127,9 @@ class MdbListTracker(
             if (kind == TrackKind.MOVIE && mappedKind != TrackKind.MOVIE) continue
             if (kind != TrackKind.MOVIE && mappedKind != TrackKind.SHOW) continue
             val ids = parseIds(obj["ids"] as? JsonObject)
-            val primary = ids.primary()
+            val primary = ids.primary() ?: continue
             out += RemoteItem(
-                remoteId = primary?.let { "mdblist:${it.second}" } ?: "mdblist:search:$title",
+                remoteId = "mdblist:${primary.second}",
                 kind = mappedKind,
                 ids = ids,
                 title = title,

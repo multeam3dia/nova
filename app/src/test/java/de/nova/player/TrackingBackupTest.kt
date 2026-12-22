@@ -62,6 +62,34 @@ class TrackingBackupTest {
         assertFalse(auth.contains("client_id"))
     }
 
+    @Test fun storedNonHttpErrorsShowSafeDetailWithoutSecrets() {
+        assertEquals(
+            "Simkl: Anmeldung erneuern",
+            TrackingErrors.publicMessage("SIMKL", "Anmeldung erneuern")
+        )
+        assertEquals(
+            "MDBList: Netzwerkfehler",
+            TrackingErrors.publicMessage("MDBLIST", "Netzwerkfehler")
+        )
+        assertEquals("MAL: HTTP 401", TrackingErrors.publicMessage("MAL", "HTTP 401"))
+        assertEquals(
+            "Simkl: HTTP 401",
+            TrackingErrors.publicMessage("SIMKL", "Simkl: HTTP 401")
+        )
+        assertEquals(
+            "MAL hat keinen Pausenstand",
+            TrackingErrors.publicMessage("MAL", "MAL hat keinen Pausenstand")
+        )
+        assertEquals("Simkl: Fehler", TrackingErrors.publicMessage("SIMKL", "Simkl: Fehler"))
+        val unsafe = TrackingErrors.publicMessage(
+            "SIMKL",
+            "Bearer secret-token failed at https://api.simkl.com?client_id=cid"
+        )
+        assertEquals("Simkl: Fehler", unsafe)
+        assertFalse(unsafe.contains("secret"))
+        assertFalse(unsafe.contains("client_id"))
+    }
+
     @Test fun disconnectClearsServiceStateAndCancelsWhenNoAccountRemains() = runBlocking {
         val connected = mutableSetOf(TrackingService.SIMKL, TrackingService.MDBLIST)
         val log = mutableListOf<String>()

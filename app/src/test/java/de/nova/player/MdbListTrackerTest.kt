@@ -78,9 +78,12 @@ class MdbListTrackerTest {
         Net.apiTransport = { url, headers, _ ->
             assertEquals("Bearer oauth", headers["Authorization"])
             assertFalse(url.contains("apikey="))
-            """{"search":[{"title":"Anime","type":"show","ids":{"tvdb":5,"tmdb":6,"kitsu":7}}]}"""
+            """{"search":[{"title":"Ohne IDs","type":"show"},{"title":"Leer","type":"show","ids":{}},{"title":"Anime","type":"show","ids":{"tvdb":5,"tmdb":6,"kitsu":7}}]}"""
         }
         val items = MdbListTracker("1.0").search(TrackerAuth.Bearer("oauth"), "Anime", TrackKind.SHOW)
+        assertEquals(1, items.size)
+        assertEquals("Anime", items.single().title)
+        assertEquals("mdblist:6", items.single().remoteId)
         assertEquals(5, items.single().ids.tvdb)
         assertEquals(7, items.single().ids.kitsu)
     }

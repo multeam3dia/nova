@@ -5,6 +5,7 @@ import de.nova.player.tracking.TrackingService
 import de.nova.player.tracking.TrackingSettingsLogic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TrackingSettingsLogicTest {
@@ -17,6 +18,13 @@ class TrackingSettingsLogicTest {
     @Test fun importChoicesNeverContainMal() {
         val all = setOf(TrackingService.SIMKL, TrackingService.MDBLIST, TrackingService.MAL)
         assertEquals(listOf(TrackingService.SIMKL, TrackingService.MDBLIST), TrackingSettingsLogic.importServices(all))
+    }
+
+    @Test fun deviceConnectStaysDisabledWhileStartingOrCodeIsActive() {
+        assertFalse(TrackingSettingsLogic.connectEnabled(hasDeviceCode = true, starting = false))
+        assertFalse(TrackingSettingsLogic.connectEnabled(hasDeviceCode = false, starting = true))
+        assertFalse(TrackingSettingsLogic.connectEnabled(hasDeviceCode = true, starting = true))
+        assertTrue(TrackingSettingsLogic.connectEnabled(hasDeviceCode = false, starting = false))
     }
 
     @Test fun reportTextIsShortAndContainsNoSecrets() {
