@@ -11,13 +11,13 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 
@@ -447,9 +447,9 @@ class MdbListTracker(
                 kind = TrackKind.MOVIE
                 key = MediaKey.MOVIE
             } else if (show != null) {
-                val episode = obj["episode"] as? JsonObject ?: show["episode"] as? JsonObject
-                val season = episode?.int("season") ?: obj.int("season") ?: show.int("season") ?: continue
-                val number = episode?.int("number") ?: obj.int("episode") ?: show.int("number") ?: show.int("episode") ?: continue
+                val episode = obj["episode"] as? JsonObject ?: show["episode"] as? JsonObject ?: continue
+                val season = episode.int("season") ?: continue
+                val number = episode.int("number") ?: continue
                 if (number <= 0) continue
                 titleObj = show
                 kind = TrackKind.SHOW
@@ -586,7 +586,7 @@ class MdbListTracker(
 
     private fun JsonObject.str(vararg keys: String): String? {
         for (key in keys) {
-            val primitive = (this[key] ?: continue).jsonPrimitive
+            val primitive = this[key] as? JsonPrimitive ?: continue
             val text = primitive.contentOrNull ?: continue
             if (text.isNotBlank() && text != "null") return text
         }
@@ -595,7 +595,7 @@ class MdbListTracker(
 
     private fun JsonObject.int(vararg keys: String): Int? {
         for (key in keys) {
-            val primitive = (this[key] ?: continue).jsonPrimitive
+            val primitive = this[key] as? JsonPrimitive ?: continue
             primitive.intOrNull?.let { return it }
             primitive.contentOrNull?.toIntOrNull()?.let { return it }
         }
@@ -603,7 +603,7 @@ class MdbListTracker(
     }
 
     private fun JsonObject.doubleVal(key: String): Double? {
-        val primitive = (this[key] ?: return null).jsonPrimitive
+        val primitive = this[key] as? JsonPrimitive ?: return null
         return primitive.doubleOrNull ?: primitive.contentOrNull?.toDoubleOrNull()
     }
 

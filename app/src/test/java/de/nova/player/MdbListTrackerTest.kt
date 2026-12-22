@@ -51,6 +51,29 @@ class MdbListTrackerTest {
         assertEquals(43, snapshot.items.first { it.ids.imdb == "tt1" }.resume.single().percent)
     }
 
+    @Test fun showPlaybackRequiresExplicitEpisodeAndIgnoresMalformedEntries() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            when {
+                url.contains("/sync/watched") -> """{"movies":[],"episodes":[],"shows":[]}"""
+                url.contains("/sync/playback") -> """[
+                    {"show":{"title":"Ohne","ids":{"tvdb":1}},"season":1,"number":5,"progress":50},
+                    {"show":{"title":"Kaputt","ids":{"tvdb":2},"episode":{"season":1}},"progress":50},
+                    {"show":{"title":"Objekt","ids":{"tvdb":3},"episode":{"number":5}},"progress":50},
+                    {"show":{"title":"Serie","ids":{"tvdb":22}},"episode":{"season":1,"number":2},"progress":42.6},
+                    {"show":{"title":"Nested","ids":{"tvdb":23},"episode":{"season":2,"number":3}},"progress":10}
+                ]"""
+                else -> error("unerwartet: $url")
+            }
+        }
+        val snapshot = MdbListTracker("1.0", now = { 10L }).pull(auth)
+        assertTrue(snapshot.items.none { it.ids.tvdb in setOf(1, 2, 3) })
+        val series = snapshot.items.first { it.ids.tvdb == 22 }
+        assertEquals(MediaKey(1, 2), series.resume.single().key)
+        assertEquals(43, series.resume.single().percent)
+        val nested = snapshot.items.first { it.ids.tvdb == 23 }
+        assertEquals(MediaKey(2, 3), nested.resume.single().key)
+    }
+
     @Test fun bearerUsesHeaderAndSearchFindsItems() = runBlocking {
         Net.apiTransport = { url, headers, _ ->
             assertEquals("Bearer oauth", headers["Authorization"])
