@@ -107,7 +107,8 @@ data class TrackingConfig(
     val importService: TrackingService? = null,
     val animeMode: AnimeTrackingMode = AnimeTrackingMode.SIMKL_MDBLIST,
     val parallelEnabled: Boolean = false,
-    val parallelTargets: Set<TrackingService> = emptySet()
+    val parallelTargets: Set<TrackingService> = emptySet(),
+    val autoSync: Boolean = true
 )
 
 data class TrackingPlan(

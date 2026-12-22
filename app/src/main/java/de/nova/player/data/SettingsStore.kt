@@ -103,6 +103,7 @@ data class Settings(
 
     fun trackingConfig(): TrackingConfig = TrackingConfig(
         enabled = trackingEnabled,
+        autoSync = trackingAutoSync,
         connected = trackingConnectedServices,
         importService = parseTrackingImportService(trackingImportService),
         animeMode = parseTrackingAnimeMode(trackingAnimeMode),
@@ -735,6 +736,7 @@ class SettingsStore(private val context: Context) {
 
     private fun trackingConfigFrom(prefs: Preferences, profile: String): TrackingConfig = TrackingConfig(
         enabled = prefs[keyTrackingEnabled(profile)] ?: false,
+        autoSync = prefs[keyTrackingAutoSync(profile)] ?: true,
         connected = trackingConnectedServicesFrom(prefs, profile),
         importService = parseTrackingImportService(prefs[keyTrackingImportService(profile)].orEmpty()),
         animeMode = parseTrackingAnimeMode(prefs[keyTrackingAnimeMode(profile)].orEmpty()),

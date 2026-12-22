@@ -20,6 +20,7 @@ import de.nova.player.data.OfflineDownloads
 import de.nova.player.data.SettingsStore
 import de.nova.player.data.StorageInfo
 import de.nova.player.data.TitleDiagnose
+import de.nova.player.data.db.NovaDatabase
 import de.nova.player.data.isTelevision
 import de.nova.player.metadata.AnimeEpisodeMapStore
 import de.nova.player.metadata.AnimeEpisodeMapper
@@ -49,6 +50,25 @@ import de.nova.player.skip.TheIntroDbProvider
 import de.nova.player.source.SeriesAnimeFilter
 import de.nova.player.source.SourceDomains
 import de.nova.player.source.Sources
+import de.nova.player.tracking.LibraryTrackingPort
+import de.nova.player.tracking.MalOAuth
+import de.nova.player.tracking.MalTracker
+import de.nova.player.tracking.MdbListTracker
+import de.nova.player.tracking.SettingsTrackingTokenStore
+import de.nova.player.tracking.SimklOAuth
+import de.nova.player.tracking.SimklTracker
+import de.nova.player.tracking.StoredTokens
+import de.nova.player.tracking.TokenRefresher
+import de.nova.player.tracking.TrackerProvider
+import de.nova.player.tracking.TrackingAuthManager
+import de.nova.player.tracking.TrackingCoordinator
+import de.nova.player.tracking.TrackingManager
+import de.nova.player.tracking.TrackingMediaLookup
+import de.nova.player.tracking.TrackingRecorder
+import de.nova.player.tracking.TrackingRepository
+import de.nova.player.tracking.TrackingResolver
+import de.nova.player.tracking.TrackingSelection
+import de.nova.player.tracking.TrackingService
 import de.nova.player.update.UpdateCheckResult
 import de.nova.player.update.UpdateDecision
 import de.nova.player.update.UpdatePolicy
@@ -56,6 +76,8 @@ import de.nova.player.update.UpdateRelease
 import de.nova.player.update.UpdateScheduler
 import de.nova.player.update.Updater
 import de.nova.player.work.NewEpisodesScheduler
+import de.nova.player.work.TrackingScheduler
+import de.nova.player.work.TrackingWorkPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -100,6 +122,10 @@ class NovaApp : Application(), ImageLoaderFactory {
     private lateinit var animeEpisodeMapper: AnimeEpisodeMapper
     private lateinit var skipEpisodeMapper: SkipEpisodeMapper
     lateinit var skipRepository: SkipRepository
+        private set
+    lateinit var tracking: TrackingCoordinator
+        private set
+    lateinit var trackingRecorder: TrackingRecorder
         private set
     @Volatile
     private var metadataCorrections = MetadataCorrections()
@@ -385,6 +411,131 @@ class NovaApp : Application(), ImageLoaderFactory {
                 )
             }
         )
+        val trackingStore = TrackingRepository(NovaDatabase.get(this))
+        val trackingAuthStore = SettingsTrackingTokenStore(settings)
+        val trackingLookup = object : TrackingMediaLookup {
+            override suspend fun metadata(
+                kind: Kind,
+                titleUrl: String,
+                title: String,
+                source: SourceId
+            ): TitleMetadata? = metadataService.resolve(kind, titleUrl, title, source)
+
+            override suspend fun malEpisode(
+                titleUrl: String,
+                source: SourceId,
+                malId: Int,
+                season: Int,
+                number: Int
+            ): MappedMalEpisode? = animeEpisodeMapper.map(titleUrl, source, malId, season, number)
+
+            override suspend fun absoluteEpisode(
+                titleUrl: String,
+                source: SourceId,
+                season: Int,
+                number: Int
+            ): Int? = animeEpisodeMapper.absoluteEpisode(titleUrl, source, season, number)
+
+            override suspend fun skipEpisodes(
+                absolute: Int,
+                tmdbId: Int?,
+                tvdbId: Int?
+            ): MappedSkipEpisodes? {
+                if (absolute <= 0 || (tmdbId == null && tvdbId == null)) return null
+                return skipEpisodeMapper.map(absolute, tmdbId, tvdbId)
+            }
+        }
+        val simklOAuth = BuildConfig.SIMKL_CLIENT_ID.takeIf { it.isNotBlank() }?.let {
+            SimklOAuth(it, appVersion = BuildConfig.VERSION_NAME)
+        }
+        val trackingMdbListOAuth = BuildConfig.MDBLIST_CLIENT_ID.takeIf { it.isNotBlank() }?.let {
+            MdbListOAuth(it)
+        }
+        val malOAuth = BuildConfig.MAL_CLIENT_ID.takeIf { it.isNotBlank() }?.let {
+            MalOAuth(it, BuildConfig.MAL_REDIRECT_URI)
+        }
+        val tokenRefreshers = mutableMapOf<TrackingService, TokenRefresher>()
+        simklOAuth?.let { oauth ->
+            tokenRefreshers[TrackingService.SIMKL] = object : TokenRefresher {
+                override suspend fun refresh(refreshToken: String): StoredTokens {
+                    val tokens = oauth.refresh(refreshToken)
+                    return StoredTokens(tokens.accessToken, tokens.refreshToken, tokens.expiresAt)
+                }
+            }
+        }
+        trackingMdbListOAuth?.let { oauth ->
+            tokenRefreshers[TrackingService.MDBLIST] = object : TokenRefresher {
+                override suspend fun refresh(refreshToken: String): StoredTokens {
+                    val tokens = oauth.refresh(refreshToken)
+                    return StoredTokens(tokens.accessToken, tokens.refreshToken, tokens.expiresAt)
+                }
+            }
+        }
+        malOAuth?.let { oauth ->
+            tokenRefreshers[TrackingService.MAL] = object : TokenRefresher {
+                override suspend fun refresh(refreshToken: String): StoredTokens =
+                    oauth.refresh(refreshToken)
+                        ?: throw IllegalStateException("MAL-Anmeldung fehlgeschlagen")
+            }
+        }
+        val trackingProviders = mutableMapOf<TrackingService, TrackerProvider>(
+            TrackingService.MDBLIST to MdbListTracker(BuildConfig.VERSION_NAME)
+        )
+        if (BuildConfig.SIMKL_CLIENT_ID.isNotBlank()) {
+            trackingProviders[TrackingService.SIMKL] = SimklTracker(
+                BuildConfig.SIMKL_CLIENT_ID,
+                appVersion = BuildConfig.VERSION_NAME
+            )
+        }
+        if (BuildConfig.MAL_CLIENT_ID.isNotBlank()) {
+            trackingProviders[TrackingService.MAL] = MalTracker()
+        }
+        val trackingManager = TrackingManager(
+            configForProfile = { settings.trackingConfigFor(it) },
+            store = trackingStore,
+            providers = trackingProviders,
+            auth = TrackingAuthManager(trackingAuthStore, tokenRefreshers),
+            resolver = TrackingResolver(trackingLookup),
+            libraryPort = LibraryTrackingPort(::libraryFor)
+        )
+        tracking = TrackingCoordinator(
+            settings = settings,
+            store = trackingStore,
+            manager = trackingManager,
+            authStore = trackingAuthStore,
+            providers = trackingProviders,
+            simklOAuth = simklOAuth,
+            mdbListOAuth = trackingMdbListOAuth,
+            malOAuth = malOAuth
+        )
+        trackingRecorder = TrackingRecorder(
+            planForProfile = { settings.trackingConfigFor(it).let(TrackingSelection::plan) },
+            playbackProgressForProfile = { settings.trackingPlaybackProgressFor(it) },
+            enqueue = { p, plan, intent -> trackingStore.enqueue(p, plan, intent) },
+            onQueued = { queuedProfile ->
+                scope.launch {
+                    val cfg = settings.trackingConfigFor(queuedProfile)
+                    if (TrackingWorkPolicy.shouldSync(
+                            cfg.enabled,
+                            cfg.autoSync,
+                            TrackingSelection.plan(cfg)
+                        )
+                    ) {
+                        TrackingScheduler.requestSync(this@NovaApp)
+                    }
+                }
+            }
+        )
+        scope.launch {
+            settings.flow.collect { emitted ->
+                quietly {
+                    TrackingScheduler.sync(
+                        this@NovaApp,
+                        emitted.profiles.map { settings.trackingConfigFor(it) }
+                    )
+                }
+            }
+        }
         scope.launch { libraryFor(LibraryStore.DEFAULT_PROFILE).load() }
         // Update APKs from an earlier run are not needed anymore.
         scope.launch { quietly { StorageInfo.clearOldUpdates(this@NovaApp) } }
@@ -746,7 +897,15 @@ class NovaApp : Application(), ImageLoaderFactory {
 
     /** One store per profile. Each profile has its own watchlist and progress. */
     fun libraryFor(profile: String): LibraryStore = synchronized(libraries) {
-        libraries.getOrPut(profile) { LibraryStore(this, profile) }
+        libraries.getOrPut(profile) {
+            LibraryStore(
+                this,
+                profile,
+                onChange = { change ->
+                    scope.launch { trackingRecorder.onLibraryChange(profile, change) }
+                }
+            )
+        }
     }
 
     /** True once per profile and app start, for the check at app start. */
