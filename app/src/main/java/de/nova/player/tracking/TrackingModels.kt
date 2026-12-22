@@ -92,7 +92,8 @@ data class ServiceReport(
     val imported: Int = 0,
     val pushed: Int = 0,
     val failed: Int = 0,
-    val error: String? = null
+    val error: String? = null,
+    val unassigned: Int = 0
 )
 
 data class TrackingReport(

@@ -113,6 +113,10 @@ abstract class NovaDatabase : RoomDatabase() {
                         "`numbering` TEXT NOT NULL, " +
                         "`title` TEXT NOT NULL, " +
                         "`updatedAt` INTEGER NOT NULL, " +
+                        "`kind` TEXT NOT NULL, " +
+                        "`source` TEXT NOT NULL, " +
+                        "`remoteKind` TEXT NOT NULL, " +
+                        "`remoteIds` TEXT NOT NULL, " +
                         "PRIMARY KEY(`profile`, `titleKey`, `service`, `bucket`))"
                 )
                 db.execSQL(

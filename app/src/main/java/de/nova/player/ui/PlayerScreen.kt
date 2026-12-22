@@ -502,7 +502,7 @@ fun PlayerScreen(
 
     LaunchedEffect(now.url, playbackStarted) {
         if (playbackStarted && trackingPlan.active) {
-            reporter.started(playbackContextFor(now))
+            TrackingEventSink.report { reporter.started(playbackContextFor(now)) }
         }
     }
 
@@ -523,9 +523,10 @@ fun PlayerScreen(
                         durationMs > 0L && !lifecyclePauseReported
                     ) {
                         lifecyclePauseReported = true
-                        scope.launch {
-                            reporter.paused(playbackContextFor(now), positionMs, durationMs)
-                        }
+                        val context = playbackContextFor(now)
+                        val position = positionMs
+                        val duration = durationMs
+                        TrackingEventSink.report { reporter.paused(context, position, duration) }
                     }
                 }
                 Lifecycle.Event.ON_RESUME -> lifecyclePauseReported = false
@@ -1043,19 +1044,12 @@ fun PlayerScreen(
                     val active = now
                     val chosenStart = PlaybackStart.choose(library.progress.value[active.url], remotePercent)
                     val remoteStart = chosenStart as? PlaybackStart.Percent
-                    val useRemoteStart = remoteStart != null && recoveryStartMs == null
-                    val startAt = if (useRemoteStart) 0L else recoveryStartMs ?: resumeMs
-                    val startPercent = if (useRemoteStart) remoteStart?.percent?.div(100f) else null
+                    val startPercent = remoteStart?.percent?.takeIf { recoveryStartMs == null }
+                    val startAt = if (startPercent != null) 0L else recoveryStartMs ?: resumeMs
                     VideoSurface(
                         stream = current.stream,
                         startMs = startAt,
                         startPercent = startPercent,
-                        onStartPercentHandled = {
-                            if (trackingPlan.active && !resumeConsumed) {
-                                resumeConsumed = true
-                                scope.launch { app.tracking.consumeResume(prefs.profile, active.url) }
-                            }
-                        },
                         onPlayingChanged = { isPlaying, buffering ->
                             // Buffering is not a pause; the controls and the skip
                             // button still hide after their timeout.
@@ -1064,9 +1058,10 @@ fun PlayerScreen(
                             if (trackingPlan.active && playbackStarted && !playbackEnded &&
                                 !isPlaying && !buffering && durationMs > 0 && positionMs > 0
                             ) {
-                                scope.launch {
-                                    reporter.paused(playbackContextFor(active), positionMs, durationMs)
-                                }
+                                val context = playbackContextFor(active)
+                                val position = positionMs
+                                val duration = durationMs
+                                TrackingEventSink.report { reporter.paused(context, position, duration) }
                             }
                         },
                         onPlaybackStarted = {
@@ -1131,9 +1126,8 @@ fun PlayerScreen(
                         onProgressFinal = { position, duration ->
                             saveProgress(active, position, duration, true)
                             if (trackingPlan.active && playbackStarted && !playbackEnded && duration > 0) {
-                                scope.launch {
-                                    reporter.paused(playbackContextFor(active), position, duration)
-                                }
+                                val context = playbackContextFor(active)
+                                TrackingEventSink.report { reporter.paused(context, position, duration) }
                             }
                         },
                         hasNextEpisode = hasNextButtonEpisode,
@@ -1153,9 +1147,8 @@ fun PlayerScreen(
                             playbackEnded = true
                             saveProgress(active, position, duration, true)
                             if (trackingPlan.active) {
-                                scope.launch {
-                                    reporter.stopped(playbackContextFor(active), position, duration)
-                                }
+                                val context = playbackContextFor(active)
+                                TrackingEventSink.report { reporter.stopped(context, position, duration) }
                             }
                             Diagnose.log(
                                 "Player",
@@ -1556,6 +1549,22 @@ private fun NextEpisodePanel(
 }
 
 /**
+ * Tracking reports from player callbacks must finish even when the player
+ * screen is left, so they use an app-owned scope like [ProgressSink].
+ */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+internal object TrackingEventSink {
+    private val scope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() +
+            kotlinx.coroutines.Dispatchers.IO.limitedParallelism(1)
+    )
+
+    fun report(block: suspend () -> Unit) {
+        scope.launch { runCatching { block() } }
+    }
+}
+
+/**
  * The progress callback fires from the player thread, so it is handed to a
  * coroutine that is owned by the app instead of a dying screen.
  */
@@ -1628,8 +1637,7 @@ private fun isFocusInside(view: View, focused: View? = view.rootView.findFocus()
 private fun VideoSurface(
     stream: Stream,
     startMs: Long,
-    startPercent: Float? = null,
-    onStartPercentHandled: () -> Unit = {},
+    startPercent: Int? = null,
     onProgress: (Long, Long) -> Unit,
     /** Last report before the player closes. Not throttled. */
     onProgressFinal: (Long, Long) -> Unit = onProgress,
@@ -1768,26 +1776,18 @@ private fun VideoSurface(
             }
     }
 
-    val startPercentApplied = remember(stream) { java.util.concurrent.atomic.AtomicBoolean(false) }
     LaunchedEffect(player, stream, startPercent) {
-        if (startPercent == null || startPercentApplied.get()) return@LaunchedEffect
-        while (!startPercentApplied.get() &&
-            (player.playbackState != Player.STATE_READY || player.duration <= 0L) &&
-            player.playbackState != Player.STATE_ENDED
+        if (startPercent == null) return@LaunchedEffect
+        while ((player.playbackState != Player.STATE_READY || player.duration <= 0L) &&
+            player.playbackState != Player.STATE_ENDED &&
+            player.currentPosition < 1_000L
         ) {
             delay(50)
         }
-        if (player.playbackState == Player.STATE_READY) {
-            val targetMs = PlaybackStart.remoteSeekMs(
-                player.duration,
-                startPercent,
-                player.currentPosition
-            )
-            if (targetMs != null) {
-                player.seekTo(targetMs)
-                if (startPercentApplied.compareAndSet(false, true)) onStartPercentHandled()
-            }
-        }
+        if (player.playbackState != Player.STATE_READY) return@LaunchedEffect
+        val targetMs = PlaybackStart.remoteSeekMs(player.duration, startPercent, player.currentPosition)
+            ?: return@LaunchedEffect
+        player.seekTo(targetMs)
     }
 
     val gate = remember(stream) { PlaybackStartGate() }

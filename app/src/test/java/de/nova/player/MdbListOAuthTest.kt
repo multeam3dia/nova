@@ -1,5 +1,6 @@
 package de.nova.player
 
+import de.nova.player.core.HttpError
 import de.nova.player.core.Net
 import de.nova.player.metadata.MdbListOAuth
 import kotlinx.coroutines.runBlocking
@@ -58,6 +59,33 @@ class MdbListOAuthTest {
         val oauth = MdbListOAuth("client-id")
         assertEquals(MdbListOAuth.PollResult.Denied, oauth.poll("denied", 5))
         assertEquals(MdbListOAuth.PollResult.Expired, oauth.poll("expired", 5))
+    }
+
+    @Test
+    fun deviceFlowReadsHttp400ErrorText() = runBlocking {
+        var body = """{"error":"authorization_pending"}"""
+        Net.apiTransport = { _, _, _ ->
+            throw HttpError(400, "https://api.mdblist.com/oauth/token/", body = body)
+        }
+        val oauth = MdbListOAuth("client-id")
+        assertEquals(MdbListOAuth.PollResult.Pending(5), oauth.poll("dev", 5))
+        body = """{"error":"slow_down"}"""
+        assertEquals(MdbListOAuth.PollResult.Pending(10), oauth.poll("dev", 5))
+        body = """{"error":"access_denied"}"""
+        assertEquals(MdbListOAuth.PollResult.Denied, oauth.poll("dev", 5))
+        body = """{"error":"expired_token"}"""
+        assertEquals(MdbListOAuth.PollResult.Expired, oauth.poll("dev", 5))
+    }
+
+    @Test
+    fun refreshKeepsOldRefreshWhenResponseOmitsIt() = runBlocking {
+        Net.apiTransport = { _, _, _ ->
+            """{"access_token":"neu","token_type":"Bearer","expires_in":2592000}"""
+        }
+        val tokens = MdbListOAuth("client-id", now = { 5000L }).refresh("refresh1")
+        assertEquals("neu", tokens.accessToken)
+        assertEquals("refresh1", tokens.refreshToken)
+        assertEquals(5000L + 2592000_000L, tokens.expiresAt)
     }
 
     @Test

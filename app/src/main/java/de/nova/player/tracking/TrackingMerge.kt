@@ -77,6 +77,7 @@ object TrackingMerge {
             val b = base.resume[key]
             val l = local.resume[key]
             val r = remote.resume[key]
+            if (key in local.watched && l == null) continue
             val localEqualsRemote = resumeEqual(l, r)
             val localEqualsBase = resumeEqual(l, b)
             val remoteEqualsBase = resumeEqual(r, b)
@@ -106,6 +107,16 @@ object TrackingMerge {
         val localStatus = local.status
         val remoteStatus = remote.status
         val nextStatus = when {
+            localStatus == WatchStatus.UNKNOWN -> {
+                if (remoteStatus != baseStatus) {
+                    apply += ApplyAction(
+                        STATUS_KEY,
+                        status = remoteStatus,
+                        applyStatus = true
+                    )
+                }
+                remoteStatus
+            }
             localStatus == remoteStatus -> localStatus
             localStatus != baseStatus && remoteStatus == baseStatus -> {
                 push += PushChange(STATUS_KEY, status = localStatus)
@@ -178,6 +189,7 @@ object TrackingMerge {
             val b = base.resume[key]
             val l = local.resume[key]
             val t = target.resume[key]
+            if (key in local.watched && l == null) continue
             val next = when {
                 resumeEqual(l, t) -> l
                 resumeEqual(t, b) -> {
@@ -199,6 +211,7 @@ object TrackingMerge {
         val localStatus = local.status
         val targetStatus = target.status
         val nextStatus = when {
+            localStatus == WatchStatus.UNKNOWN -> targetStatus
             targetStatus == localStatus -> localStatus
             targetStatus == baseStatus -> {
                 push += PushChange(STATUS_KEY, status = localStatus)

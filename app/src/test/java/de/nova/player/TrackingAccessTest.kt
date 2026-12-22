@@ -97,15 +97,44 @@ class TrackingAccessTest {
         assertEquals("refresh", store.tokens["p" to TrackingService.MDBLIST]?.refreshToken)
     }
 
-    @Test fun forcedRefreshClearsTokensOnFailure() = runBlocking {
+    @Test fun forcedRefreshKeepsTokensOnFailure() = runBlocking {
         val store = FakeStore()
-        store.tokens["p" to TrackingService.MAL] = StoredTokens("old", "refresh", 100_000L)
+        val original = StoredTokens("old", "refresh", 100_000L)
+        store.tokens["p" to TrackingService.MAL] = original
         val failing = object : TokenRefresher {
             override suspend fun refresh(refreshToken: String): StoredTokens = error("kaputt")
         }
         val manager = TrackingAuthManager(store, mapOf(TrackingService.MAL to failing), now = { 5_000L })
         assertNull(manager.refresh("p", TrackingService.MAL))
-        assertNull(store.tokens["p" to TrackingService.MAL])
+        assertEquals(original, store.tokens["p" to TrackingService.MAL])
+    }
+
+    @Test fun refreshKeepsOldRefreshTokenWhenResponseOmitsIt() = runBlocking {
+        val store = FakeStore()
+        store.tokens["p" to TrackingService.SIMKL] = StoredTokens("old", "refresh", 1_000L)
+        val refresher = object : TokenRefresher {
+            override suspend fun refresh(refreshToken: String): StoredTokens =
+                StoredTokens("new", "", 100_000L)
+        }
+        val manager = TrackingAuthManager(store, mapOf(TrackingService.SIMKL to refresher), now = { 5_000L })
+        assertEquals(TrackerAuth.Bearer("new"), manager.auth("p", TrackingService.SIMKL))
+        assertEquals("refresh", store.tokens["p" to TrackingService.SIMKL]?.refreshToken)
+        assertEquals(TrackerAuth.Bearer("new"), manager.refresh("p", TrackingService.SIMKL))
+        assertEquals("refresh", store.tokens["p" to TrackingService.SIMKL]?.refreshToken)
+    }
+
+    @Test fun oauthRefreshKeepsOldRefreshTokenWhenResponseOmitsIt() = runBlocking {
+        Net.apiTransport = { _, _, _ -> """{"access_token":"new","expires_in":60}""" }
+        val simkl = SimklOAuth("cid", appVersion = "1.0", now = { 1_000L })
+        val simklTokens = simkl.refresh("old-simkl")
+        assertEquals("new", simklTokens.accessToken)
+        assertEquals("old-simkl", simklTokens.refreshToken)
+        assertEquals(61_000L, simklTokens.expiresAt)
+        val mal = MalOAuth("cid", "nova://oauth/mal", now = { 1_000L })
+        val malTokens = mal.refresh("old-mal")!!
+        assertEquals("new", malTokens.accessToken)
+        assertEquals("old-mal", malTokens.refreshToken)
+        assertEquals(61_000L, malTokens.expiresAt)
     }
 
     @Test fun simklDeviceFlowUsesOAuth2AndRefresh() = runBlocking {
@@ -153,6 +182,21 @@ class TrackingAccessTest {
         assertEquals(61_000L, approved.tokens.expiresAt)
         Net.apiTransport = { _, _, _ -> throw HttpError(400, "https://api.simkl.com/oauth2/token") }
         assertEquals(SimklOAuth.PollResult.Pending(5), oauth.poll("dev", 5))
+        var body = """{"error":"authorization_pending"}"""
+        Net.apiTransport = { _, _, _ ->
+            throw HttpError(400, "https://api.simkl.com/oauth2/token", body = body)
+        }
+        assertEquals(SimklOAuth.PollResult.Pending(5), oauth.poll("dev", 5))
+        body = """{"error":"slow_down"}"""
+        assertEquals(SimklOAuth.PollResult.Pending(10), oauth.poll("dev", 5))
+        body = """{"error":"access_denied"}"""
+        assertEquals(SimklOAuth.PollResult.Denied, oauth.poll("dev", 5))
+        body = """{"error":"expired_token"}"""
+        assertEquals(SimklOAuth.PollResult.Expired, oauth.poll("dev", 5))
+        body = """{"error":"invalid_client"}"""
+        assertTrue(
+            runCatching { oauth.poll("dev", 5) }.exceptionOrNull() is IllegalStateException
+        )
     }
 
     @Test fun malPkceIsPlainAndStateIsChecked() = runBlocking {

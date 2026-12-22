@@ -1,5 +1,6 @@
 package de.nova.player.metadata
 
+import de.nova.player.core.HttpError
 import de.nova.player.core.Net
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
@@ -60,26 +61,38 @@ class MdbListOAuth(
     }
 
     suspend fun poll(deviceCode: String, interval: Int): PollResult {
-        val obj = post(
-            "/oauth/token/",
-            mapOf(
-                "grant_type" to "urn:ietf:params:oauth:grant-type:device_code",
-                "device_code" to deviceCode,
-                "client_id" to clientId
+        val obj = try {
+            post(
+                "/oauth/token/",
+                mapOf(
+                    "grant_type" to "urn:ietf:params:oauth:grant-type:device_code",
+                    "device_code" to deviceCode,
+                    "client_id" to clientId
+                )
             )
-        )
-        val error = obj.str("error")
-        if (error != null) {
-            return when (error) {
-                "authorization_pending" -> PollResult.Pending(interval)
-                "slow_down" -> PollResult.Pending(interval + 5)
-                "access_denied" -> PollResult.Denied
-                "expired_token" -> PollResult.Expired
-                else -> error("MDBList: $error")
-            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: HttpError) {
+            val error = errorFromBody(e.body)
+            if (error != null) return pollResult(error, interval)
+            throw e
         }
+        val error = obj.str("error")
+        if (error != null) return pollResult(error, interval)
         return PollResult.Approved(tokens(obj))
     }
+
+    private fun pollResult(error: String, interval: Int): PollResult = when (error) {
+        "authorization_pending" -> PollResult.Pending(interval)
+        "slow_down" -> PollResult.Pending(interval + 5)
+        "access_denied" -> PollResult.Denied
+        "expired_token" -> PollResult.Expired
+        else -> error("MDBList-Anmeldung fehlgeschlagen")
+    }
+
+    private fun errorFromBody(body: String?): String? =
+        body?.let { runCatching { Net.json.parseToJsonElement(it).jsonObject }.getOrNull() }
+            ?.str("error")
 
     suspend fun refresh(refreshToken: String): Tokens {
         val obj = post(
@@ -90,7 +103,7 @@ class MdbListOAuth(
                 "client_id" to clientId
             )
         )
-        return tokens(obj)
+        return tokens(obj, refreshToken)
     }
 
     suspend fun revoke(token: String) {
@@ -102,9 +115,9 @@ class MdbListOAuth(
         }
     }
 
-    private fun tokens(obj: JsonObject): Tokens {
+    private fun tokens(obj: JsonObject, previousRefresh: String = ""): Tokens {
         val access = obj.str("access_token") ?: error("access_token fehlt")
-        val refresh = obj.str("refresh_token").orEmpty()
+        val refresh = obj.str("refresh_token") ?: previousRefresh
         val expiresIn = obj["expires_in"]?.jsonPrimitive?.intOrNull ?: 0
         return Tokens(access, refresh, now() + expiresIn * 1000L)
     }

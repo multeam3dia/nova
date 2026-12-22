@@ -80,7 +80,7 @@ class MalOAuth(
                     "refresh_token" to refreshToken
                 )
             )
-            parseTokens(body)
+            parseTokens(body, refreshToken)
         } catch (c: CancellationException) {
             throw c
         } catch (_: Throwable) {
@@ -103,11 +103,12 @@ class MalOAuth(
             }
     }
 
-    private fun parseTokens(body: String): StoredTokens? {
+    private fun parseTokens(body: String, previousRefresh: String = ""): StoredTokens? {
         val obj = Net.json.parseToJsonElement(body).jsonObject
         val access = obj["access_token"]?.jsonPrimitive?.contentOrNull
             ?.takeIf { it.isNotBlank() } ?: return null
-        val refresh = obj["refresh_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val refresh = obj["refresh_token"]?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() } ?: previousRefresh
         val expiresIn = obj["expires_in"]?.jsonPrimitive?.intOrNull ?: 0
         return StoredTokens(access, refresh, now() + expiresIn * 1000L)
     }

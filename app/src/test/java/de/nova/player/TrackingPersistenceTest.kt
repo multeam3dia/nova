@@ -4,6 +4,7 @@ import de.nova.player.core.Kind
 import de.nova.player.core.SourceId
 import de.nova.player.tracking.MediaKey
 import de.nova.player.tracking.PlaybackSignal
+import de.nova.player.tracking.ServiceReport
 import de.nova.player.tracking.TrackingCodec
 import de.nova.player.tracking.TrackingIntent
 import de.nova.player.tracking.TrackingOutboxPolicy
@@ -78,6 +79,13 @@ class TrackingPersistenceTest {
         assertEquals(state, TrackingCodec.decodeState(TrackingCodec.encodeState(state)))
         assertEquals(MediaKey(null, 7), MediaKey.parse("a:7"))
         assertEquals("s:2:e:4", MediaKey(2, 4).wire())
+    }
+
+    @Test fun reportCodecRoundTripsUnassignedCount() {
+        val report = ServiceReport(
+            "SIMKL", 1L, true, imported = 2, pushed = 3, failed = 0, unassigned = 4
+        )
+        assertEquals(report, TrackingCodec.decodeReport(TrackingCodec.encodeReport(report)))
     }
 
     @Test fun intentCodecRoundTripsAllVariants() {

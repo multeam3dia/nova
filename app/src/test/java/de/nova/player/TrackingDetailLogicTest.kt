@@ -35,10 +35,11 @@ class TrackingDetailLogicTest {
         assertEquals("Simkl: 2", TrackingDetailLogic.label(TrackingService.SIMKL, 2, null, true))
     }
 
-    @Test fun boundDetectsServiceBinding() {
+    @Test fun boundDetectsServiceBindingForSameTitleOnly() {
         val binding = TrackingBinding("p", "/aot", TrackingService.SIMKL, "title", "r1", true, "STANDARD", "AoT", 1L)
-        assertFalse(TrackingDetailLogic.bound(TrackingService.SIMKL, emptyList()))
-        assertTrue(TrackingDetailLogic.bound(TrackingService.SIMKL, listOf(binding)))
-        assertFalse(TrackingDetailLogic.bound(TrackingService.MAL, listOf(binding)))
+        assertFalse(TrackingDetailLogic.bound(TrackingService.SIMKL, "/aot", emptyList()))
+        assertTrue(TrackingDetailLogic.bound(TrackingService.SIMKL, "/aot", listOf(binding)))
+        assertFalse(TrackingDetailLogic.bound(TrackingService.MAL, "/aot", listOf(binding)))
+        assertFalse(TrackingDetailLogic.bound(TrackingService.SIMKL, "/other", listOf(binding)))
     }
 }

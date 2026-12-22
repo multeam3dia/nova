@@ -25,6 +25,6 @@ object TrackingDetailLogic {
         return if (total == null) "$name: $watched" else "$name: $watched/$total"
     }
 
-    fun bound(service: TrackingService, bindings: List<TrackingBinding>): Boolean =
-        bindings.any { it.service == service }
+    fun bound(service: TrackingService, titleKey: String, bindings: List<TrackingBinding>): Boolean =
+        bindings.any { it.service == service && it.titleKey == titleKey }
 }

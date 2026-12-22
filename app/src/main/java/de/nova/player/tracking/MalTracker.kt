@@ -252,30 +252,35 @@ class MalTracker(
     override suspend fun search(auth: TrackerAuth, query: String, kind: TrackKind): List<RemoteItem> {
         if (kind != TrackKind.ANIME) return emptyList()
         val headers = headers(auth) ?: return emptyList()
-        return try {
-            throttle()
-            val encoded = URLEncoder.encode(query, "UTF-8")
-            val url = "$base/anime?q=$encoded&limit=10&fields=id,title,main_picture,alternative_titles"
-            val raw = Net.apiText(url, headers)
-            val root = parseObject(raw) ?: return emptyList()
-            val data = root["data"] as? JsonArray ?: return emptyList()
-            data.mapNotNull { entry ->
-                val node = (entry as? JsonObject)?.get("node") as? JsonObject ?: return@mapNotNull null
-                val id = node.int("id") ?: return@mapNotNull null
-                if (id <= 0) return@mapNotNull null
-                val remoteId = "mal:$id"
-                RemoteItem(
-                    remoteId = remoteId,
-                    kind = TrackKind.ANIME,
-                    ids = TrackingIds(mal = id),
-                    title = node.str("title").orEmpty(),
-                    bucket = remoteId
-                )
-            }
+        throttle()
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val url = "$base/anime?q=$encoded&limit=10&fields=id,title,main_picture,alternative_titles"
+        val raw = try {
+            Net.apiText(url, headers)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: HttpError) {
+            throw TrackingApiException(e.code, e.retryAfterSeconds, errorMessage(e.code))
+        } catch (e: IOException) {
+            throw TrackingApiException(0, null, "Netzwerkfehler")
         } catch (e: Exception) {
-            emptyList()
+            throw TrackingApiException(0, null, "Anfrage fehlgeschlagen")
+        }
+        val root = parseObject(raw)
+            ?: throw TrackingApiException(0, null, "Antwort konnte nicht gelesen werden")
+        val data = root["data"] as? JsonArray ?: return emptyList()
+        return data.mapNotNull { entry ->
+            val node = (entry as? JsonObject)?.get("node") as? JsonObject ?: return@mapNotNull null
+            val id = node.int("id") ?: return@mapNotNull null
+            if (id <= 0) return@mapNotNull null
+            val remoteId = "mal:$id"
+            RemoteItem(
+                remoteId = remoteId,
+                kind = TrackKind.ANIME,
+                ids = TrackingIds(mal = id),
+                title = node.str("title").orEmpty(),
+                bucket = remoteId
+            )
         }
     }
 

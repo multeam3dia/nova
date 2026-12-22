@@ -46,6 +46,7 @@ import de.nova.player.tracking.RemoteItem
 import de.nova.player.tracking.TrackKind
 import de.nova.player.tracking.TrackingBinding
 import de.nova.player.tracking.TrackingDetailLogic
+import de.nova.player.tracking.TrackingErrors
 import de.nova.player.tracking.TrackingService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -61,13 +62,15 @@ fun TrackingChipRow(
     services: Set<TrackingService>,
     watched: Map<TrackingService, Int>,
     total: Int?,
+    titleKey: String,
     bindings: List<TrackingBinding>,
     onBind: (TrackingService) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val ordered = SERVICE_ORDER.filter { it in services }
     if (ordered.isEmpty()) return
-    val unbound = ordered.filter { !TrackingDetailLogic.bound(it, bindings) }
+    val localBindings = bindings.filter { it.titleKey == titleKey }
+    val unbound = ordered.filter { !TrackingDetailLogic.bound(it, titleKey, localBindings) }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -86,7 +89,7 @@ fun TrackingChipRow(
                             service = service,
                             watched = watched[service] ?: 0,
                             total = total,
-                            bound = TrackingDetailLogic.bound(service, bindings)
+                            bound = TrackingDetailLogic.bound(service, titleKey, localBindings)
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -184,9 +187,9 @@ fun TrackingBindDialog(
                 if (found.isEmpty()) note = "Keine Treffer."
             } catch (c: CancellationException) {
                 throw c
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
                 results = emptyList()
-                note = "Suche fehlgeschlagen."
+                note = TrackingErrors.publicMessage(service, t)
             } finally {
                 loading = false
             }

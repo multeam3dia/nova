@@ -17,7 +17,11 @@ data class TrackingBindingEntity(
     val manual: Boolean,
     val numbering: String,
     val title: String,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val kind: String = "",
+    val source: String = "",
+    val remoteKind: String = "",
+    val remoteIds: String = ""
 )
 
 @Entity(

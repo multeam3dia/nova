@@ -139,7 +139,12 @@ object Net {
                         if (!resp.isSuccessful) {
                             trace("$target: HTTP ${resp.code} nach ${elapsedMs()} ms")
                             val retryAfter = parseRetryAfter(resp.header("Retry-After"))
-                            if (cont.isActive) cont.resumeWithException(HttpError(resp.code, request.url.toString(), retryAfter))
+                            val errorBody = runCatching {
+                                resp.peekBody(2048L).string()
+                            }.getOrNull()
+                            if (cont.isActive) cont.resumeWithException(
+                                HttpError(resp.code, request.url.toString(), retryAfter, errorBody)
+                            )
                             return
                         }
                         val body = resp.body?.string().orEmpty()
@@ -433,5 +438,7 @@ object Net {
 class HttpError(
     val code: Int,
     val url: String,
-    val retryAfterSeconds: Long? = null
+    val retryAfterSeconds: Long? = null,
+    /** Short error body for protocol errors. Never show or log it. */
+    val body: String? = null
 ) : Exception("Die Seite antwortet mit Fehler $code.")

@@ -20,6 +20,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,7 +40,6 @@ import de.nova.player.metadata.MdbListOAuth
 import de.nova.player.tracking.AnimeTrackingMode
 import de.nova.player.tracking.SimklOAuth
 import de.nova.player.tracking.TrackingConflict
-import de.nova.player.tracking.TrackingErrors
 import de.nova.player.tracking.TrackingSelection
 import de.nova.player.tracking.TrackingService
 import de.nova.player.tracking.TrackingSettingsLogic
@@ -193,23 +193,20 @@ private fun TrackingSettingsOn(
     )
     TrackingHint("MAL hat keinen Pausenstand.")
 
-    val plan = TrackingSelection.plan(settings.trackingConfig())
+    val syncConfig = settings.trackingConfig()
+    val plan = TrackingSelection.plan(syncConfig)
     FilledTonalButton(
         onClick = {
-            if (!settings.trackingEnabled || !plan.active) {
-                syncNote = "Kein Dienst verbunden."
+            val blocked = TrackingSettingsLogic.syncBlockedMessage(syncConfig, plan)
+            if (blocked != null) {
+                syncNote = blocked
             } else if (!syncing) {
                 syncing = true
                 syncNote = null
                 scope.launch {
                     try {
                         val report = app.tracking.syncNow(profile)
-                        val lines = TrackingSettingsLogic.reportLines(report.services) +
-                            report.services.mapNotNull { serviceReport ->
-                                serviceReport.error?.takeIf { it.isNotBlank() }?.let { error ->
-                                    TrackingErrors.publicMessage(serviceReport.service, error)
-                                }
-                            }
+                        val lines = TrackingSettingsLogic.reportMessages(report.services)
                         syncNote = if (lines.isEmpty()) "Abgleich abgeschlossen."
                         else lines.joinToString("\n")
                     } catch (c: CancellationException) {
@@ -238,12 +235,7 @@ private fun TrackingSettingsOn(
             scope.launch { app.tracking.resolveConflict(profile, conflict.id, chooseLocal) }
         }
     }
-    TrackingSettingsLogic.reportLines(reports).forEach { TrackingHint(it) }
-    reports.forEach { report ->
-        report.error?.takeIf { it.isNotBlank() }?.let { error ->
-            TrackingHint(TrackingErrors.publicMessage(report.service, error))
-        }
-    }
+    TrackingSettingsLogic.reportMessages(reports).forEach { TrackingHint(it) }
 
     TrackingDivider()
     TrackingHint("Zugangsdaten bleiben auf diesem Gerät und sind nicht in der Sicherung.")
@@ -255,124 +247,40 @@ private fun SimklAccountCard(
     profile: String,
     settings: Settings
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val connected = TrackingService.SIMKL in settings.trackingConnectedServices
-    val configured = app.tracking.serviceConfigured(TrackingService.SIMKL)
-    var device by remember(profile) { mutableStateOf<SimklOAuth.DeviceCode?>(null) }
-    var note by remember(profile) { mutableStateOf<String?>(null) }
-    var pollJob by remember(profile) { mutableStateOf<Job?>(null) }
-    var starting by remember(profile) { mutableStateOf(false) }
-
-    DisposableEffect(profile) {
-        onDispose { pollJob?.cancel() }
-    }
-
-    fun stopPolling() {
-        pollJob?.cancel()
-        pollJob = null
-        device = null
-    }
-
+    val configured = app.tracking.deviceLoginConfigured(TrackingService.SIMKL)
     AccountHeader(
         service = TrackingService.SIMKL,
         status = TrackingSettingsLogic.accountStatus(TrackingService.SIMKL, connected, configured)
     )
-    if (!connected && device == null) {
-        FilledTonalButton(
-            onClick = {
-                if (!TrackingSettingsLogic.connectEnabled(device != null, starting)) {
-                    return@FilledTonalButton
-                }
-                starting = true
-                note = null
-                scope.launch {
-                    try {
-                        val started = app.tracking.startSimklDevice()
-                        if (started == null) {
-                            note = "Client-ID fehlt"
-                            return@launch
-                        }
-                        device = started
-                        runCatching {
-                            val uri = started.verificationUriComplete ?: started.verificationUri
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
-                        }
-                        pollJob?.cancel()
-                        pollJob = scope.launch {
-                            var wait = started.interval.coerceAtLeast(1)
-                            while (true) {
-                                delay(wait * 1000L)
-                                when (val result = app.tracking.pollSimkl(started.deviceCode, wait)) {
-                                    is SimklOAuth.PollResult.Pending -> {
-                                        wait = result.interval.coerceAtLeast(1)
-                                    }
-                                    is SimklOAuth.PollResult.Approved -> {
-                                        app.tracking.saveSimklTokens(profile, result.tokens)
-                                        device = null
-                                        note = null
-                                        pollJob = null
-                                        break
-                                    }
-                                    SimklOAuth.PollResult.Denied, SimklOAuth.PollResult.Expired -> {
-                                        note = "Anmeldung nicht abgeschlossen."
-                                        device = null
-                                        pollJob = null
-                                        break
-                                    }
-                                    null -> {
-                                        note = "Anmeldung nicht abgeschlossen."
-                                        device = null
-                                        pollJob = null
-                                        break
-                                    }
-                                }
-                            }
-                        }
-                    } finally {
-                        starting = false
-                    }
-                }
-            },
-            enabled = TrackingSettingsLogic.connectEnabled(device != null, starting),
-            modifier = Modifier
-                .padding(horizontal = 14.dp, vertical = 4.dp)
-                .focusRing(RoundedCornerShape(24.dp))
-        ) { Text("Mit Simkl verbinden", maxLines = 1, softWrap = false) }
-    }
-    device?.let { code ->
-        val uri = code.verificationUriComplete ?: code.verificationUri
-        TrackingHint("Browser öffnen und Code eingeben:")
-        SelectionContainer {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
-                Text(uri, style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    text = code.userCode,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 4.dp)
+    DeviceCodeConnect(
+        profile = profile,
+        connected = connected,
+        configured = configured,
+        label = "Simkl",
+        start = {
+            app.tracking.startSimklDevice()?.let {
+                DevicePrompt(
+                    deviceCode = it.deviceCode,
+                    userCode = it.userCode,
+                    verificationUri = it.verificationUri,
+                    verificationUriComplete = it.verificationUriComplete,
+                    interval = it.interval
                 )
             }
-        }
-        FilledTonalButton(
-            onClick = { stopPolling() },
-            modifier = Modifier
-                .padding(horizontal = 14.dp, vertical = 4.dp)
-                .focusRing(RoundedCornerShape(24.dp))
-        ) { Text("Abbrechen", maxLines = 1, softWrap = false) }
-    }
-    if (connected) {
-        FilledTonalButton(
-            onClick = {
-                stopPolling()
-                scope.launch { app.tracking.disconnect(profile, TrackingService.SIMKL) }
-            },
-            modifier = Modifier
-                .padding(horizontal = 14.dp, vertical = 4.dp)
-                .focusRing(RoundedCornerShape(24.dp))
-        ) { Text("Abmelden", maxLines = 1, softWrap = false) }
-    }
-    note?.let { TrackingHint(it) }
+        },
+        poll = { code, wait ->
+            when (val result = app.tracking.pollSimkl(code, wait)) {
+                is SimklOAuth.PollResult.Pending -> DevicePoll.Pending(result.interval)
+                is SimklOAuth.PollResult.Approved -> {
+                    app.tracking.saveSimklTokens(profile, result.tokens)
+                    DevicePoll.Approved
+                }
+                SimklOAuth.PollResult.Denied, SimklOAuth.PollResult.Expired, null -> DevicePoll.Failed
+            }
+        },
+        onDisconnect = { app.tracking.disconnect(profile, TrackingService.SIMKL) }
+    )
 }
 
 @Composable
@@ -381,29 +289,15 @@ private fun MdbListAccountCard(
     profile: String,
     settings: Settings
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val connected = TrackingService.MDBLIST in settings.trackingConnectedServices
-    val configured = app.tracking.serviceConfigured(TrackingService.MDBLIST)
+    val configured = app.tracking.deviceLoginConfigured(TrackingService.MDBLIST)
     val metadataOAuth = settings.mdbListAccessToken.isNotBlank() ||
         settings.mdbListRefreshToken.isNotBlank()
     val trackingOAuth = settings.trackingMdbListAccessToken.isNotBlank() ||
         settings.trackingMdbListRefreshToken.isNotBlank()
-    var device by remember(profile) { mutableStateOf<MdbListOAuth.DeviceCode?>(null) }
-    var note by remember(profile) { mutableStateOf<String?>(null) }
+    var copyNote by remember(profile) { mutableStateOf<String?>(null) }
     var key by remember(profile) { mutableStateOf("") }
-    var pollJob by remember(profile) { mutableStateOf<Job?>(null) }
-    var starting by remember(profile) { mutableStateOf(false) }
-
-    DisposableEffect(profile) {
-        onDispose { pollJob?.cancel() }
-    }
-
-    fun stopPolling() {
-        pollJob?.cancel()
-        pollJob = null
-        device = null
-    }
 
     AccountHeader(
         service = TrackingService.MDBLIST,
@@ -416,99 +310,44 @@ private fun MdbListAccountCard(
         FilledTonalButton(
             onClick = {
                 scope.launch {
-                    val ok = app.tracking.copyMdbListOAuth(profile)
-                    if (!ok) note = "Keine Metadaten-Anmeldung vorhanden."
+                    copyNote = if (app.tracking.copyMdbListOAuth(profile)) null
+                    else "Keine Metadaten-Anmeldung vorhanden."
                 }
             },
             modifier = Modifier
                 .padding(horizontal = 14.dp, vertical = 4.dp)
                 .focusRing(RoundedCornerShape(24.dp))
         ) { Text("Eigenes MDBList-OAuth für Tracking übernehmen") }
+        copyNote?.let { TrackingHint(it) }
     }
-    if (!connected && device == null) {
-        FilledTonalButton(
-            onClick = {
-                if (!TrackingSettingsLogic.connectEnabled(device != null, starting)) {
-                    return@FilledTonalButton
-                }
-                starting = true
-                note = null
-                scope.launch {
-                    try {
-                        val started = app.tracking.startMdbListDevice()
-                        if (started == null) {
-                            note = "Client-ID fehlt"
-                            return@launch
-                        }
-                        device = started
-                        runCatching {
-                            val uri = started.verificationUriComplete ?: started.verificationUri
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
-                        }
-                        pollJob?.cancel()
-                        pollJob = scope.launch {
-                            var wait = started.interval.coerceAtLeast(1)
-                            while (true) {
-                                delay(wait * 1000L)
-                                when (val result = app.tracking.pollMdbList(started.deviceCode, wait)) {
-                                    is MdbListOAuth.PollResult.Pending -> {
-                                        wait = result.interval.coerceAtLeast(1)
-                                    }
-                                    is MdbListOAuth.PollResult.Approved -> {
-                                        app.tracking.saveMdbListTokens(profile, result.tokens)
-                                        device = null
-                                        note = null
-                                        pollJob = null
-                                        break
-                                    }
-                                    MdbListOAuth.PollResult.Denied,
-                                    MdbListOAuth.PollResult.Expired -> {
-                                        note = "Anmeldung nicht abgeschlossen."
-                                        device = null
-                                        pollJob = null
-                                        break
-                                    }
-                                    null -> {
-                                        note = "Anmeldung nicht abgeschlossen."
-                                        device = null
-                                        pollJob = null
-                                        break
-                                    }
-                                }
-                            }
-                        }
-                    } finally {
-                        starting = false
-                    }
-                }
-            },
-            enabled = TrackingSettingsLogic.connectEnabled(device != null, starting),
-            modifier = Modifier
-                .padding(horizontal = 14.dp, vertical = 4.dp)
-                .focusRing(RoundedCornerShape(24.dp))
-        ) { Text("Mit MDBList verbinden", maxLines = 1, softWrap = false) }
-    }
-    device?.let { code ->
-        val uri = code.verificationUriComplete ?: code.verificationUri
-        TrackingHint("Browser öffnen und Code eingeben:")
-        SelectionContainer {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
-                Text(uri, style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    text = code.userCode,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(top = 4.dp)
+    DeviceCodeConnect(
+        profile = profile,
+        connected = connected,
+        configured = configured,
+        label = "MDBList",
+        start = {
+            app.tracking.startMdbListDevice()?.let {
+                DevicePrompt(
+                    deviceCode = it.deviceCode,
+                    userCode = it.userCode,
+                    verificationUri = it.verificationUri,
+                    verificationUriComplete = it.verificationUriComplete,
+                    interval = it.interval
                 )
             }
-        }
-        FilledTonalButton(
-            onClick = { stopPolling() },
-            modifier = Modifier
-                .padding(horizontal = 14.dp, vertical = 4.dp)
-                .focusRing(RoundedCornerShape(24.dp))
-        ) { Text("Abbrechen", maxLines = 1, softWrap = false) }
-    }
+        },
+        poll = { code, wait ->
+            when (val result = app.tracking.pollMdbList(code, wait)) {
+                is MdbListOAuth.PollResult.Pending -> DevicePoll.Pending(result.interval)
+                is MdbListOAuth.PollResult.Approved -> {
+                    app.tracking.saveMdbListTokens(profile, result.tokens)
+                    DevicePoll.Approved
+                }
+                MdbListOAuth.PollResult.Denied, MdbListOAuth.PollResult.Expired, null -> DevicePoll.Failed
+            }
+        },
+        onDisconnect = { app.tracking.disconnect(profile, TrackingService.MDBLIST) }
+    )
     TvTextField(
         value = key,
         onValueChange = { key = it },
@@ -529,18 +368,6 @@ private fun MdbListAccountCard(
             .padding(horizontal = 14.dp, vertical = 4.dp)
             .focusRing(RoundedCornerShape(24.dp))
     ) { Text("Schlüssel speichern", maxLines = 1, softWrap = false) }
-    if (connected) {
-        FilledTonalButton(
-            onClick = {
-                stopPolling()
-                scope.launch { app.tracking.disconnect(profile, TrackingService.MDBLIST) }
-            },
-            modifier = Modifier
-                .padding(horizontal = 14.dp, vertical = 4.dp)
-                .focusRing(RoundedCornerShape(24.dp))
-        ) { Text("Abmelden", maxLines = 1, softWrap = false) }
-    }
-    note?.let { TrackingHint(it) }
 }
 
 @Composable
@@ -631,6 +458,153 @@ private fun MalAccountCard(
         ) { Text("Abmelden", maxLines = 1, softWrap = false) }
     }
     note?.let { TrackingHint(it) }
+}
+
+private data class DevicePrompt(
+    val deviceCode: String,
+    val userCode: String,
+    val verificationUri: String,
+    val verificationUriComplete: String?,
+    val interval: Int
+)
+
+private sealed interface DevicePoll {
+    data class Pending(val interval: Int) : DevicePoll
+    data object Approved : DevicePoll
+    data object Failed : DevicePoll
+}
+
+@Composable
+private fun DeviceCodeConnect(
+    profile: String,
+    connected: Boolean,
+    configured: Boolean,
+    label: String,
+    start: suspend () -> DevicePrompt?,
+    poll: suspend (String, Int) -> DevicePoll,
+    onDisconnect: suspend () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var device by remember(profile) { mutableStateOf<DevicePrompt?>(null) }
+    var note by remember(profile) { mutableStateOf<String?>(null) }
+    var pollJob by remember(profile) { mutableStateOf<Job?>(null) }
+    var starting by remember(profile) { mutableStateOf(false) }
+
+    DisposableEffect(profile) {
+        onDispose { pollJob?.cancel() }
+    }
+
+    fun stopPolling() {
+        pollJob?.cancel()
+        pollJob = null
+        device = null
+    }
+
+    LaunchedEffect(connected) {
+        if (connected) stopPolling()
+    }
+
+    if (!connected && device == null) {
+        FilledTonalButton(
+            onClick = {
+                if (starting) return@FilledTonalButton
+                if (!configured) {
+                    note = "Client-ID fehlt"
+                    return@FilledTonalButton
+                }
+                starting = true
+                note = null
+                scope.launch {
+                    try {
+                        val started = start()
+                        if (started == null) {
+                            note = "Anmeldung fehlgeschlagen."
+                            return@launch
+                        }
+                        device = started
+                        runCatching {
+                            val uri = started.verificationUriComplete ?: started.verificationUri
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
+                        }
+                        pollJob?.cancel()
+                        pollJob = scope.launch {
+                            try {
+                                var wait = started.interval.coerceAtLeast(1)
+                                while (true) {
+                                    delay(wait * 1000L)
+                                    when (val result = poll(started.deviceCode, wait)) {
+                                        is DevicePoll.Pending -> {
+                                            wait = result.interval.coerceAtLeast(1)
+                                        }
+                                        DevicePoll.Approved -> {
+                                            note = null
+                                            device = null
+                                            pollJob = null
+                                            break
+                                        }
+                                        DevicePoll.Failed -> {
+                                            note = "Anmeldung nicht abgeschlossen."
+                                            device = null
+                                            pollJob = null
+                                            break
+                                        }
+                                    }
+                                }
+                            } catch (c: CancellationException) {
+                                throw c
+                            } catch (_: Throwable) {
+                                note = "Anmeldung nicht abgeschlossen."
+                                device = null
+                                pollJob = null
+                            }
+                        }
+                    } finally {
+                        starting = false
+                    }
+                }
+            },
+            enabled = !starting,
+            modifier = Modifier
+                .padding(horizontal = 14.dp, vertical = 4.dp)
+                .focusRing(RoundedCornerShape(24.dp))
+        ) { Text("Mit $label verbinden", maxLines = 1, softWrap = false) }
+    }
+    if (!connected) {
+        device?.let { code ->
+            val uri = code.verificationUriComplete ?: code.verificationUri
+            TrackingHint("Browser öffnen und Code eingeben:")
+            SelectionContainer {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                    Text(uri, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = code.userCode,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+            }
+            FilledTonalButton(
+                onClick = { stopPolling() },
+                modifier = Modifier
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .focusRing(RoundedCornerShape(24.dp))
+            ) { Text("Abbrechen", maxLines = 1, softWrap = false) }
+        }
+    }
+    note?.let { TrackingHint(it) }
+    if (connected) {
+        FilledTonalButton(
+            onClick = {
+                stopPolling()
+                scope.launch { onDisconnect() }
+            },
+            modifier = Modifier
+                .padding(horizontal = 14.dp, vertical = 4.dp)
+                .focusRing(RoundedCornerShape(24.dp))
+        ) { Text("Abmelden", maxLines = 1, softWrap = false) }
+    }
 }
 
 @Composable

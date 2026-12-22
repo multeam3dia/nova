@@ -969,6 +969,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.81 (22.12.2026)
+
+- Tracking (optional, standardmäßig aus): In den Einstellungen lässt sich Tracking einschalten und mit eigenen Konten bei Simkl, MDBList und MAL verbinden. Simkl und MDBList nutzen Gerätecode, MAL eine eingefügte Redirect-URL. MDBList nutzt ein eigenes Konto mit eigenem API-Schlüssel oder OAuth und nie den eingebauten Metadaten-Schlüssel.
+- Eine Importquelle je Bereich (Film/Serie und Anime) liefert den Stand; optional lassen sich parallele Ziele einstellen, an die nur gesendet wird. Gesehen-Status und Pausenstände werden abgeglichen; Pausenstände gibt es nur bei Simkl und MDBList, MAL hat keinen. Konflikte werden gespeichert und lassen sich lokal oder remote auflösen.
+- Titelseite: Trackervermerk und manuelles Zuordnen über die Dienstsuche. Manuell gebundene Titel bleiben manuell und werden nicht automatisch überschrieben. Falsche oder fehlende Zuordnungen werden nicht in die Bibliothek geschrieben; nicht zugeordnete Einträge stehen im Bericht. Importierte Pausenstände werden beim Öffnen einer Folge übernommen.
+- Hinweis: Echte Konto- und Gerätetests mit Simkl, MDBList und MAL stehen noch aus; Tracking ist daher als ungeprüft markiert. Die Simkl- und MAL-Client-IDs sind in diesem Build leer, diese Dienste zeigen „Client-ID fehlt“ und lassen sich nicht verbinden. MDBList funktioniert mit eigenem API-Schlüssel. Einen lokalen Listenstatus (Planen, Pausiert usw.) setzt Nova nicht; Statusangaben werden nur von der Importquelle übernommen.
+
 ## Stand 0.9.80 (22.12.2026)
 
 - Direkt-Download: In den Einstellungen unter „Allgemein“ gibt es jetzt den Schalter „Direkt-Download (MP4)“. Ist er an, bevorzugt Nova beim Herunterladen einen direkten MP4-Stream statt TS. Die Auflösung kann kleiner sein, die Datei ist dann oft kleiner. Gibt es keinen passenden MP4-Stream, lädt Nova wie bisher.

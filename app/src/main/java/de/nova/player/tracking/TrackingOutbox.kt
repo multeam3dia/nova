@@ -81,7 +81,11 @@ data class TrackingBinding(
     val manual: Boolean,
     val numbering: String,
     val title: String,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val kind: Kind? = null,
+    val source: SourceId? = null,
+    val remoteKind: TrackKind? = null,
+    val remoteIds: TrackingIds? = null
 )
 
 data class TrackingOutboxRow(

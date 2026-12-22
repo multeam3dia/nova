@@ -47,19 +47,19 @@ class TrackingMergeTest {
         assertFalse(k in r.nextBase.watched)
     }
 
-    @Test fun localStatusChangeToUnknownIsPushed() {
+    @Test fun localUnknownStatusKeepsRemoteStatusAndNeverPushesUnknown() {
         val r = merge(
             state(st = WatchStatus.WATCHING),
             state(st = WatchStatus.UNKNOWN),
             state(st = WatchStatus.WATCHING)
         )
-        assertEquals(listOf(PushChange(MediaKey.MOVIE, status = WatchStatus.UNKNOWN)), r.push)
+        assertTrue(r.push.isEmpty())
         assertTrue(r.apply.isEmpty())
         assertTrue(r.conflicts.isEmpty())
-        assertEquals(WatchStatus.UNKNOWN, r.nextBase.status)
+        assertEquals(WatchStatus.WATCHING, r.nextBase.status)
     }
 
-    @Test fun targetLocalStatusChangeToUnknownIsPushedAndDoesNotCommitBase() {
+    @Test fun targetLocalUnknownStatusAdoptsTargetAndCommitsBase() {
         val target = TrackingMerge.mergeTarget(
             state(st = WatchStatus.WATCHING),
             state(st = WatchStatus.UNKNOWN),
@@ -68,9 +68,10 @@ class TrackingMergeTest {
             "title",
             "title"
         )
-        assertEquals(listOf(PushChange(MediaKey.MOVIE, status = WatchStatus.UNKNOWN)), target.push)
+        assertTrue(target.push.isEmpty())
         assertTrue(target.conflicts.isEmpty())
-        assertFalse(target.canCommitBase)
+        assertTrue(target.canCommitBase)
+        assertEquals(WatchStatus.WATCHING, target.nextBase.status)
     }
 
     @Test fun conflictingStatusKeepsLocalAndOldBase() {
@@ -114,6 +115,30 @@ class TrackingMergeTest {
         assertEquals(40, diff.nextBase.resume[k])
         assertTrue(diff.push.isEmpty())
         assertTrue(diff.apply.isEmpty())
+    }
+
+    @Test fun localFinishedIgnoresRemoteResumeWithoutConflictOrApply() {
+        val k = MediaKey(1, 1)
+        val r = merge(
+            state(),
+            state(w = setOf(k)),
+            state(r = mapOf(k to 40))
+        )
+        assertEquals(listOf(PushChange(k, watched = true)), r.push)
+        assertTrue(r.apply.isEmpty())
+        assertTrue(r.conflicts.isEmpty())
+        assertTrue(r.nextBase.resume.isEmpty())
+        val target = TrackingMerge.mergeTarget(
+            state(),
+            state(w = setOf(k)),
+            state(r = mapOf(k to 40)),
+            s,
+            "title",
+            "title"
+        )
+        assertEquals(listOf(PushChange(k, watched = true)), target.push)
+        assertTrue(target.conflicts.isEmpty())
+        assertTrue(target.nextBase.resume.isEmpty())
     }
 
     @Test fun remoteResumeClearIsAppliedWhenLocalUnchanged() {

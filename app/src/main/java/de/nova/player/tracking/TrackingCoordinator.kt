@@ -137,6 +137,13 @@ class TrackingCoordinator(
 
     fun serviceConfigured(service: TrackingService): Boolean = providers.containsKey(service)
 
+    fun deviceLoginConfigured(service: TrackingService): Boolean =
+        serviceConfigured(service) && when (service) {
+            TrackingService.SIMKL -> simklOAuth != null
+            TrackingService.MDBLIST -> mdbListOAuth != null
+            TrackingService.MAL -> false
+        }
+
     suspend fun connected(profile: String, service: TrackingService): Boolean =
         config(profile).connected.contains(service)
 

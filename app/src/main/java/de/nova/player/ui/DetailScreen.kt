@@ -456,6 +456,7 @@ fun DetailScreen(
                                 services = trackingServices,
                                 watched = trackingServices.associateWith { watchedCount },
                                 total = total,
+                                titleKey = activeUrl,
                                 bindings = bindings,
                                 onBind = { service -> trackingDialogService = service },
                                 modifier = Modifier.padding(top = 6.dp)

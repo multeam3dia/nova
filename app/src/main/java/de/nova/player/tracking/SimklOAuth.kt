@@ -88,21 +88,15 @@ class SimklOAuth(
         } catch (c: CancellationException) {
             throw c
         } catch (e: HttpError) {
+            val error = errorFromBody(e.body)
+            if (error != null) return pollResult(error, interval)
             if (e.code == 400 || e.code == 429) return PollResult.Pending(interval)
             throw IllegalStateException("Simkl-Anmeldung fehlgeschlagen")
         } catch (_: Throwable) {
             throw IllegalStateException("Simkl-Anmeldung fehlgeschlagen")
         }
         val error = obj.str("error")
-        if (error != null) {
-            return when (error) {
-                "authorization_pending" -> PollResult.Pending(interval)
-                "slow_down" -> PollResult.Pending(interval + 5)
-                "access_denied" -> PollResult.Denied
-                "expired_token" -> PollResult.Expired
-                else -> fail()
-            }
-        }
+        if (error != null) return pollResult(error, interval)
         if (obj.str("access_token") != null) return PollResult.Approved(tokens(obj))
         fail()
     }
@@ -122,10 +116,7 @@ class SimklOAuth(
         } catch (_: Throwable) {
             throw IllegalStateException("Simkl-Token konnte nicht erneuert werden")
         }
-        val access = obj.str("access_token") ?: fail()
-        val refresh = obj.str("refresh_token").orEmpty()
-        val expiresIn = obj["expires_in"]?.jsonPrimitive?.intOrNull ?: 0
-        return Tokens(access, refresh, now() + expiresIn * 1000L)
+        return tokens(obj, refreshToken)
     }
 
     suspend fun revoke(token: String) {
@@ -137,12 +128,24 @@ class SimklOAuth(
         }
     }
 
-    private fun tokens(obj: JsonObject): Tokens {
+    private fun tokens(obj: JsonObject, previousRefresh: String = ""): Tokens {
         val access = obj.str("access_token") ?: fail()
-        val refresh = obj.str("refresh_token").orEmpty()
+        val refresh = obj.str("refresh_token") ?: previousRefresh
         val expiresIn = obj["expires_in"]?.jsonPrimitive?.intOrNull ?: 0
         return Tokens(access, refresh, now() + expiresIn * 1000L)
     }
+
+    private fun pollResult(error: String, interval: Int): PollResult = when (error) {
+        "authorization_pending" -> PollResult.Pending(interval)
+        "slow_down" -> PollResult.Pending(interval + 5)
+        "access_denied" -> PollResult.Denied
+        "expired_token" -> PollResult.Expired
+        else -> fail()
+    }
+
+    private fun errorFromBody(body: String?): String? =
+        body?.let { runCatching { Net.json.parseToJsonElement(it).jsonObject }.getOrNull() }
+            ?.str("error")
 
     private fun fail(): Nothing = throw IllegalStateException("Simkl-Anmeldung fehlgeschlagen")
 

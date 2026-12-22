@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 5,
-    "identityHash": "c6ba51d94d3faec3c85ef4df12247776",
+    "identityHash": "8d2a1d126a143034de47f0a54080f050",
     "entities": [
       {
         "tableName": "progress",
@@ -389,7 +389,7 @@
       },
       {
         "tableName": "tracking_bindings",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`profile` TEXT NOT NULL, `titleKey` TEXT NOT NULL, `service` TEXT NOT NULL, `bucket` TEXT NOT NULL, `remoteId` TEXT NOT NULL, `manual` INTEGER NOT NULL, `numbering` TEXT NOT NULL, `title` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`profile`, `titleKey`, `service`, `bucket`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`profile` TEXT NOT NULL, `titleKey` TEXT NOT NULL, `service` TEXT NOT NULL, `bucket` TEXT NOT NULL, `remoteId` TEXT NOT NULL, `manual` INTEGER NOT NULL, `numbering` TEXT NOT NULL, `title` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, `kind` TEXT NOT NULL, `source` TEXT NOT NULL, `remoteKind` TEXT NOT NULL, `remoteIds` TEXT NOT NULL, PRIMARY KEY(`profile`, `titleKey`, `service`, `bucket`))",
         "fields": [
           {
             "fieldPath": "profile",
@@ -443,6 +443,30 @@
             "fieldPath": "updatedAt",
             "columnName": "updatedAt",
             "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "kind",
+            "columnName": "kind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "source",
+            "columnName": "source",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "remoteKind",
+            "columnName": "remoteKind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "remoteIds",
+            "columnName": "remoteIds",
+            "affinity": "TEXT",
             "notNull": true
           }
         ],
@@ -842,7 +866,7 @@
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'c6ba51d94d3faec3c85ef4df12247776')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '8d2a1d126a143034de47f0a54080f050')"
     ]
   }
 }

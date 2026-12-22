@@ -88,6 +88,14 @@ class TrackingBackupTest {
         assertEquals("Simkl: Fehler", unsafe)
         assertFalse(unsafe.contains("secret"))
         assertFalse(unsafe.contains("client_id"))
+        assertEquals(
+            "Simkl: Fehler",
+            TrackingErrors.publicMessage("SIMKL", "api.simkl.com/oauth2/token")
+        )
+        assertEquals(
+            "Simkl: Fehler",
+            TrackingErrors.publicMessage("SIMKL", "Schlüssel=geheim")
+        )
     }
 
     @Test fun disconnectClearsServiceStateAndCancelsWhenNoAccountRemains() = runBlocking {

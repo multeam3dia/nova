@@ -80,7 +80,7 @@ class TrackingAuthManager(
         return try {
             val fresh = refresher.refresh(tokens.refreshToken)
             if (fresh.accessToken.isBlank()) return null
-            store.save(profile, service, fresh)
+            store.save(profile, service, keepRefresh(fresh, tokens))
             TrackerAuth.Bearer(fresh.accessToken)
         } catch (c: CancellationException) {
             throw c
@@ -92,23 +92,19 @@ class TrackingAuthManager(
     suspend fun refresh(profile: String, service: TrackingService): TrackerAuth? {
         val tokens = store.load(profile, service)
         val refresher = refreshers[service]
-        if (tokens == null || tokens.refreshToken.isBlank() || refresher == null) {
-            store.clear(profile, service)
-            return null
-        }
+        if (tokens == null || tokens.refreshToken.isBlank() || refresher == null) return null
         return try {
             val fresh = refresher.refresh(tokens.refreshToken)
-            if (fresh.accessToken.isBlank()) {
-                store.clear(profile, service)
-                return null
-            }
-            store.save(profile, service, fresh)
+            if (fresh.accessToken.isBlank()) return null
+            store.save(profile, service, keepRefresh(fresh, tokens))
             TrackerAuth.Bearer(fresh.accessToken)
         } catch (c: CancellationException) {
             throw c
         } catch (_: Throwable) {
-            store.clear(profile, service)
             null
         }
     }
+
+    private fun keepRefresh(fresh: StoredTokens, old: StoredTokens): StoredTokens =
+        if (fresh.refreshToken.isBlank()) fresh.copy(refreshToken = old.refreshToken) else fresh
 }

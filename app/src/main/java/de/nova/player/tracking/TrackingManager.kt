@@ -74,6 +74,7 @@ class TrackingManager(
         var imported: Int = 0
         var pushed: Int = 0
         var failed: Int = 0
+        var unassigned: Int = 0
         var error: String? = null
 
         fun fail(message: String) {
@@ -162,7 +163,8 @@ class TrackingManager(
                 imported = run.imported,
                 pushed = run.pushed,
                 failed = run.failed,
-                error = run.error
+                error = run.error,
+                unassigned = run.unassigned
             )
         }
         for (report in reports) store.saveServiceReport(profile, report)
@@ -256,7 +258,10 @@ class TrackingManager(
         bindings: MutableList<TrackingBinding>
     ) {
         val known = bindings.map { Triple(it.titleKey, it.service, it.bucket) }.toMutableSet()
+        val manualTitles = bindings.filter { it.service == service && it.manual }
+            .map { it.titleKey }.toSet()
         for (local in titles) {
+            if (local.titleKey in manualTitles) continue
             val targets = mutableListOf<TrackingTarget>()
             for (entry in local.progress) {
                 resolver.target(local.resolved, service, entry.season, entry.number)?.let { targets += it }
@@ -282,7 +287,11 @@ class TrackingManager(
                     manual = false,
                     numbering = numberingFor(local.kind, target.key, item),
                     title = local.titleText,
-                    updatedAt = now()
+                    updatedAt = now(),
+                    kind = local.kind,
+                    source = local.source,
+                    remoteKind = item.kind,
+                    remoteIds = item.ids
                 )
                 store.putBinding(binding)
                 bindings += binding
@@ -308,7 +317,11 @@ class TrackingManager(
                             manual = false,
                             numbering = numberingFor(local.kind, null, item),
                             title = local.titleText,
-                            updatedAt = now()
+                            updatedAt = now(),
+                            kind = local.kind,
+                            source = local.source,
+                            remoteKind = item.kind,
+                            remoteIds = item.ids
                         )
                         store.putBinding(binding)
                         bindings += binding
@@ -344,14 +357,15 @@ class TrackingManager(
                         kindCompatible(local.kind, it.kind, service) &&
                         idsMatch(local.resolved.ids, it.ids)
                 }
-                ?: continue
-            boundItems += remote.remoteId to remote.bucket
-            val mapping = mapLocalEntries(local, service, binding.bucket)
-            val localState = localState(mapping)
-            val fullRemote = remoteState(remote)
+            if (remote == null && !binding.manual) continue
+            if (remote != null) boundItems += remote.remoteId to remote.bucket
+            val mapping = mapLocalEntries(local, service, binding)
+            val localState = localState(profile, mapping, service, storedResume = true)
+            val fullRemote = if (remote != null) remoteState(remote) else TrackingState()
             val known = mapping.keys
             val unknown = (fullRemote.watched + fullRemote.resume.keys).filter { it !in known }.toSet()
             counts.unassigned += unknown.size
+            run.unassigned += unknown.size
             val filteredRemote = fullRemote.copy(
                 watched = fullRemote.watched.filter { it in known }.toSet(),
                 resume = fullRemote.resume.filterKeys { it in known }
@@ -373,10 +387,11 @@ class TrackingManager(
                             val updated = entry.copy(
                                 positionMs = maxOf(duration, 1L),
                                 durationMs = duration,
-                                updatedAt = remote.watchedAt[action.key]?.takeIf { it > 0 } ?: now()
+                                updatedAt = remote?.watchedAt?.get(action.key)?.takeIf { it > 0 } ?: now()
                             )
                             toSave += updated
                             toRemove -= entry.key
+                            store.consumeResume(profile, entry.url)
                         } else {
                             toRemove += entry.key
                             toSave.removeAll { it.key == entry.key }
@@ -387,12 +402,15 @@ class TrackingManager(
                     val entry = mapping[action.key]
                     if (entry != null) {
                         if (action.resumePercent != null) {
-                            val percent = action.resumePercent.coerceIn(1, 93)
-                            store.saveResume(profile, entry.url, service, percent, now())
-                            applied = true
+                            if (!entry.finished) {
+                                val percent = action.resumePercent.coerceIn(1, 93)
+                                store.saveResume(profile, entry.url, service, percent, now())
+                                applied = true
+                            }
                         } else if (action.clearResume && !entry.finished) {
                             toRemove += entry.key
                             toSave.removeAll { it.key == entry.key }
+                            store.consumeResume(profile, entry.url)
                             applied = true
                         }
                     }
@@ -404,7 +422,8 @@ class TrackingManager(
             if (toSave.isNotEmpty()) libraryPort.saveRemote(profile, toSave)
             if (toRemove.isNotEmpty()) libraryPort.removeRemote(profile, toRemove)
 
-            store.saveBaseline(profile, binding.titleKey, service, binding.bucket, merged.nextBase)
+            val nextBase = baselineWithDeferred(merged.nextBase, base, merged.push)
+            store.saveBaseline(profile, binding.titleKey, service, binding.bucket, nextBase)
             for (conflict in merged.conflicts) saveConflictIfNew(profile, conflict)
 
             val pending = store.pending(profile, service).map { it.intent }.toMutableList()
@@ -423,6 +442,7 @@ class TrackingManager(
             if (key in boundItems || !unboundSeen.add(key)) continue
             if (!sourceHandlesKind(item.kind, service, sourceScopes)) continue
             counts.unassigned++
+            run.unassigned++
         }
     }
 
@@ -455,10 +475,11 @@ class TrackingManager(
                         kindCompatible(local.kind, it.kind, service) &&
                         idsMatch(local.resolved.ids, it.ids)
                 }
-                ?: continue
-            val mapping = mapLocalEntries(local, service, binding.bucket)
-            val localState = localState(mapping).forCapabilities(caps)
-            val targetState = remoteState(remote).forCapabilities(caps)
+            if (remote == null && !binding.manual) continue
+            val mapping = mapLocalEntries(local, service, binding)
+            val localState = localState(profile, mapping, service, storedResume = false).forCapabilities(caps)
+            val targetState = (if (remote != null) remoteState(remote) else TrackingState())
+                .forCapabilities(caps)
             val base = store.baseline(profile, binding.titleKey, service, binding.bucket)
                 .forCapabilities(caps)
             val merged = TrackingMerge.mergeTarget(
@@ -553,7 +574,9 @@ class TrackingManager(
                 run.fail("Zuordnung fehlt")
                 continue
             }
-            val target = resolver.target(title, service, intent.season, intent.number)
+            val target = deliveredTarget(
+                profile, title, service, intent.season, intent.number, run.snapshot
+            )
             if (target == null) {
                 store.updateOutbox(row.id, OutboxState.NEEDS_BINDING, row.nextAttemptAt, "Zuordnung fehlt")
                 run.fail("Zuordnung fehlt")
@@ -789,6 +812,8 @@ class TrackingManager(
         bucket: String
     ): Set<MediaKey> {
         val result = linkedSetOf<MediaKey>()
+        val bindings = store.bindings(profile)
+        val snapshot = store.remote(profile, TrackingService.MAL)
         for (entry in libraryPort.progress(profile)) {
             if (!entry.finished) continue
             val source = runCatching { SourceId.valueOf(entry.source) }.getOrNull() ?: continue
@@ -799,7 +824,9 @@ class TrackingManager(
             } else {
                 resolver.resolveTitle(profile, kind, titleKey, entry.showTitle.ifBlank { entry.title }, source) ?: continue
             }
-            val target = resolver.target(localTitle, TrackingService.MAL, entry.season, entry.number) ?: continue
+            val target = deliveredTarget(
+                profile, localTitle, TrackingService.MAL, entry.season, entry.number, snapshot, bindings
+            ) ?: continue
             if (target.ref.bucket == bucket) result += target.key
         }
         return result
@@ -881,6 +908,7 @@ class TrackingManager(
                 }
                 MergeField.RESUME.name -> {
                     val percent = conflict.localValue.trim().toIntOrNull()
+                        ?: if (conflict.localValue.isBlank()) 0 else null
                     if (percent == null) null else TrackingIntent.Playback(
                         title.titleKey, context.kind, title.title, context.source,
                         context.season, context.number, context.episodeKey, newId(), now(),
@@ -939,13 +967,17 @@ class TrackingManager(
     )
 
     private suspend fun conflictContext(profile: String, conflict: TrackingConflict): ConflictContext? {
+        val bindings = store.bindings(profile)
+        val snapshot = store.remote(profile, conflict.service)
         for (entry in libraryPort.progress(profile)) {
             val source = runCatching { SourceId.valueOf(entry.source) }.getOrNull() ?: continue
             val kind = runCatching { Kind.valueOf(entry.kind) }.getOrNull() ?: continue
             val key = runCatching { Sources.byId(source).titleUrl(entry.url) }.getOrNull() ?: continue
             if (key != conflict.titleKey) continue
             val title = resolver.resolveTitle(profile, kind, key, entry.showTitle.ifBlank { entry.title }, source) ?: continue
-            val target = resolver.target(title, conflict.service, entry.season, entry.number) ?: continue
+            val target = deliveredTarget(
+                profile, title, conflict.service, entry.season, entry.number, snapshot, bindings
+            ) ?: continue
             if (target.ref.bucket != conflict.bucket) continue
             if (conflict.mediaKey != null && target.key != conflict.mediaKey) continue
             return ConflictContext(title, kind, source, entry.season, entry.number, entry.url, entry)
@@ -958,12 +990,33 @@ class TrackingManager(
             val title = resolver.resolveTitle(profile, kind, key, watch.title, source) ?: continue
             val season = if (kind == Kind.MOVIE) 0 else 1
             val number = if (kind == Kind.MOVIE) 0 else 1
-            val target = resolver.target(title, conflict.service, season, number) ?: continue
+            val target = deliveredTarget(
+                profile, title, conflict.service, season, number, snapshot, bindings
+            ) ?: continue
             if (target.ref.bucket != conflict.bucket) continue
             if (conflict.mediaKey != null && target.key != conflict.mediaKey) continue
             return ConflictContext(title, kind, source, season, number, watch.url, null)
         }
-        return null
+        val binding = bindings.firstOrNull {
+            it.service == conflict.service && it.titleKey == conflict.titleKey &&
+                it.bucket == conflict.bucket
+        } ?: return null
+        val kind = binding.kind ?: return null
+        val source = binding.source ?: return null
+        val title = resolver.resolveTitle(profile, kind, binding.titleKey, binding.title, source)
+            ?: return null
+        val mediaKey = conflict.mediaKey
+        val season = when {
+            kind == Kind.MOVIE -> 0
+            mediaKey?.season != null -> mediaKey.season
+            else -> 1
+        }
+        val number = when {
+            kind == Kind.MOVIE -> 0
+            mediaKey?.number != null -> mediaKey.number
+            else -> 1
+        }
+        return ConflictContext(title, kind, source, season, number, binding.titleKey, null)
     }
 
     private suspend fun applyRemoteConflict(
@@ -1025,7 +1078,9 @@ class TrackingManager(
         if (bindings.isEmpty()) return 0
         var changed = 0
         for (episode in episodes) {
-            val target = resolver.target(resolvedTitle, service, episode.season, episode.number) ?: continue
+            val target = deliveredTarget(
+                profile, resolvedTitle, service, episode.season, episode.number, snapshot, bindings
+            ) ?: continue
             val binding = bindings.firstOrNull { it.bucket == target.ref.bucket } ?: continue
             val item = snapshot.items.firstOrNull {
                 it.remoteId == binding.remoteId && it.bucket == binding.bucket
@@ -1084,15 +1139,7 @@ class TrackingManager(
         val provider = providers[service] ?: return emptyList()
         if (kind !in provider.capabilities.kinds) return emptyList()
         val serviceAuth = auth.auth(profile, service) ?: return emptyList()
-        return try {
-            provider.search(serviceAuth, query, kind).filter {
-                it.remoteId.isNotBlank() && it.bucket.isNotBlank() && hasAnyId(it.ids)
-            }
-        } catch (c: CancellationException) {
-            throw c
-        } catch (_: Throwable) {
-            emptyList()
-        }
+        return provider.search(serviceAuth, query, kind).filter(::bindable)
     }
 
     suspend fun bindManually(
@@ -1111,7 +1158,7 @@ class TrackingManager(
         if (service !in plan.targets(scope)) return false
         val provider = providers[service] ?: return false
         if (trackKindOf(kind) !in provider.capabilities.kinds) return false
-        if (remote.remoteId.isBlank() || remote.bucket.isBlank() || !hasAnyId(remote.ids)) return false
+        if (!bindable(remote)) return false
         val resolved = resolver.resolveTitle(profile, kind, titleKey, title, source) ?: return false
         val numbering = if (kind == Kind.ANIME && (
                 remote.bucket.startsWith("mal:") ||
@@ -1119,6 +1166,12 @@ class TrackingManager(
                     remote.resume.any { it.key.season == null }
                 )
         ) "ANIME_ABSOLUTE" else "STANDARD"
+        val previous = store.bindings(profile).filter {
+            it.titleKey == resolved.titleKey && it.service == service
+        }
+        for (old in previous) {
+            store.deleteBinding(profile, resolved.titleKey, service, old.bucket)
+        }
         store.putBinding(
             TrackingBinding(
                 profile = profile,
@@ -1129,7 +1182,11 @@ class TrackingManager(
                 manual = true,
                 numbering = numbering,
                 title = remote.title.ifBlank { resolved.title },
-                updatedAt = now()
+                updatedAt = now(),
+                kind = kind,
+                source = source,
+                remoteKind = remote.kind,
+                remoteIds = remote.ids
             )
         )
         return true
@@ -1144,16 +1201,68 @@ class TrackingManager(
     private suspend fun mapLocalEntries(
         local: LocalTitle,
         service: TrackingService,
-        bucket: String
+        binding: TrackingBinding
     ): Map<MediaKey, ProgressEntry> {
         val result = LinkedHashMap<MediaKey, ProgressEntry>()
         for (entry in local.progress) {
-            val target = resolver.target(local.resolved, service, entry.season, entry.number) ?: continue
-            if (target.ref.bucket != bucket) continue
-            val old = result[target.key]
-            if (old == null || entry.updatedAt >= old.updatedAt) result[target.key] = entry
+            val computed = resolver.target(local.resolved, service, entry.season, entry.number)
+            val key = when {
+                computed != null && (computed.ref.bucket == binding.bucket || binding.manual) -> computed.key
+                binding.manual -> manualKey(local.kind, entry.season, entry.number, binding)
+                else -> null
+            } ?: continue
+            val old = result[key]
+            if (old == null || entry.updatedAt >= old.updatedAt) result[key] = entry
         }
         return result
+    }
+
+    private suspend fun deliveredTarget(
+        profile: String,
+        title: TrackingTitle,
+        service: TrackingService,
+        season: Int,
+        number: Int,
+        snapshot: RemoteSnapshot?,
+        bindings: List<TrackingBinding>? = null
+    ): TrackingTarget? {
+        val computed = resolver.target(title, service, season, number)
+        val all = bindings ?: store.bindings(profile)
+        val forTitle = all.filter { it.service == service && it.titleKey == title.titleKey }
+        if (forTitle.isEmpty()) return computed
+        val candidates = forTitle.filter { it.manual }.ifEmpty { forTitle }
+        val binding = candidates.firstOrNull { it.bucket == computed?.ref?.bucket }
+            ?: candidates.singleOrNull()?.takeIf { computed == null || it.manual }
+            ?: return computed
+        val item = snapshot?.items?.firstOrNull {
+            it.remoteId == binding.remoteId && it.bucket == binding.bucket
+        } ?: snapshot?.items?.firstOrNull {
+            it.bucket == binding.bucket && computed != null && idsMatch(computed.ref.ids, it.ids)
+        }
+        val key = computed?.key
+            ?: manualKey(title.kind, season, number, binding)
+            ?: return computed?.takeIf { it.ref.bucket == binding.bucket }
+        val kind = item?.kind ?: binding.remoteKind ?: computed?.ref?.kind
+        val ids = item?.ids ?: binding.remoteIds ?: computed?.ref?.ids
+        if (kind == null || ids == null) {
+            return computed?.takeIf { it.ref.bucket == binding.bucket }
+        }
+        val text = item?.title?.ifBlank { binding.title }?.ifBlank { title.title } ?: title.title
+        val ref = RemoteRef(kind, ids, binding.bucket, text, item?.year ?: title.year)
+        return TrackingTarget(service, ref, key)
+    }
+
+    private fun manualKey(
+        kind: Kind,
+        season: Int,
+        number: Int,
+        binding: TrackingBinding
+    ): MediaKey? = when {
+        kind == Kind.MOVIE -> MediaKey.MOVIE
+        kind == Kind.SERIES && season > 0 && number > 0 -> MediaKey(season, number)
+        kind == Kind.ANIME && number <= 0 ->
+            if (binding.bucket.startsWith("mal:")) MediaKey(null, 1) else MediaKey.MOVIE
+        else -> null
     }
 
     private fun TrackingState.forCapabilities(caps: TrackerCapabilities): TrackingState =
@@ -1170,17 +1279,31 @@ class TrackingManager(
             TrackKind.ANIME -> MediaScope.ANIME in scopes
         }
 
-    private fun localState(mapping: Map<MediaKey, ProgressEntry>): TrackingState {
+    private suspend fun localState(
+        profile: String,
+        mapping: Map<MediaKey, ProgressEntry>,
+        service: TrackingService,
+        storedResume: Boolean
+    ): TrackingState {
         val watched = linkedSetOf<MediaKey>()
         val resume = linkedMapOf<MediaKey, Int>()
         for ((key, entry) in mapping) {
             if (entry.finished) {
                 watched += key
-            } else if (entry.durationMs > 0 && entry.positionMs >= LibraryLogic.MIN_PROGRESS_MS) {
-                val percent = ((entry.positionMs.toDouble() / entry.durationMs) * 100.0)
-                    .roundToInt().coerceIn(0, 100)
-                if (percent in 1..93) resume[key] = percent
+                if (storedResume) store.consumeResume(profile, entry.url)
+                continue
             }
+            var percent: Int? = null
+            if (entry.durationMs > 0 && entry.positionMs >= LibraryLogic.MIN_PROGRESS_MS) {
+                val value = ((entry.positionMs.toDouble() / entry.durationMs) * 100.0)
+                    .roundToInt().coerceIn(0, 100)
+                if (value in 1..93) percent = value
+            }
+            if (percent == null && storedResume) {
+                percent = store.remoteResumePercent(profile, entry.url, service)
+                    ?.takeIf { it in 1..93 }
+            }
+            if (percent != null) resume[key] = percent
         }
         return TrackingState(watched, resume, WatchStatus.UNKNOWN)
     }
@@ -1241,12 +1364,20 @@ class TrackingManager(
         local: LocalTitle,
         entry: ProgressEntry?,
         binding: TrackingBinding,
-        remote: RemoteItem,
+        remote: RemoteItem?,
         service: TrackingService
     ): RemoteRef? {
-        val item = remote.takeIf { it.bucket == binding.bucket }
+        val item = remote?.takeIf { it.bucket == binding.bucket }
         if (item != null) {
             return RemoteRef(item.kind, item.ids, binding.bucket, item.title.ifBlank { local.titleText }, item.year)
+        }
+        val remoteKind = binding.remoteKind
+        val remoteIds = binding.remoteIds
+        if (remoteKind != null && remoteIds != null) {
+            return RemoteRef(
+                remoteKind, remoteIds, binding.bucket,
+                binding.title.ifBlank { local.titleText }, local.resolved.year
+            )
         }
         if (entry == null) return null
         return resolver.target(local.resolved, service, entry.season, entry.number)?.ref
@@ -1346,9 +1477,12 @@ class TrackingManager(
         return shared
     }
 
+    private fun bindable(remote: RemoteItem): Boolean =
+        remote.remoteId.isNotBlank() && remote.bucket.isNotBlank() && hasAnyId(remote.ids)
+
     private fun hasAnyId(ids: TrackingIds): Boolean =
-        ids.imdb != null || ids.tmdb != null || ids.tvdb != null ||
-            ids.mal != null || ids.kitsu != null || ids.mdblist != null
+        !ids.imdb.isNullOrBlank() || ids.tmdb != null || ids.tvdb != null ||
+            ids.mal != null || ids.kitsu != null || !ids.mdblist.isNullOrBlank()
 
     private fun trackKindOf(kind: Kind): TrackKind = when (kind) {
         Kind.MOVIE -> TrackKind.MOVIE

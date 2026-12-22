@@ -40,19 +40,22 @@ interface TrackingDao {
     @Query("SELECT * FROM tracking_resumes WHERE profile = :profile AND episodeKey = :episodeKey AND consumed = 0 ORDER BY updatedAt DESC LIMIT 1")
     suspend fun resume(profile: String, episodeKey: String): TrackingResumeEntity?
 
+    @Query("SELECT * FROM tracking_resumes WHERE profile = :profile AND episodeKey = :episodeKey AND service = :service AND consumed = 0 LIMIT 1")
+    suspend fun resumeForService(profile: String, episodeKey: String, service: String): TrackingResumeEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putResume(entity: TrackingResumeEntity)
 
     @Query("UPDATE tracking_resumes SET consumed = 1 WHERE profile = :profile AND episodeKey = :episodeKey")
     suspend fun consumeResume(profile: String, episodeKey: String)
 
-    @Query("SELECT * FROM tracking_outbox WHERE profile = :profile AND service = :service AND state = 'PENDING' ORDER BY id ASC")
+    @Query("SELECT * FROM tracking_outbox WHERE profile = :profile AND service = :service AND state IN ('PENDING', 'NEEDS_BINDING') ORDER BY id ASC")
     suspend fun pending(profile: String, service: String): List<TrackingOutboxEntity>
 
-    @Query("SELECT COUNT(*) FROM tracking_outbox WHERE profile = :profile AND state = 'PENDING'")
+    @Query("SELECT COUNT(*) FROM tracking_outbox WHERE profile = :profile AND state IN ('PENDING', 'NEEDS_BINDING')")
     fun pendingCount(profile: String): Flow<Int>
 
-    @Query("SELECT * FROM tracking_outbox WHERE profile = :profile AND service = :service AND coalesceKey = :coalesceKey AND state = 'PENDING' ORDER BY id DESC LIMIT 1")
+    @Query("SELECT * FROM tracking_outbox WHERE profile = :profile AND service = :service AND coalesceKey = :coalesceKey AND state IN ('PENDING', 'NEEDS_BINDING') ORDER BY id DESC LIMIT 1")
     suspend fun lastPendingPlayback(profile: String, service: String, coalesceKey: String): TrackingOutboxEntity?
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -61,7 +64,7 @@ interface TrackingDao {
     @Query("UPDATE tracking_outbox SET intentKey = :intentKey, payload = :payload, updatedAt = :updatedAt WHERE id = :id")
     suspend fun updatePlayback(id: Long, intentKey: String, payload: String, updatedAt: Long): Int
 
-    @Query("DELETE FROM tracking_outbox WHERE profile = :profile AND service = :service AND intentKey = :intentKey AND state = 'PENDING' AND id != :keepId")
+    @Query("DELETE FROM tracking_outbox WHERE profile = :profile AND service = :service AND intentKey = :intentKey AND state IN ('PENDING', 'NEEDS_BINDING') AND id != :keepId")
     suspend fun deletePendingIntentKey(profile: String, service: String, intentKey: String, keepId: Long)
 
     @Query("DELETE FROM tracking_outbox WHERE profile = :profile AND service = :service AND intentKey = :intentKey AND state != 'PENDING'")

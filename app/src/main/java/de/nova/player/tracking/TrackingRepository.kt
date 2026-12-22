@@ -219,14 +219,7 @@ object TrackingCodec {
 
     private fun decodeRemoteItem(obj: JsonObject): RemoteItem? {
         val idsObj = obj.obj("ids") ?: JsonObject(emptyMap())
-        val ids = TrackingIds(
-            imdb = idsObj.text("imdb"),
-            tmdb = idsObj.int("tmdb"),
-            tvdb = idsObj.int("tvdb"),
-            mal = idsObj.int("mal"),
-            kitsu = idsObj.int("kitsu"),
-            mdblist = idsObj.text("mdblist")
-        )
+        val ids = decodeIdsObject(idsObj)
         val watched = obj.arr("watched").orEmpty().mapNotNull { element ->
             val wire = (element as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
             runCatching { MediaKey.parse(wire) }.getOrNull()
@@ -262,6 +255,31 @@ object TrackingCodec {
         )
     }
 
+    fun encodeIdsString(ids: TrackingIds): String = buildJsonObject {
+        putNullable("imdb", ids.imdb)
+        putNullable("tmdb", ids.tmdb)
+        putNullable("tvdb", ids.tvdb)
+        putNullable("mal", ids.mal)
+        putNullable("kitsu", ids.kitsu)
+        putNullable("mdblist", ids.mdblist)
+    }.toString()
+
+    fun decodeIdsString(raw: String): TrackingIds? {
+        if (raw.isBlank()) return null
+        return runCatching {
+            decodeIdsObject(trackingJson.parseToJsonElement(raw).jsonObject)
+        }.getOrNull()
+    }
+
+    private fun decodeIdsObject(idsObj: JsonObject): TrackingIds = TrackingIds(
+        imdb = idsObj.text("imdb"),
+        tmdb = idsObj.int("tmdb"),
+        tvdb = idsObj.int("tvdb"),
+        mal = idsObj.int("mal"),
+        kitsu = idsObj.int("kitsu"),
+        mdblist = idsObj.text("mdblist")
+    )
+
     fun encodeReport(report: ServiceReport): String = buildJsonObject {
         put("service", report.service)
         put("at", report.at)
@@ -269,6 +287,7 @@ object TrackingCodec {
         put("imported", report.imported)
         put("pushed", report.pushed)
         put("failed", report.failed)
+        put("unassigned", report.unassigned)
         putNullable("error", report.error)
     }.toString()
 
@@ -283,7 +302,8 @@ object TrackingCodec {
                 imported = obj.int("imported") ?: 0,
                 pushed = obj.int("pushed") ?: 0,
                 failed = obj.int("failed") ?: 0,
-                error = obj.text("error")
+                error = obj.text("error"),
+                unassigned = obj.int("unassigned") ?: 0
             )
         }.getOrNull()
     }
@@ -300,6 +320,8 @@ interface TrackingStore {
     suspend fun saveBaseline(profile: String, titleKey: String, service: TrackingService, bucket: String, state: TrackingState)
     suspend fun saveResume(profile: String, episodeKey: String, service: TrackingService, percent: Int, at: Long)
     suspend fun resumePercent(profile: String, episodeKey: String): Int?
+    suspend fun remoteResumePercent(profile: String, episodeKey: String, service: TrackingService): Int? =
+        resumePercent(profile, episodeKey)
     suspend fun consumeResume(profile: String, episodeKey: String)
     suspend fun enqueue(profile: String, plan: TrackingPlan, intent: TrackingIntent): Boolean
     suspend fun pending(profile: String, service: TrackingService): List<TrackingOutboxRow>
@@ -335,7 +357,11 @@ class TrackingRepository(private val db: NovaDatabase) : TrackingStore {
                 manual = binding.manual,
                 numbering = binding.numbering,
                 title = binding.title,
-                updatedAt = binding.updatedAt
+                updatedAt = binding.updatedAt,
+                kind = binding.kind?.name.orEmpty(),
+                source = binding.source?.name.orEmpty(),
+                remoteKind = binding.remoteKind?.name.orEmpty(),
+                remoteIds = binding.remoteIds?.let(TrackingCodec::encodeIdsString).orEmpty()
             )
         )
     }
@@ -409,6 +435,12 @@ class TrackingRepository(private val db: NovaDatabase) : TrackingStore {
 
     override suspend fun resumePercent(profile: String, episodeKey: String): Int? =
         dao.resume(profile, episodeKey)?.percent
+
+    override suspend fun remoteResumePercent(
+        profile: String,
+        episodeKey: String,
+        service: TrackingService
+    ): Int? = dao.resumeForService(profile, episodeKey, service.name)?.percent
 
     override suspend fun consumeResume(profile: String, episodeKey: String) {
         dao.consumeResume(profile, episodeKey)
@@ -568,7 +600,21 @@ class TrackingRepository(private val db: NovaDatabase) : TrackingStore {
 
 private fun TrackingBindingEntity.toDomain(): TrackingBinding? {
     val svc = TrackingService.entries.firstOrNull { it.name == service } ?: return null
-    return TrackingBinding(profile, titleKey, svc, bucket, remoteId, manual, numbering, title, updatedAt)
+    return TrackingBinding(
+        profile = profile,
+        titleKey = titleKey,
+        service = svc,
+        bucket = bucket,
+        remoteId = remoteId,
+        manual = manual,
+        numbering = numbering,
+        title = title,
+        updatedAt = updatedAt,
+        kind = Kind.entries.firstOrNull { it.name == kind },
+        source = SourceId.entries.firstOrNull { it.name == source },
+        remoteKind = TrackKind.entries.firstOrNull { it.name == remoteKind },
+        remoteIds = TrackingCodec.decodeIdsString(remoteIds)
+    )
 }
 
 private fun TrackingConflictEntity.toDomain(): TrackingConflict? {
