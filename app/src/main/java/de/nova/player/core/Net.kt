@@ -22,6 +22,10 @@ import java.net.CookieManager
 import java.net.CookiePolicy
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -134,7 +138,8 @@ object Net {
                         val target = if (finalHost != request.url.host) "$label → $finalHost" else label
                         if (!resp.isSuccessful) {
                             trace("$target: HTTP ${resp.code} nach ${elapsedMs()} ms")
-                            if (cont.isActive) cont.resumeWithException(HttpError(resp.code, request.url.toString()))
+                            val retryAfter = parseRetryAfter(resp.header("Retry-After"))
+                            if (cont.isActive) cont.resumeWithException(HttpError(resp.code, request.url.toString(), retryAfter))
                             return
                         }
                         val body = resp.body?.string().orEmpty()
@@ -367,6 +372,38 @@ object Net {
     }
 
     fun unescapeHtml(s: String): String = Jsoup.parse(s).text().ifBlank { s }
+
+    private fun parseRetryAfter(raw: String?): Long? {
+        val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        value.toLongOrNull()?.let { return it.coerceAtLeast(0L) }
+        val date = parseHttpDate(value) ?: return null
+        val waitMs = date.time - System.currentTimeMillis()
+        return if (waitMs <= 0L) 0L else (waitMs + 999L) / 1000L
+    }
+
+    private fun parseHttpDate(raw: String): Date? {
+        val patterns = listOf(
+            "EEE, dd MMM yyyy HH:mm:ss zzz",
+            "EEE, dd MMM yyyy HH:mm:ss 'GMT'",
+            "EEEE, dd-MMM-yy HH:mm:ss zzz",
+            "EEE MMM d HH:mm:ss yyyy"
+        )
+        for (pattern in patterns) {
+            try {
+                val format = SimpleDateFormat(pattern, Locale.US)
+                format.timeZone = TimeZone.getTimeZone("GMT")
+                format.isLenient = false
+                return format.parse(raw)
+            } catch (_: Exception) {
+                // Try the next HTTP-date form.
+            }
+        }
+        return null
+    }
 }
 
-class HttpError(val code: Int, val url: String) : Exception("Die Seite antwortet mit Fehler $code.")
+class HttpError(
+    val code: Int,
+    val url: String,
+    val retryAfterSeconds: Long? = null
+) : Exception("Die Seite antwortet mit Fehler $code.")

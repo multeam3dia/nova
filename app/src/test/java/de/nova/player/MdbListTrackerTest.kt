@@ -1,0 +1,115 @@
+package de.nova.player
+
+import de.nova.player.core.HttpError
+import de.nova.player.core.Net
+import de.nova.player.tracking.MediaKey
+import de.nova.player.tracking.MdbListTracker
+import de.nova.player.tracking.PlaybackSignal
+import de.nova.player.tracking.PushCommand
+import de.nova.player.tracking.PushStatus
+import de.nova.player.tracking.RemoteRef
+import de.nova.player.tracking.TrackKind
+import de.nova.player.tracking.TrackerAuth
+import de.nova.player.tracking.TrackingIds
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MdbListTrackerTest {
+    private val auth = TrackerAuth.MdbListKey("own-key")
+
+    @After fun resetNet() {
+        Net.apiTransport = null
+        Net.jsonTransport = null
+    }
+
+    @Test fun pullFollowsCursorAndDoesNotInventEpisodesFromShowSummary() = runBlocking {
+        val urls = mutableListOf<String>()
+        Net.apiTransport = { url, _, _ ->
+            urls += url
+            if (url.contains("/sync/watched") && !url.contains("cursor=")) {
+                """{"movies":[{"watched_at":"2026-01-01T00:00:00Z","movie":{"title":"Film","ids":{"imdb":"tt1","tmdb":1}}}],
+                   "shows":[{"show":{"title":"Serie","ids":{"tmdb":2}},"watched_episodes":1}],
+                   "episodes":[{"watched_at":"2026-01-02T00:00:00Z","episode":{"season":1,"number":2,"show":{"title":"Serie","ids":{"tvdb":22}}}}],
+                   "pagination":{"next_cursor":"c2"}}"""
+            } else if (url.contains("cursor=c2")) {
+                """{"movies":[],"episodes":[],"shows":[],"pagination":{}}"""
+            } else if (url.contains("/sync/playback")) {
+                """[{"movie":{"title":"Film","ids":{"imdb":"tt1","tmdb":1}},"progress":42.6,"paused_at":"2026-01-03T00:00:00Z"}]"""
+            } else error("unerwartet: $url")
+        }
+        val snapshot = MdbListTracker("1.0", now = { 10L }).pull(auth)
+        assertEquals(2, urls.count { it.contains("/sync/watched") })
+        assertTrue(urls.first { it.contains("/sync/watched") }.contains("limit=1000"))
+        assertTrue(urls.first { it.contains("/sync/watched") }.contains("apikey=own-key"))
+        assertEquals(setOf(MediaKey.MOVIE), snapshot.items.first { it.ids.imdb == "tt1" }.watched)
+        val series = snapshot.items.first { it.ids.tvdb == 22 }
+        assertEquals(setOf(MediaKey(1, 2)), series.watched)
+        assertEquals(43, snapshot.items.first { it.ids.imdb == "tt1" }.resume.single().percent)
+    }
+
+    @Test fun bearerUsesHeaderAndSearchFindsItems() = runBlocking {
+        Net.apiTransport = { url, headers, _ ->
+            assertEquals("Bearer oauth", headers["Authorization"])
+            assertFalse(url.contains("apikey="))
+            """{"search":[{"title":"Anime","type":"show","ids":{"tvdb":5,"tmdb":6,"kitsu":7}}]}"""
+        }
+        val items = MdbListTracker("1.0").search(TrackerAuth.Bearer("oauth"), "Anime", TrackKind.SHOW)
+        assertEquals(5, items.single().ids.tvdb)
+        assertEquals(7, items.single().ids.kitsu)
+    }
+
+    @Test fun pushWatchedBatchesAndScrobbleUsesV2NestedEpisode() = runBlocking {
+        val posts = mutableListOf<Pair<String, String>>()
+        Net.jsonTransport = { url, _, body ->
+            posts += url to body
+            if (url.contains("/v2/scrobble/")) """{"action":"start"}""" else "{}"
+        }
+        val ref = RemoteRef(TrackKind.SHOW, TrackingIds(tvdb = 22, mal = 99), "title", "Serie", 2020)
+        val tracker = MdbListTracker("1.0")
+        val outcomes = tracker.push(auth, listOf(
+            PushCommand.Watched(ref, MediaKey(1, 1), 10L),
+            PushCommand.Watched(ref, MediaKey(1, 2), 11L),
+            PushCommand.Playback(ref, MediaKey(1, 3), PlaybackSignal.PAUSE, 45, false)
+        ))
+        assertTrue(outcomes.take(2).all { it.status == PushStatus.OK })
+        assertEquals(2, posts.size)
+        assertTrue(posts.all { it.first.contains("apikey=own-key") })
+        val watched = posts.first { it.first.substringBefore("?").endsWith("/sync/watched") }.second
+        assertTrue(watched.contains("\"seasons\""))
+        assertTrue(watched.contains("\"number\":2"))
+        assertFalse(watched.contains("99"))
+        val scrobble = posts.first { it.first.substringBefore("?").endsWith("/v2/scrobble/pause") }.second
+        assertTrue(scrobble.contains("\"app_name\":\"Nova\""))
+        assertTrue(scrobble.contains("\"app_version\":\"1.0\""))
+        assertTrue(scrobble.contains("\"season\":{\"number\":1,\"episode\":{\"number\":3}}"))
+    }
+
+    @Test fun duplicate409IsSuccessAnd429KeepsRetryAfter() = runBlocking {
+        var code = 409
+        Net.jsonTransport = { _, _, _ ->
+            if (code == 409) throw HttpError(409, "https://api.mdblist.com/sync/watched")
+            throw HttpError(429, "https://api.mdblist.com/sync/watched", 17L)
+        }
+        val ref = RemoteRef(TrackKind.MOVIE, TrackingIds(imdb = "tt1"), "title", "Film", 2020)
+        val tracker = MdbListTracker("1.0")
+        val ok = tracker.push(auth, listOf(PushCommand.Watched(ref, MediaKey.MOVIE, 10L))).single()
+        assertEquals(PushStatus.OK, ok.status)
+        code = 429
+        val limited = tracker.push(auth, listOf(PushCommand.Watched(ref, MediaKey.MOVIE, 10L))).single()
+        assertEquals(PushStatus.RATE_LIMIT, limited.status)
+        assertEquals(17_000L, limited.retryAfterMs)
+    }
+
+    @Test fun duplicate409FailsForPauseButSucceedsForWatched() = runBlocking {
+        Net.jsonTransport = { url, _, _ -> throw HttpError(409, url) }
+        val ref = RemoteRef(TrackKind.MOVIE, TrackingIds(imdb = "tt1"), "title", "Film", 2020)
+        val tracker = MdbListTracker("1.0")
+        assertEquals(PushStatus.OK, tracker.push(auth, listOf(PushCommand.Watched(ref, MediaKey.MOVIE, 10L))).single().status)
+        val pause = tracker.push(auth, listOf(PushCommand.Playback(ref, MediaKey.MOVIE, PlaybackSignal.PAUSE, 40, false))).single()
+        assertEquals(PushStatus.INVALID, pause.status)
+    }
+}
