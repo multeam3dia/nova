@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import de.nova.player.NovaApp
 import de.nova.player.core.Details
 import de.nova.player.core.Episode
 import de.nova.player.core.Errors
@@ -88,8 +89,14 @@ import de.nova.player.data.WatchLogic
 import de.nova.player.metadata.MetadataStore
 import de.nova.player.source.SeriesAnimeFilter
 import de.nova.player.source.Sources
+import de.nova.player.tracking.TrackingBinding
+import de.nova.player.tracking.TrackingDetailLogic
+import de.nova.player.tracking.TrackingPlan
+import de.nova.player.tracking.TrackingSelection
+import de.nova.player.tracking.TrackingService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 /** Download dialog state for one episode of the current season. */
@@ -168,6 +175,25 @@ fun DetailScreen(
     val isTv = LocalIsTv.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val app = context.applicationContext as NovaApp
+    val profile = settings.profile
+    val trackingPlan = if (settings.trackingEnabled) {
+        TrackingSelection.plan(settings.trackingConfig())
+    } else TrackingPlan()
+    val trackingServices = if (settings.trackingEnabled && trackingPlan.active) {
+        TrackingDetailLogic.services(trackingPlan, kind)
+    } else emptySet()
+    val bindings by remember(settings.trackingEnabled, profile) {
+        if (settings.trackingEnabled) app.tracking.bindingFlow(profile)
+        else flowOf(emptyList<TrackingBinding>())
+    }.collectAsState(initial = emptyList())
+    var trackingVersion by remember { mutableStateOf(0) }
+    var appliedTrackingVersion by remember(activeUrl, episodes) { mutableStateOf<Int?>(null) }
+    var trackingDialogService by remember { mutableStateOf<TrackingService?>(null) }
+    LaunchedEffect(activeUrl) { trackingDialogService = null }
+    LaunchedEffect(settings.trackingEnabled) {
+        if (!settings.trackingEnabled) trackingDialogService = null
+    }
     val savedDownloads by downloads.entries.collectAsState()
     val downloadTasks by downloads.tasks.collectAsState()
     var downloadDialog by remember(url) { mutableStateOf<PendingDownload?>(null) }
@@ -254,6 +280,35 @@ fun DetailScreen(
     }
 
     val loaded = (details as? Load.Ok)?.value
+    val loadedEpisodes = (episodes as? Load.Ok)?.value
+    LaunchedEffect(
+        activeUrl,
+        kind,
+        loadedEpisodes,
+        settings.trackingEnabled,
+        trackingPlan.active,
+        trackingVersion,
+        profile
+    ) {
+        if (!settings.trackingEnabled || !trackingPlan.active) return@LaunchedEffect
+        val d = loaded ?: return@LaunchedEffect
+        val list = loadedEpisodes ?: return@LaunchedEffect
+        if (appliedTrackingVersion == trackingVersion) return@LaunchedEffect
+        val changed = app.tracking.applyRemoteToEpisodes(
+            profile = profile,
+            titleKey = activeUrl,
+            kind = kind,
+            title = d.title,
+            source = activeSource.id,
+            episodes = list
+        )
+        if (changed > 0) {
+            appliedTrackingVersion = trackingVersion + 1
+            trackingVersion++
+        } else {
+            appliedTrackingVersion = trackingVersion
+        }
+    }
     // The newest unfinished episode or film of this title.
     val resume = loaded?.let { d -> WatchLogic.resumeEntry(d, progress) }
 
@@ -407,6 +462,20 @@ fun DetailScreen(
                             },
                             onPlayOffline = onPlayOffline
                         )
+                    }
+                    if (settings.trackingEnabled && trackingPlan.active && trackingServices.isNotEmpty()) {
+                        item(key = "tracking-chips") {
+                            val list = loadedEpisodes.orEmpty()
+                            val watchedCount = list.count { progress[it.url]?.finished == true }
+                            val total = loadedEpisodes?.count { it.number > 0 }?.takeIf { it > 0 }
+                            TrackingChipRow(
+                                services = trackingServices,
+                                watched = trackingServices.associateWith { watchedCount },
+                                total = total,
+                                bindings = bindings,
+                                onBind = { service -> trackingDialogService = service }
+                            )
+                        }
                     }
                     if (!d.single && d.seasons.isNotEmpty()) {
                         item(key = "seasons") {
@@ -713,6 +782,48 @@ fun DetailScreen(
                 }
             },
             onDismiss = { downloadDialog = null }
+        )
+    }
+
+    val selectedTrackingService = trackingDialogService
+    if (settings.trackingEnabled && trackingPlan.active && selectedTrackingService != null) {
+        TrackingBindDialog(
+            profile = profile,
+            kind = kind,
+            titleKey = activeUrl,
+            title = loaded?.title.orEmpty(),
+            source = activeSource.id,
+            services = trackingServices,
+            initialService = selectedTrackingService,
+            episodes = loadedEpisodes.orEmpty(),
+            trackingEnabled = settings.trackingEnabled,
+            onDismiss = { trackingDialogService = null },
+            onBound = { boundEpisodes ->
+                scope.launch {
+                    if (!settings.trackingEnabled) return@launch
+                    try {
+                        app.tracking.syncNow(profile)
+                        val changed = app.tracking.applyRemoteToEpisodes(
+                            profile = profile,
+                            titleKey = activeUrl,
+                            kind = kind,
+                            title = loaded?.title.orEmpty(),
+                            source = activeSource.id,
+                            episodes = boundEpisodes
+                        )
+                        if (changed > 0) {
+                            appliedTrackingVersion = trackingVersion + 1
+                            trackingVersion++
+                        } else {
+                            appliedTrackingVersion = trackingVersion
+                        }
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (_: Throwable) {
+                        markNote = "Abgleich fehlgeschlagen."
+                    }
+                }
+            }
         )
     }
 }
