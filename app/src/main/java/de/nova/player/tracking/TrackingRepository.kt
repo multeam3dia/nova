@@ -432,9 +432,11 @@ class TrackingRepository(private val db: NovaDatabase) : TrackingStore {
                     if (existingRow != null && existingIntent is TrackingIntent.Playback) {
                         val applied = TrackingOutboxPolicy.apply(listOf(existingIntent), intent)
                         if (applied.size == 1) {
+                            val newIntentKey = TrackingOutboxPolicy.intentKey(intent)
+                            dao.deletePendingIntentKey(profile, service.name, newIntentKey, existingRow.id)
                             val updated = dao.updatePlayback(
                                 existingRow.id,
-                                TrackingOutboxPolicy.intentKey(intent),
+                                newIntentKey,
                                 TrackingCodec.encodeIntent(intent),
                                 now
                             )

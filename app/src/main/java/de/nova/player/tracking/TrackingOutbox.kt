@@ -139,7 +139,16 @@ object TrackingOutboxPolicy {
         ) {
             return existing + incoming
         }
-        return existing.toMutableList().also { it[index] = incoming }
+        val incomingKey = intentKey(incoming)
+        return buildList {
+            existing.forEachIndexed { i, item ->
+                when {
+                    i == index -> add(incoming)
+                    item is TrackingIntent.Playback && intentKey(item) == incomingKey -> Unit
+                    else -> add(item)
+                }
+            }
+        }
     }
 
     fun retryDelayMs(attempt: Int): Long =

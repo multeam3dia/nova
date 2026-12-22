@@ -59,6 +59,16 @@ class TrackingPersistenceTest {
         assertNull(TrackingOutboxPolicy.coalesceKey(watch("w1")))
     }
 
+    @Test fun stopStartStopKeepsOnlyNewestStopWithoutDuplicateIntentKey() {
+        val stop = pause("s1", 100).copy(signal = PlaybackSignal.STOP)
+        val start = pause("s2", 0).copy(signal = PlaybackSignal.START)
+        val newStop = pause("s3", 100).copy(signal = PlaybackSignal.STOP, at = 300L)
+        val pending = TrackingOutboxPolicy.apply(listOf(stop), start)
+        val result = TrackingOutboxPolicy.apply(pending, newStop)
+        assertEquals(listOf(newStop), result)
+        assertEquals(1, result.map(TrackingOutboxPolicy::intentKey).distinct().size)
+    }
+
     @Test fun repositoryCodecRoundTripsAllMediaKeyForms() {
         val state = TrackingState(
             watched = setOf(MediaKey.MOVIE, MediaKey(2, 4), MediaKey(null, 7)),
