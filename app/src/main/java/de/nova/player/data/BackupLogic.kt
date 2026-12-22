@@ -24,7 +24,14 @@ data class BackupSettings(
     val newEpisodesHours: Int? = null,
     val skipServicesEnabled: Boolean? = null,
     val externalMetadataEnabled: Boolean? = null,
-    val dnsProvider: String? = null
+    val dnsProvider: String? = null,
+    val trackingEnabled: Boolean? = null,
+    val trackingImportService: String? = null,
+    val trackingAnimeMode: String? = null,
+    val trackingParallelEnabled: Boolean? = null,
+    val trackingParallelTargets: String? = null,
+    val trackingAutoSync: Boolean? = null,
+    val trackingPlaybackProgress: Boolean? = null
 )
 
 @Serializable
@@ -80,7 +87,14 @@ object BackupLogic {
         newEpisodesHours = settings.newEpisodesHours,
         skipServicesEnabled = settings.skipServicesEnabled,
         externalMetadataEnabled = settings.externalMetadataEnabled,
-        dnsProvider = settings.dnsProvider
+        dnsProvider = settings.dnsProvider,
+        trackingEnabled = settings.trackingEnabled,
+        trackingImportService = settings.trackingImportService,
+        trackingAnimeMode = settings.trackingAnimeMode,
+        trackingParallelEnabled = settings.trackingParallelEnabled,
+        trackingParallelTargets = settings.trackingParallelTargets,
+        trackingAutoSync = settings.trackingAutoSync,
+        trackingPlaybackProgress = settings.trackingPlaybackProgress
     )
 
     /**

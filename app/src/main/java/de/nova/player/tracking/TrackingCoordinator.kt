@@ -5,6 +5,8 @@ import de.nova.player.core.Kind
 import de.nova.player.core.SourceId
 import de.nova.player.data.SettingsStore
 import de.nova.player.metadata.MdbListOAuth
+import de.nova.player.work.TrackingWorkDecision
+import de.nova.player.work.TrackingWorkPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -18,7 +20,8 @@ class TrackingCoordinator(
     private val simklOAuth: SimklOAuth?,
     private val mdbListOAuth: MdbListOAuth?,
     private val malOAuth: MalOAuth?,
-    private val now: () -> Long = { System.currentTimeMillis() }
+    private val now: () -> Long = { System.currentTimeMillis() },
+    private val applyScheduler: suspend (TrackingWorkDecision) -> Unit = {}
 ) {
 
     private val pendingMal = mutableMapOf<String, MalAuthRequest>()
@@ -90,12 +93,39 @@ class TrackingCoordinator(
     }
 
     suspend fun disconnect(profile: String, service: TrackingService) {
-        authStore.clear(profile, service)
-        if (service == TrackingService.MDBLIST) authStore.saveMdbListKey(profile, "")
+        val token = try {
+            authStore.load(profile, service)?.accessToken?.takeIf { it.isNotBlank() }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
+            null
+        }
+        if (token != null) {
+            try {
+                when (service) {
+                    TrackingService.SIMKL -> simklOAuth?.revoke(token)
+                    TrackingService.MDBLIST -> mdbListOAuth?.revoke(token)
+                    TrackingService.MAL -> Unit
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+            }
+        }
         if (service == TrackingService.MAL) {
             synchronized(pendingMal) { pendingMal.remove(profile) }
         }
-        store.clearService(profile, service)
+        val scheduler = applyScheduler
+        TrackingDisconnect(
+            clearTokens = { p, s -> authStore.clear(p, s) },
+            clearKey = { p -> authStore.saveMdbListKey(p, "") },
+            clearService = { p, s -> store.clearService(p, s) },
+            config = { settings.trackingConfigFor(profile) },
+            decision = {
+                TrackingWorkPolicy.decision(it.enabled, it.autoSync, TrackingSelection.plan(it))
+            },
+            applyScheduler = { scheduler(it) }
+        ).run(profile, service)
     }
 
     suspend fun copyMdbListOAuth(profile: String): Boolean =

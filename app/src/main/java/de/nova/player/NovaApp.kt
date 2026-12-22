@@ -506,7 +506,16 @@ class NovaApp : Application(), ImageLoaderFactory {
             providers = trackingProviders,
             simklOAuth = simklOAuth,
             mdbListOAuth = trackingMdbListOAuth,
-            malOAuth = malOAuth
+            malOAuth = malOAuth,
+            applyScheduler = {
+                val current = settings.flow.first()
+                quietly {
+                    TrackingScheduler.sync(
+                        this@NovaApp,
+                        current.profiles.map { settings.trackingConfigFor(it) }
+                    )
+                }
+            }
         )
         trackingRecorder = TrackingRecorder(
             planForProfile = { settings.trackingConfigFor(it).let(TrackingSelection::plan) },

@@ -39,6 +39,7 @@ import de.nova.player.metadata.MdbListOAuth
 import de.nova.player.tracking.AnimeTrackingMode
 import de.nova.player.tracking.SimklOAuth
 import de.nova.player.tracking.TrackingConflict
+import de.nova.player.tracking.TrackingErrors
 import de.nova.player.tracking.TrackingSelection
 import de.nova.player.tracking.TrackingService
 import de.nova.player.tracking.TrackingSettingsLogic
@@ -203,7 +204,12 @@ private fun TrackingSettingsOn(
                 scope.launch {
                     try {
                         val report = app.tracking.syncNow(profile)
-                        val lines = TrackingSettingsLogic.reportLines(report.services)
+                        val lines = TrackingSettingsLogic.reportLines(report.services) +
+                            report.services.mapNotNull { serviceReport ->
+                                serviceReport.error?.takeIf { it.isNotBlank() }?.let { error ->
+                                    TrackingErrors.publicMessage(serviceReport.service, error)
+                                }
+                            }
                         syncNote = if (lines.isEmpty()) "Abgleich abgeschlossen."
                         else lines.joinToString("\n")
                     } catch (c: CancellationException) {
@@ -233,6 +239,11 @@ private fun TrackingSettingsOn(
         }
     }
     TrackingSettingsLogic.reportLines(reports).forEach { TrackingHint(it) }
+    reports.forEach { report ->
+        report.error?.takeIf { it.isNotBlank() }?.let { error ->
+            TrackingHint(TrackingErrors.publicMessage(report.service, error))
+        }
+    }
 
     TrackingDivider()
     TrackingHint("Zugangsdaten bleiben auf diesem Gerät und sind nicht in der Sicherung.")

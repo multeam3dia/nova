@@ -404,6 +404,54 @@ class SettingsStore(private val context: Context) {
                 prefs[keyDnsProvider] = it
                 applied++
             }
+            val profile = currentProfile(prefs)
+            backup.trackingEnabled?.let {
+                prefs[keyTrackingEnabled(profile)] = it
+                applied++
+            }
+            backup.trackingImportService?.let { raw ->
+                val value = raw.trim()
+                if (value == "" || value == TrackingService.SIMKL.name || value == TrackingService.MDBLIST.name) {
+                    val key = keyTrackingImportService(profile)
+                    if (value == "") prefs.remove(key) else prefs[key] = value
+                    applied++
+                }
+            }
+            backup.trackingAnimeMode?.let { raw ->
+                val value = raw.trim()
+                if (value == AnimeTrackingMode.SIMKL_MDBLIST.name || value == AnimeTrackingMode.MAL.name) {
+                    prefs[keyTrackingAnimeMode(profile)] = value
+                    applied++
+                }
+            }
+            backup.trackingParallelEnabled?.let {
+                prefs[keyTrackingParallelEnabled(profile)] = it
+                applied++
+            }
+            backup.trackingParallelTargets?.let { raw ->
+                val valid = raw.split(",")
+                    .map { it.trim() }
+                    .mapNotNull { name ->
+                        TrackingService.entries.firstOrNull { it.name == name }
+                    }
+                    .distinct()
+                if (valid.isNotEmpty() || raw.isBlank()) {
+                    val key = keyTrackingParallelTargets(profile)
+                    val clean = TrackingService.entries
+                        .filter { it in valid }
+                        .joinToString(",") { it.name }
+                    if (clean.isEmpty()) prefs.remove(key) else prefs[key] = clean
+                    applied++
+                }
+            }
+            backup.trackingAutoSync?.let {
+                prefs[keyTrackingAutoSync(profile)] = it
+                applied++
+            }
+            backup.trackingPlaybackProgress?.let {
+                prefs[keyTrackingPlaybackProgress(profile)] = it
+                applied++
+            }
         }
         return applied
     }

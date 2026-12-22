@@ -189,7 +189,7 @@ class TrackingManager(
                     } catch (c: CancellationException) {
                         throw c
                     } catch (e2: Throwable) {
-                        run.fail(publicError(e2))
+                        run.fail(TrackingErrors.publicMessage(run.service, e2))
                         null
                     }
                 } else {
@@ -197,11 +197,11 @@ class TrackingManager(
                     null
                 }
             } else {
-                run.fail(publicError(e))
+                run.fail(TrackingErrors.publicMessage(run.service, e))
                 null
             }
         } catch (e: Throwable) {
-            run.fail(publicError(e))
+            run.fail(TrackingErrors.publicMessage(run.service, e))
             null
         }
     }
@@ -503,7 +503,7 @@ class TrackingManager(
                     } catch (c: CancellationException) {
                         throw c
                     } catch (e: Throwable) {
-                        run.fail(publicError(e))
+                        run.fail(TrackingErrors.publicMessage(run.service, e))
                         directOk = false
                         emptyList()
                     }
@@ -588,12 +588,12 @@ class TrackingManager(
                 run.fail("Ungültig")
                 continue
             }
-            var outcome = pushOutcome(provider, run.auth ?: serviceAuth, command)
+            var outcome = pushOutcome(provider, service, run.auth ?: serviceAuth, command)
             if (outcome.status == PushStatus.AUTH) {
                 val refreshed = auth.refresh(profile, service)
                 if (refreshed != null) {
                     run.auth = refreshed
-                    outcome = pushOutcome(provider, refreshed, command)
+                    outcome = pushOutcome(provider, service, refreshed, command)
                 }
             }
             when (outcome.status) {
@@ -635,6 +635,7 @@ class TrackingManager(
 
     private suspend fun pushOutcome(
         provider: TrackerProvider,
+        service: TrackingService,
         serviceAuth: TrackerAuth,
         command: PushCommand
     ): PushOutcome {
@@ -648,10 +649,10 @@ class TrackingManager(
                 429 -> PushOutcome(PushStatus.RATE_LIMIT, e.retryAfterSeconds?.times(1000L), "Zu viele Anfragen")
                 404 -> PushOutcome(PushStatus.NOT_FOUND)
                 400, 422 -> PushOutcome(PushStatus.INVALID)
-                else -> PushOutcome(PushStatus.RETRY, null, publicError(e))
+                else -> PushOutcome(PushStatus.RETRY, null, TrackingErrors.publicMessage(service, e))
             }
         } catch (e: Throwable) {
-            PushOutcome(PushStatus.RETRY, null, publicError(e))
+            PushOutcome(PushStatus.RETRY, null, TrackingErrors.publicMessage(service, e))
         }
     }
 
@@ -1342,15 +1343,6 @@ class TrackingManager(
         Kind.MOVIE -> TrackKind.MOVIE
         Kind.SERIES -> TrackKind.SHOW
         Kind.ANIME -> TrackKind.ANIME
-    }
-
-    private fun publicError(e: Throwable): String = when (e) {
-        is TrackingApiException -> when (e.status) {
-            401 -> "Anmeldung erneuern"
-            429 -> "Zu viele Anfragen"
-            else -> "Dienstfehler (${e.status})"
-        }
-        else -> "Netzwerkfehler"
     }
 
     private fun sanitizeText(raw: String): String {
