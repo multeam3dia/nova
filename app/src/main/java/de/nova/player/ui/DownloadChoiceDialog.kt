@@ -26,6 +26,8 @@ fun DownloadChoiceDialog(
     restCount: Int,
     seasonCount: Int,
     seasonLabel: String,
+    directDownload: Boolean,
+    onDirectDownloadChange: (Boolean) -> Unit,
     onPick: (DownloadChoice) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -45,6 +47,24 @@ fun DownloadChoiceDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 10.dp)
+                )
+                Text(
+                    text = "Direkt-Download (MP4)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                ChipRow(
+                    labels = listOf("An", "Aus"),
+                    selected = if (directDownload) 0 else 1,
+                    onSelect = { onDirectDownloadChange(it == 0) },
+                    markSelected = true
+                )
+                Text(
+                    text = "Die Auflösung kann schlechter sein. Die Datei ist dann oft " +
+                        "kleiner. Die Wahl gilt auch für weitere Downloads.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
                 )
                 DownloadChoiceButton(
                     label = "Nur diese Folge ($singleCount)",

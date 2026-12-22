@@ -171,6 +171,7 @@ fun DetailScreen(
     val savedDownloads by downloads.entries.collectAsState()
     val downloadTasks by downloads.tasks.collectAsState()
     var downloadDialog by remember(url) { mutableStateOf<PendingDownload?>(null) }
+    var dialogDirectDownload by remember(url) { mutableStateOf<Boolean?>(null) }
     var pendingPermission by remember { mutableStateOf<(() -> Unit)?>(null) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -626,6 +627,7 @@ fun DetailScreen(
                                                 )
                                             }
                                         } else {
+                                            dialogDirectDownload = null
                                             downloadDialog = PendingDownload(
                                                 details = d,
                                                 episode = episode,
@@ -685,21 +687,28 @@ fun DetailScreen(
             ).size,
             seasonCount = pending.seasonEpisodes.size,
             seasonLabel = seasonLabel,
+            directDownload = dialogDirectDownload ?: settings.directDownload,
+            onDirectDownloadChange = { enabled ->
+                dialogDirectDownload = enabled
+                scope.launch { settingsStore.setDirectDownload(enabled) }
+            },
             onPick = { choice ->
                 val targets = DownloadLogic.selectEpisodes(
                     choice,
                     pending.seasonEpisodes,
                     pending.episode
                 )
+                val direct = dialogDirectDownload ?: settings.directDownload
                 downloadDialog = null
                 startDownload {
-                    downloads.enqueue(
+                    downloads.enqueueDirect(
                         DownloadLogic.requests(
                             pending.details,
                             targets,
                             pending.seasonLabel,
                             savedDownloads.keys
-                        )
+                        ),
+                        direct
                     )
                 }
             },

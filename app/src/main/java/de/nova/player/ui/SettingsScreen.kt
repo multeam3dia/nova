@@ -324,6 +324,22 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
 
     SettingsDivider()
 
+    SectionTitle("Downloads")
+    Text(
+        text = "Direkt-Download (MP4): Lädt HLS-Streams bevorzugt als direkte MP4-Datei. " +
+            "Die Auflösung kann schlechter sein. Die Datei ist dann oft kleiner. " +
+            "Gibt es keinen passenden MP4-Stream, lädt Nova wie bisher.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    val directChoices = listOf("An", "Aus")
+    ChipRow(directChoices, if (settings.directDownload) 0 else 1, onSelect = {
+        scope.launch { store.setDirectDownload(it == 0) }
+    })
+
+    SettingsDivider()
+
     DnsSettingsSection(store, settings)
 
     SettingsDivider()

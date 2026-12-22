@@ -156,6 +156,18 @@ class OfflineDownloads(
         }
     }
 
+    /**
+     * Saves the direct download choice first, then queues the requests. The
+     * app scope keeps the order even when the screen closes right away.
+     */
+    fun enqueueDirect(requests: List<DownloadRequest>, directDownload: Boolean) {
+        if (requests.isEmpty()) return
+        scope.launch {
+            runCatching { settings.setDirectDownload(directDownload) }
+            enqueue(requests)
+        }
+    }
+
     /** Cancels a queued or running download, or removes a failed entry. */
     fun cancel(key: String) {
         var job: Job? = null
@@ -583,6 +595,7 @@ class OfflineDownloads(
                         headers,
                         finalUrl,
                         text,
+                        prefs.directDownload,
                         partial,
                         onProgress,
                         onPartial
@@ -592,6 +605,7 @@ class OfflineDownloads(
                         request,
                         stream.url,
                         headers,
+                        prefs.directDownload,
                         partial,
                         onProgress,
                         onPartial
@@ -623,35 +637,13 @@ class OfflineDownloads(
         headers: Map<String, String>,
         finalUrl: String,
         text: String,
+        directDownload: Boolean,
         partial: DownloadPartial,
         onProgress: (DownloadProgress) -> Unit,
         onPartial: suspend (DownloadPartial) -> Unit
     ): PublicStorage.Published {
-        var media: HlsPlaylist.Media? = null
-        var currentUrl = finalUrl
-        var currentText = text
-        var depth = 0
-        while (media == null && depth < 3) {
-            when (val parsed = HlsPlaylist.parse(currentText, currentUrl)) {
-                is HlsPlaylist.Parsed.MasterList -> {
-                    val best = if (parsed.master.separateAudio) {
-                        HlsPlaylist.bestMuxedVariant(parsed.master)
-                            ?: throw OfflineException(
-                                "Dieser Stream hat getrennten Ton und lässt sich nicht speichern."
-                            )
-                    } else {
-                        HlsPlaylist.bestVariant(parsed.master)
-                    } ?: throw OfflineException("Kein Stream gefunden.")
-                    val fetched = fetchText(best.url, headers)
-                    currentUrl = fetched.first
-                    currentText = fetched.second
-                    depth++
-                }
-                is HlsPlaylist.Parsed.MediaList -> media = parsed.media
-                HlsPlaylist.Parsed.Invalid -> throw OfflineException("Kein Stream gefunden.")
-            }
-        }
-        val list = media ?: throw OfflineException("Kein Stream gefunden.")
+        val (resolved, list) = loadHlsMedia(finalUrl, text, headers, directDownload)
+        val currentUrl = resolved.first
         if (list.unsupportedEncryption) {
             throw OfflineException("Die Datei ist geschützt und nicht speicherbar.")
         }
@@ -808,6 +800,62 @@ class OfflineDownloads(
         }
     }
 
+    /**
+     * Follows a master playlist to a media playlist. With direct download on,
+     * every usable variant is tried and the best fMP4 variant wins. When none
+     * exists, the best variant is used as before.
+     */
+    private suspend fun loadHlsMedia(
+        url: String,
+        text: String,
+        headers: Map<String, String>,
+        directDownload: Boolean,
+        depth: Int = 0
+    ): Pair<Pair<String, String>, HlsPlaylist.Media> {
+        return when (val parsed = HlsPlaylist.parse(text, url)) {
+            is HlsPlaylist.Parsed.MasterList -> {
+                if (depth >= 3) throw OfflineException("Kein Stream gefunden.")
+                val variants = HlsPlaylist.downloadVariants(parsed.master)
+                if (variants.isEmpty()) {
+                    if (parsed.master.separateAudio) {
+                        throw OfflineException(
+                            "Dieser Stream hat getrennten Ton und lässt sich nicht speichern."
+                        )
+                    }
+                    throw OfflineException("Kein Stream gefunden.")
+                }
+                if (!directDownload) {
+                    val fetched = fetchText(variants.first().url, headers)
+                    loadHlsMedia(fetched.first, fetched.second, headers, false, depth + 1)
+                } else {
+                    var fallback: Pair<Pair<String, String>, HlsPlaylist.Media>? = null
+                    var last: Throwable? = null
+                    for (variant in variants) {
+                        val resolved = try {
+                            val fetched = fetchText(variant.url, headers)
+                            loadHlsMedia(fetched.first, fetched.second, headers, true, depth + 1)
+                        } catch (c: CancellationException) {
+                            throw c
+                        } catch (t: Throwable) {
+                            last = t
+                            continue
+                        }
+                        val good = HlsPlaylist.downloadable(resolved.second)
+                        if (fallback == null ||
+                            (!HlsPlaylist.downloadable(fallback.second) && good)
+                        ) {
+                            fallback = resolved
+                        }
+                        if (resolved.second.fmp4 && good) return resolved
+                    }
+                    fallback ?: throw last ?: OfflineException("Kein Stream gefunden.")
+                }
+            }
+            is HlsPlaylist.Parsed.MediaList -> (url to text) to parsed.media
+            HlsPlaylist.Parsed.Invalid -> throw OfflineException("Kein Stream gefunden.")
+        }
+    }
+
     private data class HlsItem(
         val url: String,
         val key: HlsPlaylist.MediaKey?,
@@ -820,6 +868,7 @@ class OfflineDownloads(
         request: DownloadRequest,
         url: String,
         headers: Map<String, String>,
+        directDownload: Boolean,
         partial: DownloadPartial,
         onProgress: (DownloadProgress) -> Unit,
         onPartial: suspend (DownloadPartial) -> Unit
@@ -866,6 +915,7 @@ class OfflineDownloads(
                             headers,
                             response.request.url.toString(),
                             text,
+                            directDownload,
                             partial,
                             onProgress,
                             onPartial

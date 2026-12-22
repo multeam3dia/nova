@@ -969,6 +969,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.80 (22.12.2026)
+
+- Direkt-Download: In den Einstellungen unter „Allgemein“ gibt es jetzt den Schalter „Direkt-Download (MP4)“. Ist er an, bevorzugt Nova beim Herunterladen einen direkten MP4-Stream statt TS. Die Auflösung kann kleiner sein, die Datei ist dann oft kleiner. Gibt es keinen passenden MP4-Stream, lädt Nova wie bisher.
+- Download-Dialog: Bei Folgen zeigt der Download-Dialog denselben Schalter mit dem Hinweis, dass die Auflösung schlechter sein kann. Die Wahl gilt auch für weitere Downloads.
+
 ## Stand 0.9.79 (21.12.2026)
 
 - Pausieren im Reiter „Offline“: Wartende und laufende Downloads haben jetzt einen Pausieren-Knopf. Pausierte Downloads behalten ihre bisher geladenen Daten und lassen sich mit dem Fortsetzen-Knopf später manuell weiterladen. Sie laufen nicht von selbst weiter und halten den Vordergrunddienst nicht wach. Nach einem Neustart der App bleiben pausierte Downloads pausiert.

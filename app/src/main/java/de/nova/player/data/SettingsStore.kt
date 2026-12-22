@@ -27,6 +27,7 @@ data class Settings(
     val autoplayNext: Boolean = true,
     val autoplayNextSeason: Boolean = true,
     val hideWatched: Boolean = false,
+    val directDownload: Boolean = false,
     val subtitleSize: String = SubtitleOptions.DEFAULT,
     val subtitleBackground: Boolean = true,
     val subtitleOutline: Boolean = true,
@@ -78,6 +79,7 @@ class SettingsStore(private val context: Context) {
     private val keyAutoplay = booleanPreferencesKey("autoplay_next")
     private val keyAutoplaySeason = booleanPreferencesKey("autoplay_next_season")
     private val keyHideWatched = booleanPreferencesKey("hide_watched")
+    private val keyDirectDownload = booleanPreferencesKey("direct_download")
     private val keySubtitleSize = stringPreferencesKey("subtitle_size")
     private val keySubtitleBackground = booleanPreferencesKey("subtitle_background")
     private val keySubtitleOutline = booleanPreferencesKey("subtitle_outline")
@@ -120,6 +122,7 @@ class SettingsStore(private val context: Context) {
             autoplayNext = prefs[keyAutoplay] ?: true,
             autoplayNextSeason = prefs[keyAutoplaySeason] ?: true,
             hideWatched = prefs[keyHideWatched] ?: false,
+            directDownload = prefs[keyDirectDownload] ?: false,
             subtitleSize = prefs[keySubtitleSize]
                 ?.takeIf { it in SubtitleOptions.sizes } ?: SubtitleOptions.DEFAULT,
             subtitleBackground = prefs[keySubtitleBackground] ?: true,
@@ -180,6 +183,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setHideWatched(value: Boolean) {
         context.dataStore.edit { it[keyHideWatched] = value }
+    }
+
+    suspend fun setDirectDownload(value: Boolean) {
+        context.dataStore.edit { it[keyDirectDownload] = value }
     }
 
     suspend fun setSubtitleSize(value: String) {

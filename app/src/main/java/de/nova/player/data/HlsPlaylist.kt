@@ -71,6 +71,30 @@ object HlsPlaylist {
                 .thenBy { it.bandwidth }
         )
 
+    /**
+     * Variants the downloader may use, best quality first. Variants with
+     * separate audio are skipped when any other variant exists.
+     */
+    fun downloadVariants(master: Master): List<Variant> {
+        val pool = if (master.separateAudio) {
+            master.variants.filter { !it.separateAudio }
+        } else {
+            master.variants
+        }
+        return pool.sortedWith(
+            compareByDescending<Variant> { it.width.toLong() * it.height.toLong() }
+                .thenByDescending { it.bandwidth }
+        )
+    }
+
+    /** True when a media playlist can be saved without protection or missing parts. */
+    fun downloadable(media: Media): Boolean =
+        !media.unsupportedEncryption &&
+            media.complete &&
+            !media.byteRange &&
+            media.segments.isNotEmpty() &&
+            (!media.encrypted || media.keys.size == media.segments.size)
+
     private fun parseMaster(lines: List<String>, baseUrl: String): Master? {
         val variants = ArrayList<Variant>()
         var pending: String? = null

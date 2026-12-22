@@ -75,6 +75,73 @@ class HlsPlaylistTest {
     }
 
     @Test
+    fun downloadVariantsSkipsSeparateAudioAndSortsBestFirst() {
+        val text = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Deutsch"
+            #EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1920x1080,AUDIO="aud"
+            high-audio.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=640x360
+            muxed-360.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720
+            muxed-720.m3u8
+        """.trimIndent()
+        val master = (HlsPlaylist.parse(text, "https://h.test/master.m3u8")
+            as HlsPlaylist.Parsed.MasterList).master
+        assertEquals(
+            listOf("https://h.test/muxed-720.m3u8", "https://h.test/muxed-360.m3u8"),
+            HlsPlaylist.downloadVariants(master).map { it.url }
+        )
+
+        val plain = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360
+            low.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720
+            high.m3u8
+        """.trimIndent()
+        val plainMaster = (HlsPlaylist.parse(plain, "https://h.test/master.m3u8")
+            as HlsPlaylist.Parsed.MasterList).master
+        assertEquals(
+            listOf("https://h.test/high.m3u8", "https://h.test/low.m3u8"),
+            HlsPlaylist.downloadVariants(plainMaster).map { it.url }
+        )
+    }
+
+    @Test
+    fun downloadableAcceptsClearAndAesVodAndRejectsProtectedOrBrokenLists() {
+        fun media(extra: String) = (HlsPlaylist.parse(
+            "#EXTM3U\n$extra\n#EXTINF:10.0,\nseg.ts\n#EXT-X-ENDLIST",
+            "https://h.test/a.m3u8"
+        ) as HlsPlaylist.Parsed.MediaList).media
+
+        assertTrue(HlsPlaylist.downloadable(media("")))
+        assertTrue(HlsPlaylist.downloadable(media("""#EXT-X-KEY:METHOD=AES-128,URI="key.bin""")))
+        assertFalse(HlsPlaylist.downloadable(media("#EXT-X-BYTERANGE:1000@0")))
+        assertFalse(HlsPlaylist.downloadable(media("#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"key.bin\"")))
+
+        val fmp4 = (HlsPlaylist.parse(
+            """
+                #EXTM3U
+                #EXT-X-MAP:URI="init.mp4"
+                #EXT-X-KEY:METHOD=AES-128,URI="key.bin"
+                #EXTINF:10.0,
+                chunk.m4s
+                #EXT-X-ENDLIST
+            """.trimIndent(),
+            "https://h.test/a.m3u8"
+        ) as HlsPlaylist.Parsed.MediaList).media
+        assertTrue(fmp4.fmp4)
+        assertFalse(HlsPlaylist.downloadable(fmp4))
+
+        val live = (HlsPlaylist.parse(
+            "#EXTM3U\n#EXTINF:10.0,\nseg.ts",
+            "https://h.test/a.m3u8"
+        ) as HlsPlaylist.Parsed.MediaList).media
+        assertFalse(HlsPlaylist.downloadable(live))
+    }
+
+    @Test
     fun parsesMediaPlaylistAndResolvesSegments() {
         val text = """
             #EXTM3U
