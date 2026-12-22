@@ -1025,9 +1025,10 @@ class TrackingManager(
             val allProgress = libraryPort.progress(profile)
             val existing = allProgress.firstOrNull { it.key == episode.url }
                 ?: allProgress.firstOrNull { it.url == episode.url }
+            if (existing?.finished == true) continue
             if (target.key in item.watched) {
                 val watchedAt = item.watchedAt[target.key]?.takeIf { it > 0 } ?: now()
-                if (existing != null && !existing.finished &&
+                if (existing != null &&
                     existing.positionMs >= LibraryLogic.MIN_PROGRESS_MS &&
                     existing.updatedAt >= watchedAt
                 ) continue
@@ -1041,13 +1042,16 @@ class TrackingManager(
                     durationMs = duration,
                     updatedAt = watchedAt
                 )
+                if (existing == watchedEntry) continue
                 libraryPort.saveRemote(profile, listOf(watchedEntry))
                 changed++
                 continue
             }
             val resume = item.resume.firstOrNull { it.key == target.key }
             if (resume != null && resume.percent in 1..93) {
-                if (existing == null || existing.positionMs < LibraryLogic.MIN_PROGRESS_MS) {
+                val localTooFar = existing != null &&
+                    existing.positionMs >= LibraryLogic.MIN_PROGRESS_MS
+                if (!localTooFar && store.resumePercent(profile, episode.url) != resume.percent) {
                     store.saveResume(profile, episode.url, service, resume.percent, now())
                     changed++
                 }

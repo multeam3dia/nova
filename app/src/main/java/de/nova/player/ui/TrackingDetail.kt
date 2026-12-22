@@ -146,8 +146,19 @@ fun TrackingBindDialog(
         searched = false
     }
 
+    LaunchedEffect(services) {
+        if (ordered.isNotEmpty() && service !in ordered) {
+            service = ordered.first()
+        }
+        if (ordered.isEmpty()) {
+            results = emptyList()
+            note = "Kein Dienst verfügbar."
+            searched = false
+        }
+    }
+
     fun search() {
-        if (!trackingEnabled || loading) return
+        if (!trackingEnabled || loading || ordered.isEmpty() || service !in ordered) return
         val text = query.trim()
         if (text.isEmpty()) {
             note = "Suchbegriff eingeben."
@@ -183,7 +194,7 @@ fun TrackingBindDialog(
     }
 
     fun bind(item: RemoteItem) {
-        if (!trackingEnabled || binding) return
+        if (!trackingEnabled || binding || ordered.isEmpty() || service !in ordered) return
         scope.launch {
             binding = true
             note = null
@@ -251,7 +262,7 @@ fun TrackingBindDialog(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 4.dp)
                     )
-                    if (ordered.size > 1) {
+                    if (ordered.isNotEmpty()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -273,12 +284,20 @@ fun TrackingBindDialog(
                                 )
                             }
                         }
+                    } else {
+                        Text(
+                            text = "Kein Dienst verfügbar.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 10.dp)
+                        )
                     }
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it },
                         label = { Text("Titel suchen") },
                         singleLine = true,
+                        enabled = ordered.isNotEmpty(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 12.dp)
@@ -290,7 +309,8 @@ fun TrackingBindDialog(
                     ) {
                         Button(
                             onClick = { search() },
-                            enabled = trackingEnabled && !loading && !binding,
+                            enabled = trackingEnabled && ordered.isNotEmpty() &&
+                                service in ordered && !loading && !binding,
                             modifier = Modifier
                                 .heightIn(min = 44.dp)
                                 .focusRing(RoundedCornerShape(24.dp))
@@ -331,7 +351,10 @@ fun TrackingBindDialog(
                                             RoundedCornerShape(10.dp)
                                         )
                                         .focusRing(RoundedCornerShape(10.dp))
-                                        .clickable(enabled = trackingEnabled && !binding) {
+                                        .clickable(
+                                            enabled = trackingEnabled && ordered.isNotEmpty() &&
+                                                service in ordered && !binding
+                                        ) {
                                             bind(item)
                                         }
                                         .padding(horizontal = 12.dp, vertical = 10.dp),

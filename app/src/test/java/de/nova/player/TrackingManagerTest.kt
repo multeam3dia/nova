@@ -131,9 +131,15 @@ class TrackingManagerTest {
         override suspend fun saveBaseline(profile: String, titleKey: String, service: TrackingService, bucket: String, state: TrackingState) {
             baselines["$profile|$titleKey|${service.name}|$bucket"] = state
         }
-        override suspend fun saveResume(profile: String, episodeKey: String, service: TrackingService, percent: Int, at: Long) = Unit
-        override suspend fun resumePercent(profile: String, episodeKey: String): Int? = null
-        override suspend fun consumeResume(profile: String, episodeKey: String) = Unit
+        val resumes = mutableMapOf<String, Int>()
+        override suspend fun saveResume(profile: String, episodeKey: String, service: TrackingService, percent: Int, at: Long) {
+            resumes["$profile|$episodeKey"] = percent
+        }
+        override suspend fun resumePercent(profile: String, episodeKey: String): Int? =
+            resumes["$profile|$episodeKey"]
+        override suspend fun consumeResume(profile: String, episodeKey: String) {
+            resumes.remove("$profile|$episodeKey")
+        }
         override suspend fun enqueue(profile: String, plan: TrackingPlan, intent: TrackingIntent): Boolean {
             val scope = if (intent.kind == Kind.ANIME) MediaScope.ANIME else MediaScope.VIDEO
             val targets = plan.targets(scope)
@@ -505,6 +511,26 @@ class TrackingManagerTest {
             .applyRemoteToEpisodes("p", titleKey, Kind.SERIES, "Show", SourceId.ANIWORLD, listOf(episode))
         assertEquals(1, changedOlder)
         assertTrue(olderLibrary.saved.single().finished)
+        val changedOlderAgain = manager(config, olderStore, listOf(Provider(TrackingService.SIMKL)), olderLibrary)
+            .applyRemoteToEpisodes("p", titleKey, Kind.SERIES, "Show", SourceId.ANIWORLD, listOf(episode))
+        assertEquals(0, changedOlderAgain)
+        assertEquals(1, olderLibrary.saved.size)
+        assertEquals(1_000L, olderLibrary.progress.single().updatedAt)
+
+        val finishedLocal = older.copy(
+            positionMs = 100_000L,
+            durationMs = 100_000L,
+            updatedAt = 5_000L
+        )
+        val finishedStore = MemoryStore()
+        finishedStore.saveRemote("p", RemoteSnapshot(TrackingService.SIMKL, listOf(remoteItem), 1L))
+        finishedStore.putBinding(binding())
+        val finishedLibrary = ProgressPort(listOf(finishedLocal))
+        val changedFinished = manager(config, finishedStore, listOf(Provider(TrackingService.SIMKL)), finishedLibrary)
+            .applyRemoteToEpisodes("p", titleKey, Kind.SERIES, "Show", SourceId.ANIWORLD, listOf(episode))
+        assertEquals(0, changedFinished)
+        assertTrue(finishedLibrary.saved.isEmpty())
+        assertEquals(5_000L, finishedLibrary.progress.single().updatedAt)
 
         val newer = older.copy(updatedAt = 2_000L)
         val newerStore = MemoryStore()
@@ -516,6 +542,37 @@ class TrackingManagerTest {
         assertEquals(0, changedNewer)
         assertTrue(newerLibrary.saved.isEmpty())
         assertFalse(newerLibrary.progress.single().finished)
+    }
+
+    @Test fun applyRemoteToEpisodesResumeIsIdempotent() = runBlocking {
+        val url = "/show/staffel-1/episode-1"
+        val titleKey = titleUrl(url)
+        val episode = Episode(title = "Folge 1", url = url, number = 1, season = 1)
+        val remoteItem = RemoteItem(
+            remoteId = "simkl:1", kind = TrackKind.SHOW,
+            ids = TrackingIds(imdb = "tt1", tmdb = 1, tvdb = 22), title = "Show",
+            resume = listOf(RemoteResume(MediaKey(1, 1), 40, 1_000L))
+        )
+        val config = TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL)
+        val binding = TrackingBinding(
+            profile = "p", titleKey = titleKey, service = TrackingService.SIMKL, bucket = "title",
+            remoteId = "simkl:1", manual = true, numbering = "STANDARD", title = "Show", updatedAt = 1L
+        )
+        val store = MemoryStore()
+        store.saveRemote("p", RemoteSnapshot(TrackingService.SIMKL, listOf(remoteItem), 1L))
+        store.putBinding(binding)
+        val library = ProgressPort(listOf(entry(key = "ep-1", positionMs = 1_000L)))
+        val remoteManager = manager(config, store, listOf(Provider(TrackingService.SIMKL)), library)
+        assertEquals(
+            1,
+            remoteManager.applyRemoteToEpisodes("p", titleKey, Kind.SERIES, "Show", SourceId.ANIWORLD, listOf(episode))
+        )
+        assertEquals(40, store.resumePercent("p", episode.url))
+        assertEquals(
+            0,
+            remoteManager.applyRemoteToEpisodes("p", titleKey, Kind.SERIES, "Show", SourceId.ANIWORLD, listOf(episode))
+        )
+        assertEquals(40, store.resumePercent("p", episode.url))
     }
 
     @Test fun resolveConflictDoesNothingWhenTrackingOffOrServiceDisallowed() = runBlocking {

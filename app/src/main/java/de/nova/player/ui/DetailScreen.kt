@@ -187,12 +187,18 @@ fun DetailScreen(
         if (settings.trackingEnabled) app.tracking.bindingFlow(profile)
         else flowOf(emptyList<TrackingBinding>())
     }.collectAsState(initial = emptyList())
-    var trackingVersion by remember { mutableStateOf(0) }
-    var appliedTrackingVersion by remember(activeUrl, episodes) { mutableStateOf<Int?>(null) }
-    var trackingDialogService by remember { mutableStateOf<TrackingService?>(null) }
+    var trackingVersion by remember(profile, settings.trackingEnabled) { mutableStateOf(0) }
+    var appliedTrackingVersion by remember(activeUrl, episodes, profile, settings.trackingEnabled) {
+        mutableStateOf<Int?>(null)
+    }
+    var trackingDialogService by remember(profile, settings.trackingEnabled) {
+        mutableStateOf<TrackingService?>(null)
+    }
     LaunchedEffect(activeUrl) { trackingDialogService = null }
-    LaunchedEffect(settings.trackingEnabled) {
-        if (!settings.trackingEnabled) trackingDialogService = null
+    LaunchedEffect(settings.trackingEnabled, trackingPlan.active, trackingServices) {
+        if (!settings.trackingEnabled || !trackingPlan.active || trackingServices.isEmpty()) {
+            trackingDialogService = null
+        }
     }
     val savedDownloads by downloads.entries.collectAsState()
     val downloadTasks by downloads.tasks.collectAsState()
@@ -440,6 +446,23 @@ fun DetailScreen(
                     seasonFocusDone = true
                     seasonFocus++
                 }
+                val trackingChips: (@Composable () -> Unit)? =
+                    if (settings.trackingEnabled && trackingPlan.active && trackingServices.isNotEmpty()) {
+                        val list = loadedEpisodes.orEmpty()
+                        val watchedCount = list.count { progress[it.url]?.finished == true }
+                        val total = loadedEpisodes?.count { it.number > 0 }?.takeIf { it > 0 }
+                        val chips: (@Composable () -> Unit) = {
+                            TrackingChipRow(
+                                services = trackingServices,
+                                watched = trackingServices.associateWith { watchedCount },
+                                total = total,
+                                bindings = bindings,
+                                onBind = { service -> trackingDialogService = service },
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+                        chips
+                    } else null
                 Box(Modifier.fillMaxSize()) {
                     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                     item(key = "header") {
@@ -460,22 +483,9 @@ fun DetailScreen(
                                     )
                                 }
                             },
-                            onPlayOffline = onPlayOffline
+                            onPlayOffline = onPlayOffline,
+                            trackingChips = trackingChips
                         )
-                    }
-                    if (settings.trackingEnabled && trackingPlan.active && trackingServices.isNotEmpty()) {
-                        item(key = "tracking-chips") {
-                            val list = loadedEpisodes.orEmpty()
-                            val watchedCount = list.count { progress[it.url]?.finished == true }
-                            val total = loadedEpisodes?.count { it.number > 0 }?.takeIf { it > 0 }
-                            TrackingChipRow(
-                                services = trackingServices,
-                                watched = trackingServices.associateWith { watchedCount },
-                                total = total,
-                                bindings = bindings,
-                                onBind = { service -> trackingDialogService = service }
-                            )
-                        }
                     }
                     if (!d.single && d.seasons.isNotEmpty()) {
                         item(key = "seasons") {
@@ -786,7 +796,9 @@ fun DetailScreen(
     }
 
     val selectedTrackingService = trackingDialogService
-    if (settings.trackingEnabled && trackingPlan.active && selectedTrackingService != null) {
+    if (settings.trackingEnabled && trackingPlan.active &&
+        selectedTrackingService != null && selectedTrackingService in trackingServices
+    ) {
         TrackingBindDialog(
             profile = profile,
             kind = kind,
@@ -839,7 +851,8 @@ private fun Header(
     downloadEntry: DownloadEntry? = null,
     downloadTask: DownloadTask? = null,
     onDownload: () -> Unit = {},
-    onPlayOffline: (DownloadEntry) -> Unit = {}
+    onPlayOffline: (DownloadEntry) -> Unit = {},
+    trackingChips: (@Composable () -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     // The watchlist is a flow, so the button changes colour right away.
@@ -902,6 +915,7 @@ private fun Header(
                         modifier = Modifier.padding(top = 6.dp)
                     )
                 }
+                trackingChips?.invoke()
                 if (resume != null) {
                     Row(modifier = Modifier.padding(top = 10.dp)) {
                         FilledTonalButton(
