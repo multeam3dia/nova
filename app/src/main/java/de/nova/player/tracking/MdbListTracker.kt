@@ -2,11 +2,13 @@ package de.nova.player.tracking
 
 import de.nova.player.core.HttpError
 import de.nova.player.core.Net
+import de.nova.player.data.TitleText
 import java.io.IOException
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
@@ -138,6 +140,131 @@ class MdbListTracker(
             )
         }
         return out
+    }
+
+    override suspend fun refreshTitle(
+        auth: TrackerAuth,
+        title: TrackingTitle,
+        kind: TrackKind
+    ): TitleRefresh? {
+        if (kind !in capabilities.kinds) return null
+        val mediaType = if (kind == TrackKind.MOVIE) "movie" else "show"
+        // The single-title history needs a TMDb or MDBList ID and uses TMDb
+        // episode numbers. Without one, read the full account state.
+        val providerId: Pair<String, String>? = title.ids.tmdb?.let { "tmdb" to it.toString() }
+            ?: title.ids.mdblist?.takeIf { it.isNotBlank() }?.let { "mdblist" to it }
+        if (providerId == null) return TitleRefresh(findInPull(auth, title, kind))
+        val (provider, id) = providerId
+        val history = try {
+            requestObject("$base/sync/history/$mediaType/$provider/${enc(id)}", auth)
+        } catch (e: TrackingApiException) {
+            if (e.status == 404) return TitleRefresh(null)
+            throw e
+        }
+        val truncated = (history["truncated"] as? JsonPrimitive)
+            ?.contentOrNull?.trim()?.lowercase(Locale.US) == "true"
+        val plays = history["plays"] as? JsonArray
+            ?: throw TrackingApiException(0, null, "Antwort ungültig")
+        if (truncated) return TitleRefresh(findInPull(auth, title, kind))
+        val itemKind = if (kind == TrackKind.MOVIE) TrackKind.MOVIE else TrackKind.SHOW
+        val watched = linkedSetOf<MediaKey>()
+        val watchedAt = linkedMapOf<MediaKey, Long>()
+        for (element in plays) {
+            val play = element as? JsonObject ?: continue
+            val at = epoch(play.str("watched_at"))
+            val key = if (itemKind == TrackKind.MOVIE) {
+                MediaKey.MOVIE
+            } else {
+                val season = play.int("season_num") ?: play.int("season") ?: continue
+                val number = play.int("episode_num") ?: play.int("number") ?: continue
+                if (season <= 0 || number <= 0) continue
+                MediaKey(season, number)
+            }
+            watched += key
+            if (at > (watchedAt[key] ?: 0L)) watchedAt[key] = at
+        }
+        val resume = playbackFor(auth, title, itemKind)
+        if (watched.isEmpty() && resume.isEmpty()) return TitleRefresh(null)
+        val remoteId = title.ids.primary()?.let { "mdblist:${it.second}" }
+            ?: "mdblist:$id"
+        return TitleRefresh(
+            RemoteItem(
+                remoteId = remoteId,
+                kind = itemKind,
+                ids = title.ids,
+                title = title.title,
+                year = title.year,
+                bucket = "title",
+                status = null,
+                watched = watched,
+                watchedAt = watchedAt,
+                resume = resume
+            )
+        )
+    }
+
+    private suspend fun playbackFor(
+        auth: TrackerAuth,
+        title: TrackingTitle,
+        itemKind: TrackKind
+    ): List<RemoteResume> {
+        val builders = LinkedHashMap<String, ItemBuilder>()
+        parsePlayback(requestArray("$base/sync/playback", auth), builders)
+        val item = builders.values.firstOrNull { builder ->
+            builder.kind == itemKind && idsMatch(title.ids, builder.ids)
+        } ?: return emptyList()
+        return item.build().resume
+    }
+
+    private suspend fun findInPull(
+        auth: TrackerAuth,
+        title: TrackingTitle,
+        kind: TrackKind
+    ): RemoteItem? {
+        val itemKind = if (kind == TrackKind.MOVIE) TrackKind.MOVIE else TrackKind.SHOW
+        val snapshot = pull(auth)
+        return snapshot.items.firstOrNull { remote ->
+            remote.kind == itemKind && idsMatch(title.ids, remote.ids)
+        } ?: snapshot.items.firstOrNull { remote ->
+            remote.kind == itemKind && titleScore(title.title, title.year, remote) > 0
+        }
+    }
+
+    private fun idsMatch(a: TrackingIds, b: TrackingIds): Boolean {
+        val pairs: List<Pair<Any?, Any?>> = listOf(
+            a.imdb?.takeIf { it.isNotBlank() } to b.imdb?.takeIf { it.isNotBlank() },
+            a.tmdb to b.tmdb,
+            a.tvdb to b.tvdb,
+            a.mal to b.mal,
+            a.kitsu to b.kitsu,
+            a.mdblist?.takeIf { it.isNotBlank() } to b.mdblist?.takeIf { it.isNotBlank() }
+        )
+        var shared = false
+        for ((x, y) in pairs) {
+            if (x != null && y != null) {
+                if (x != y) return false
+                shared = true
+            }
+        }
+        return shared
+    }
+
+    private fun titleScore(localTitle: String, localYear: Int?, remote: RemoteItem): Int {
+        val a = normalizedTitle(localTitle)
+        val b = normalizedTitle(remote.title)
+        if (a.isEmpty() || b.isEmpty() || a != b) return 0
+        return when {
+            localYear == null || remote.year == null -> 30
+            localYear == remote.year -> 32
+            abs(localYear - remote.year) <= 1 -> 31
+            else -> 0
+        }
+    }
+
+    private fun normalizedTitle(title: String): String {
+        val words = TitleText.words(TitleText.cleanTitle(title)).toMutableList()
+        while (words.size > 1 && words.first() in TITLE_ARTICLES) words.removeAt(0)
+        return words.joinToString("")
     }
 
     private suspend fun pushWatched(
@@ -646,5 +773,6 @@ class MdbListTracker(
 
     private companion object {
         const val MAX_PAGES = 10_000
+        val TITLE_ARTICLES = setOf("der", "die", "das", "the", "a", "an")
     }
 }

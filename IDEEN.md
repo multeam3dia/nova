@@ -969,6 +969,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.87 (23.12.2026)
+
+- Tracking: Beim Öffnen einer Titelseite fragt Nova den aktuellen Stand jetzt auch bei MDBList und MAL direkt ab. Der zuletzt gespeicherte Stand wird nur genutzt, wenn die Abfrage fehlschlägt oder der Dienst keinen Einzelabruf erlaubt.
+- MDBList: Der Einzelabruf liest die gesehenen Folgen und den Pausenstand des Titels. Braucht der Titel eine ID, die der Einzelabruf nicht kennt, liest Nova den ganzen Konto-Stand.
+- Hinweis: Der Abruf beim Öffnen braucht eine Verbindung zum Dienst. Echte Konto- und Gerätetests stehen weiter aus.
+
 ## Stand 0.9.86 (23.12.2026)
 
 - Tracking: Beim Öffnen einer Titelseite fragt Nova den aktuellen Stand jetzt direkt bei Simkl ab (einzelner Titel-Abruf mit Folgen). Der zuletzt gespeicherte Stand wird nur genutzt, wenn die Abfrage fehlschlägt. Beim Wechsel der Staffel wird nicht erneut abgefragt.

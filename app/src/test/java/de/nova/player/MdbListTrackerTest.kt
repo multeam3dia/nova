@@ -1,7 +1,9 @@
 package de.nova.player
 
 import de.nova.player.core.HttpError
+import de.nova.player.core.Kind
 import de.nova.player.core.Net
+import de.nova.player.core.SourceId
 import de.nova.player.tracking.MediaKey
 import de.nova.player.tracking.MdbListTracker
 import de.nova.player.tracking.PlaybackSignal
@@ -11,10 +13,12 @@ import de.nova.player.tracking.RemoteRef
 import de.nova.player.tracking.TrackKind
 import de.nova.player.tracking.TrackerAuth
 import de.nova.player.tracking.TrackingIds
+import de.nova.player.tracking.TrackingTitle
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -137,5 +141,128 @@ class MdbListTrackerTest {
         assertEquals(PushStatus.OK, tracker.push(auth, listOf(PushCommand.Watched(ref, MediaKey.MOVIE, 10L))).single().status)
         val pause = tracker.push(auth, listOf(PushCommand.Playback(ref, MediaKey.MOVIE, PlaybackSignal.PAUSE, 40, false))).single()
         assertEquals(PushStatus.INVALID, pause.status)
+    }
+
+    @Test fun refreshTitleReadsSingleTitleHistoryAndPlayback() = runBlocking {
+        val urls = mutableListOf<String>()
+        Net.apiTransport = { url, _, _ ->
+            urls += url
+            when {
+                url.contains("/sync/history/show/tmdb/1396") ->
+                    """{"type":"show","provider":"tmdb","id":"1396","play_count":3,"truncated":false,"plays":[
+                        {"play_id":3,"watched_at":"2026-01-03T00:00:00Z","episode_id":22,"season_num":1,"episode_num":2},
+                        {"play_id":2,"watched_at":"2026-01-02T00:00:00Z","episode_id":21,"season_num":1,"episode_num":1},
+                        {"play_id":1,"watched_at":"2026-01-01T00:00:00Z","episode_id":21,"season_num":1,"episode_num":1}]}"""
+                url.contains("/sync/playback") ->
+                    """[{"show":{"title":"Serie","ids":{"tmdb":1396}},"episode":{"season":1,"number":3},"progress":42.6,"paused_at":"2026-01-04T00:00:00Z"}]"""
+                else -> error("unerwartet: $url")
+            }
+        }
+        val title = TrackingTitle(
+            "/serie", "Serie", Kind.SERIES, SourceId.SERIENSTREAM, 2020,
+            TrackingIds(tmdb = 1396, tvdb = 22), null
+        )
+        val tracker = MdbListTracker("1.0")
+        val item = tracker.refreshTitle(auth, title, TrackKind.SHOW)!!.item!!
+        assertEquals("mdblist:1396", item.remoteId)
+        assertEquals(TrackKind.SHOW, item.kind)
+        assertEquals("title", item.bucket)
+        assertEquals(setOf(MediaKey(1, 1), MediaKey(1, 2)), item.watched)
+        assertTrue(item.watchedAt.getValue(MediaKey(1, 2)) > item.watchedAt.getValue(MediaKey(1, 1)))
+        val resume = item.resume.single()
+        assertEquals(MediaKey(1, 3), resume.key)
+        assertEquals(43, resume.percent)
+        assertTrue(urls.any { it.contains("/sync/history/show/tmdb/1396") && it.contains("apikey=own-key") })
+        assertTrue(urls.none { it.contains("/sync/watched") })
+    }
+
+    @Test fun refreshTitleReadsMovieStateAndMissingTitle() = runBlocking {
+        var calls = 0
+        Net.apiTransport = { url, _, _ ->
+            calls++
+            when {
+                url.contains("/sync/history/movie/tmdb/603") ->
+                    """{"type":"movie","provider":"tmdb","id":"603","play_count":1,"truncated":false,"plays":[{"play_id":1,"watched_at":"2026-01-05T00:00:00Z"}]}"""
+                url.contains("/sync/playback") -> "[]"
+                else -> error("unerwartet: $url")
+            }
+        }
+        val title = TrackingTitle(
+            "/film", "Film", Kind.MOVIE, SourceId.SERIENSTREAM, 2020,
+            TrackingIds(tmdb = 603), null
+        )
+        val tracker = MdbListTracker("1.0")
+        val item = tracker.refreshTitle(auth, title, TrackKind.MOVIE)!!.item!!
+        assertEquals(setOf(MediaKey.MOVIE), item.watched)
+        assertTrue(item.watchedAt.getValue(MediaKey.MOVIE) > 0L)
+        assertTrue(item.resume.isEmpty())
+        assertEquals(2, calls)
+        Net.apiTransport = { _, _, _ ->
+            throw HttpError(404, "https://api.mdblist.com/sync/history/movie/tmdb/999")
+        }
+        val missing = TrackingTitle(
+            "/weg", "Weg", Kind.MOVIE, SourceId.SERIENSTREAM, 2020,
+            TrackingIds(tmdb = 999), null
+        )
+        assertNull(tracker.refreshTitle(auth, missing, TrackKind.MOVIE)?.item)
+    }
+
+    @Test fun refreshTitleReturnsNullWhenHistoryAndPlaybackAreEmpty() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            when {
+                url.contains("/sync/history/show/tmdb/1396") ->
+                    """{"type":"show","provider":"tmdb","id":"1396","play_count":0,"truncated":false,"plays":[]}"""
+                url.contains("/sync/playback") -> "[]"
+                else -> error("unerwartet: $url")
+            }
+        }
+        val title = TrackingTitle(
+            "/serie", "Serie", Kind.SERIES, SourceId.SERIENSTREAM, 2020,
+            TrackingIds(tmdb = 1396), null
+        )
+        val tracker = MdbListTracker("1.0")
+        assertNull(tracker.refreshTitle(auth, title, TrackKind.SHOW)?.item)
+    }
+
+    @Test fun refreshTitleFallsBackToFullPullWhenHistoryIsTruncated() = runBlocking {
+        val urls = mutableListOf<String>()
+        Net.apiTransport = { url, _, _ ->
+            urls += url
+            when {
+                url.contains("/sync/history/show/tmdb/1396") ->
+                    """{"type":"show","provider":"tmdb","id":"1396","truncated":true,"plays":[]}"""
+                url.contains("/sync/watched") ->
+                    """{"movies":[],"shows":[],"episodes":[{"watched_at":"2026-01-02T00:00:00Z","episode":{"season":1,"number":2,"show":{"title":"Serie","ids":{"tmdb":1396}}}}]}"""
+                url.contains("/sync/playback") -> "[]"
+                else -> error("unerwartet: $url")
+            }
+        }
+        val title = TrackingTitle(
+            "/serie", "Serie", Kind.SERIES, SourceId.SERIENSTREAM, 2020,
+            TrackingIds(tmdb = 1396), null
+        )
+        val item = MdbListTracker("1.0").refreshTitle(auth, title, TrackKind.SHOW)!!.item!!
+        assertEquals(setOf(MediaKey(1, 2)), item.watched)
+        assertTrue(urls.any { it.contains("/sync/watched") })
+    }
+
+    @Test fun refreshTitleFallsBackToFullPullWithoutSupportedId() = runBlocking {
+        val urls = mutableListOf<String>()
+        Net.apiTransport = { url, _, _ ->
+            urls += url
+            when {
+                url.contains("/sync/watched") ->
+                    """{"movies":[],"shows":[],"episodes":[{"watched_at":"2026-01-02T00:00:00Z","episode":{"season":1,"number":1,"show":{"title":"Serie","ids":{"tvdb":22}}}}]}"""
+                url.contains("/sync/playback") -> "[]"
+                else -> error("unerwartet: $url")
+            }
+        }
+        val title = TrackingTitle(
+            "/serie", "Serie", Kind.SERIES, SourceId.SERIENSTREAM, 2020,
+            TrackingIds(tvdb = 22), null
+        )
+        val item = MdbListTracker("1.0").refreshTitle(auth, title, TrackKind.SHOW)!!.item!!
+        assertEquals(setOf(MediaKey(1, 1)), item.watched)
+        assertTrue(urls.none { it.contains("/sync/history") })
     }
 }

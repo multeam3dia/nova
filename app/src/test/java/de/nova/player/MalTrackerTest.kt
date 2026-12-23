@@ -1,7 +1,9 @@
 package de.nova.player
 
 import de.nova.player.core.HttpError
+import de.nova.player.core.Kind
 import de.nova.player.core.Net
+import de.nova.player.core.SourceId
 import de.nova.player.tracking.MalTracker
 import de.nova.player.tracking.MediaKey
 import de.nova.player.tracking.PlaybackSignal
@@ -12,10 +14,12 @@ import de.nova.player.tracking.TrackerAuth
 import de.nova.player.tracking.TrackingApiException
 import de.nova.player.tracking.TrackKind
 import de.nova.player.tracking.TrackingIds
+import de.nova.player.tracking.TrackingTitle
 import de.nova.player.tracking.WatchStatus
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -123,5 +127,66 @@ class MalTrackerTest {
         val limited = tracker.push(auth, listOf(PushCommand.Watched(ref, MediaKey(null, 1), 1L))).single()
         assertEquals(PushStatus.RATE_LIMIT, limited.status)
         assertEquals(12_000L, limited.retryAfterMs)
+    }
+
+    @Test fun refreshTitleReadsLiveListStatus() = runBlocking {
+        var seen = ""
+        Net.apiTransport = { url, headers, _ ->
+            seen = url
+            assertEquals("Bearer mal-token", headers["Authorization"])
+            """{"id":16498,"title":"Anime","start_season":{"year":2013,"season":"winter"},"my_list_status":{"status":"watching","num_episodes_watched":3}}"""
+        }
+        val title = TrackingTitle(
+            "/anime", "Anime", Kind.ANIME, SourceId.ANIWORLD, 2013,
+            TrackingIds(mal = 16498), 16498
+        )
+        val item = tracker.refreshTitle(auth, title, TrackKind.ANIME)!!.item!!
+        assertTrue(seen.startsWith("https://api.myanimelist.net/v2/anime/16498?"))
+        assertTrue(seen.contains("fields=my_list_status"))
+        assertEquals("mal:16498", item.remoteId)
+        assertEquals("mal:16498", item.bucket)
+        assertEquals(TrackKind.ANIME, item.kind)
+        assertEquals(WatchStatus.WATCHING, item.status)
+        assertEquals(setOf(MediaKey(null, 1), MediaKey(null, 2), MediaKey(null, 3)), item.watched)
+        assertEquals(2013, item.year)
+        assertEquals("Anime", item.title)
+    }
+
+    @Test fun refreshTitleHandlesMissingListStatusAndNotFound() = runBlocking {
+        val title = TrackingTitle(
+            "/anime", "Anime", Kind.ANIME, SourceId.ANIWORLD, 2013,
+            TrackingIds(mal = 16498), 16498
+        )
+        Net.apiTransport = { _, _, _ -> """{"id":16498,"title":"Anime"}""" }
+        assertNull(tracker.refreshTitle(auth, title, TrackKind.ANIME)?.item)
+        Net.apiTransport = { _, _, _ ->
+            """{"id":16498,"title":"Anime","my_list_status":{"status":"plan_to_watch","num_episodes_watched":0}}"""
+        }
+        assertNull(tracker.refreshTitle(auth, title, TrackKind.ANIME)?.item)
+        Net.apiTransport = { _, _, _ ->
+            throw HttpError(404, "https://api.myanimelist.net/v2/anime/16498")
+        }
+        assertNull(tracker.refreshTitle(auth, title, TrackKind.ANIME)?.item)
+        var requests = 0
+        Net.apiTransport = { _, _, _ ->
+            requests++
+            "{}"
+        }
+        val show = TrackingTitle(
+            "/serie", "Serie", Kind.SERIES, SourceId.SERIENSTREAM, 2020,
+            TrackingIds(tvdb = 22), null
+        )
+        assertNull(tracker.refreshTitle(auth, show, TrackKind.SHOW))
+        assertEquals(0, requests)
+        Net.apiTransport = { _, _, _ ->
+            throw HttpError(401, "https://api.myanimelist.net/v2/anime/16498")
+        }
+        var status = 0
+        try {
+            tracker.refreshTitle(auth, title, TrackKind.ANIME)
+        } catch (e: TrackingApiException) {
+            status = e.status
+        }
+        assertEquals(401, status)
     }
 }

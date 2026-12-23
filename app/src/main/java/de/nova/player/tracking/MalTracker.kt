@@ -112,6 +112,55 @@ class MalTracker(
         )
     }
 
+    override suspend fun refreshTitle(
+        auth: TrackerAuth,
+        title: TrackingTitle,
+        kind: TrackKind
+    ): TitleRefresh? {
+        if (kind != TrackKind.ANIME) return null
+        val headers = headers(auth)
+            ?: throw TrackingApiException(401, null, "Anmeldung erneuern")
+        val malId = title.ids.mal ?: title.malId ?: return null
+        if (malId <= 0) return null
+        val url = "$base/anime/$malId?fields=my_list_status,start_season"
+        val raw = try {
+            throttle()
+            Net.apiText(url, headers)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: HttpError) {
+            if (e.code == 404) return TitleRefresh(null)
+            throw TrackingApiException(e.code, e.retryAfterSeconds, errorMessage(e.code))
+        } catch (e: IOException) {
+            throw TrackingApiException(0, null, "Netzwerkfehler")
+        } catch (e: Exception) {
+            throw TrackingApiException(0, null, "Anfrage fehlgeschlagen")
+        }
+        val root = parseObject(raw)
+            ?: throw TrackingApiException(0, null, "Antwort konnte nicht gelesen werden")
+        val statusObj = root["my_list_status"] as? JsonObject
+            ?: return TitleRefresh(null)
+        val count = statusObj.int("num_episodes_watched") ?: 0
+        if (count <= 0) return TitleRefresh(null)
+        val cap = minOf(count, 100_000)
+        val watched = (1..cap).mapTo(linkedSetOf()) { MediaKey(null, it) }
+        val year = (root["start_season"] as? JsonObject)?.int("year") ?: title.year
+        return TitleRefresh(
+            RemoteItem(
+                remoteId = "mal:$malId",
+                kind = TrackKind.ANIME,
+                ids = TrackingIds(mal = malId),
+                title = root.str("title")?.takeIf { it.isNotBlank() } ?: title.title,
+                year = year,
+                bucket = "mal:$malId",
+                status = mapStatus(statusObj.str("status")),
+                watched = watched,
+                watchedAt = emptyMap(),
+                resume = emptyList()
+            )
+        )
+    }
+
     override suspend fun push(auth: TrackerAuth, commands: List<PushCommand>): List<PushOutcome> {
         if (commands.isEmpty()) return emptyList()
         val headers = headers(auth)
