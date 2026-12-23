@@ -971,6 +971,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.92 (23.12.2026)
+
+- Titellisten: Hat ein Titel den Fokus, öffnet sich nach 4 Sekunden eine Schnellinfo mit vollem Namen, Beschreibung und Besetzung. Dasselbe passiert beim langen Drücken der Auswahltaste am TV, per Menü-Taste der Fernbedienung und per langem Antippen am Handy. Zurück, OK oder die Menü-Taste schließen sie wieder.
+- Titelseite: Zeigt jetzt auch Besetzung und Regie.
+- Hinweis: Echte Gerätetests für Fokus, Fernbedienung und Sichtprüfung stehen aus.
+
 ## Stand 0.9.91 (23.12.2026)
 
 - TV-Darstellung: Texte ohne eigene Farbe sind im TV-Layout jetzt hell statt dunkel. Das betrifft auch die Namen der Hauptkategorien und Bereiche in der Reihenfolge-Einstellung.

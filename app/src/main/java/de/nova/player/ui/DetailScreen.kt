@@ -84,6 +84,7 @@ import de.nova.player.data.ProgressEntry
 import de.nova.player.data.Settings
 import de.nova.player.data.SettingsStore
 import de.nova.player.data.TitleDiagnose
+import de.nova.player.data.TitleInfoLogic
 import de.nova.player.data.WatchEntry
 import de.nova.player.data.WatchLogic
 import de.nova.player.metadata.MetadataStore
@@ -1087,6 +1088,38 @@ private fun Header(
                 maxLines = 6,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 12.dp)
+            )
+        }
+        val cast = TitleInfoLogic.cast(d)
+        if (cast.isNotBlank()) {
+            Text(
+                text = "Besetzung",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(top = 12.dp)
+            )
+            Text(
+                text = cast,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+        }
+        val directors = TitleInfoLogic.directors(d)
+        if (directors.isNotBlank()) {
+            Text(
+                text = "Regie",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(top = 12.dp)
+            )
+            Text(
+                text = directors,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp)
             )
         }
     }

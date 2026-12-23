@@ -1,7 +1,10 @@
 package de.nova.player.ui
 
+import android.view.KeyEvent
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,8 +42,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -51,8 +58,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -63,8 +74,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import de.nova.player.NovaApp
 import de.nova.player.core.Card
+import de.nova.player.core.Details
+import de.nova.player.core.Errors
+import de.nova.player.data.TitleInfoLogic
+import de.nova.player.source.Sources
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
 
 /** Result of one network call, shown by every screen. */
 sealed interface Load<out T> {
@@ -86,6 +106,7 @@ private fun posterTitleStyle(): TextStyle =
     if (LocalIsTv.current) MaterialTheme.typography.bodyMedium
     else MaterialTheme.typography.bodySmall
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PosterCard(
     card: Card,
@@ -95,19 +116,35 @@ fun PosterCard(
     showKind: Boolean = false,
     /** Called when the cover takes the focus, e.g. to collapse the genre bar. */
     onFocus: (() -> Unit)? = null,
+    /** Called when the cover takes or loses the focus. */
+    onFocusState: ((Boolean) -> Unit)? = null,
+    /** A long press opens the quick info instead of the title page. */
+    onLongPress: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isTv = LocalIsTv.current
+    var wasFocused by remember { mutableStateOf(false) }
     Column(
         modifier = modifier
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .then(
-                if (onFocus != null) {
-                    Modifier.onFocusChanged { if (it.isFocused) onFocus() }
+                if (onFocus != null || onFocusState != null) {
+                    Modifier.onFocusChanged { state ->
+                        val focused = state.isFocused
+                        if (focused != wasFocused) {
+                            wasFocused = focused
+                            if (focused) onFocus?.invoke()
+                            onFocusState?.invoke(focused)
+                        }
+                    }
                 } else Modifier
             )
             .focusRing(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .then(
+                if (onLongPress != null) {
+                    Modifier.combinedClickable(onClick = onClick, onLongClick = onLongPress)
+                } else Modifier.clickable(onClick = onClick)
+            )
             .padding(if (isTv) CARD_PADDING_TV else CARD_PADDING_PHONE)
     ) {
         Box(
@@ -210,9 +247,131 @@ fun PosterGrid(
         }
     }
 
+    // The quick info over a title uses the same details and cache as the title
+    // page. It opens after a wait on focus, on a long press and on the menu key.
+    val context = LocalContext.current
+    val app = context.applicationContext as? NovaApp
+    val infoScope = rememberCoroutineScope()
+    var focusedCard by remember { mutableStateOf<Card?>(null) }
+    var infoShownForFocus by remember { mutableStateOf(false) }
+    var infoCard by remember { mutableStateOf<Card?>(null) }
+    var infoState by remember { mutableStateOf<Load<Details>>(Load.Idle) }
+    var infoJob by remember { mutableStateOf<Job?>(null) }
+    var infoSeq by remember { mutableStateOf(0) }
+    var holdJob by remember { mutableStateOf<Job?>(null) }
+
+    fun closeInfo() {
+        infoSeq += 1
+        infoJob?.cancel()
+        infoJob = null
+        infoCard = null
+        infoState = Load.Idle
+    }
+
+    fun openInfo(card: Card) {
+        holdJob?.cancel()
+        holdJob = null
+        focusedCard = card
+        infoShownForFocus = true
+        val seq = ++infoSeq
+        infoJob?.cancel()
+        infoJob = null
+        infoCard = card
+        val cached = app?.cache?.details(card.url)
+        if (cached != null) {
+            infoState = Load.Ok(cached)
+            return
+        }
+        if (app == null) {
+            infoState = Load.Fail("Details sind nicht verfügbar.")
+            return
+        }
+        infoState = Load.Loading
+        infoJob = infoScope.launch {
+            try {
+                val fetched = Sources.byId(card.source).details(card.url)
+                val normalized = if (fetched.kind == card.kind) fetched
+                else fetched.copy(kind = card.kind)
+                app.cache.putDetails(card.url, normalized)
+                if (seq == infoSeq) infoState = Load.Ok(normalized)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                if (seq == infoSeq) infoState = Load.Fail(Errors.message(t))
+            }
+        }
+    }
+
+    fun cardFocus(card: Card, focused: Boolean) {
+        if (focused) {
+            if (focusedCard?.url != card.url) {
+                holdJob?.cancel()
+                holdJob = null
+                focusedCard = card
+                infoShownForFocus = false
+            }
+        } else if (infoCard == null && focusedCard?.url == card.url) {
+            // A dialog can take the window focus. That is no focus move.
+            holdJob?.cancel()
+            holdJob = null
+            focusedCard = null
+            infoShownForFocus = false
+        }
+    }
+
+    // A title that keeps the focus shows its info after a short wait. Once
+    // closed, it waits for the next focus change instead of opening again.
+    LaunchedEffect(focusedCard?.url, infoShownForFocus, infoCard == null) {
+        val card = focusedCard ?: return@LaunchedEffect
+        if (infoShownForFocus || infoCard != null) return@LaunchedEffect
+        if (items.none { it.url == card.url }) return@LaunchedEffect
+        delay(TitleInfoLogic.FOCUS_DELAY_MS)
+        if (infoCard == null && focusedCard?.url == card.url) openInfo(card)
+    }
+
     // The grid does the focus scroll itself. An own scroll loop ran against it
     // for 18 frames and made the covers wobble while moving the focus.
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { event ->
+                val native = event.nativeKeyEvent
+                val code = native.keyCode
+                val select = code == KeyEvent.KEYCODE_DPAD_CENTER ||
+                    code == KeyEvent.KEYCODE_ENTER ||
+                    code == KeyEvent.KEYCODE_NUMPAD_ENTER
+                if (code == KeyEvent.KEYCODE_MENU) {
+                    // The menu key of a remote opens the info right away.
+                    if (event.type == KeyEventType.KeyDown && native.repeatCount == 0) {
+                        focusedCard?.let { openInfo(it) }
+                    }
+                    true
+                } else if (select) {
+                    if (event.type == KeyEventType.KeyDown) {
+                        if (native.repeatCount == 0) {
+                            val card = focusedCard
+                            if (card != null) {
+                                holdJob?.cancel()
+                                holdJob = infoScope.launch {
+                                    delay(TitleInfoLogic.TV_HOLD_MS)
+                                    val current = focusedCard
+                                    if (current != null && current.url == card.url &&
+                                        infoCard == null
+                                    ) {
+                                        openInfo(current)
+                                    }
+                                }
+                            }
+                        }
+                        false
+                    } else {
+                        holdJob?.cancel()
+                        holdJob = null
+                        false
+                    }
+                } else false
+            }
+    ) {
         // A card must fit the window together with its title. On a TV the grid
         // gets shorter when the "Weiterschauen" row is above it. The columns
         // stay 5 and the poster keeps its 7:10 shape, but a card may get a
@@ -245,6 +404,7 @@ fun PosterGrid(
             // A cover keeps its key when the list around it changes, so a filter
             // or a new page never throws the focus away.
             gridItemsIndexed(items, key = { _, card -> card.url }) { index, card ->
+                val cardRequester = remember(card.url) { FocusRequester() }
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.TopCenter
@@ -253,8 +413,11 @@ fun PosterGrid(
                         card = card,
                         onClick = { onOpen(card) },
                         showKind = showKind,
-                        focusRequester = if (focusFirst && index == 0) firstFocus else null,
+                        focusRequester = if (focusFirst && index == 0) firstFocus
+                        else cardRequester,
                         onFocus = onItemFocus,
+                        onFocusState = { focused -> cardFocus(card, focused) },
+                        onLongPress = { openInfo(card) },
                         modifier = if (fitWidth != null) Modifier.widthIn(max = fitWidth) else Modifier
                     )
                 }
@@ -265,6 +428,14 @@ fun PosterGrid(
                 item(key = "footer", span = { GridItemSpan(maxLineSpan) }) { footer() }
             }
         }
+    }
+
+    infoCard?.let { card ->
+        TitleInfoDialog(
+            card = card,
+            state = infoState,
+            onDismiss = { closeInfo() }
+        )
     }
 }
 
