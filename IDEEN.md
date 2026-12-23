@@ -969,6 +969,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.82 (23.12.2026)
+
+- Tracking: Die Client-IDs für Simkl, MAL und MDBList werden jetzt beim Release aus GitHub-Repository-Variablen gelesen und in die App eingebaut. Eine Codeänderung ist dafür nicht nötig. Fehlen die Variablen oder sind sie leer, bleiben die IDs leer und die App zeigt weiter „Client-ID fehlt“.
+- MDBList: Mit eingetragener Client-ID lässt sich MDBList per Gerätecode mit dem eigenen Konto verbinden. Der eingebaute API-Schlüssel für Metadaten und ein eigener MDBList-Schlüssel fürs Tracking bleiben unverändert.
+- Hinweis: Echte Konto- und Gerätetests mit Simkl, MAL und MDBList stehen weiter aus.
+
 ## Stand 0.9.81 (22.12.2026)
 
 - Tracking (optional, standardmäßig aus): In den Einstellungen lässt sich Tracking einschalten und mit eigenen Konten bei Simkl, MDBList und MAL verbinden. Simkl und MDBList nutzen Gerätecode, MAL eine eingefügte Redirect-URL. MDBList nutzt ein eigenes Konto mit eigenem API-Schlüssel oder OAuth und nie den eingebauten Metadaten-Schlüssel.
