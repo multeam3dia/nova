@@ -351,7 +351,7 @@ class TrackingManager(
         for (binding in localBindings) {
             val local = scoped.firstOrNull { it.titleKey == binding.titleKey } ?: continue
             if (plan.imports(local.scope) != service) continue
-            val remote = snapshot.items.firstOrNull { it.remoteId == binding.remoteId && it.bucket == binding.bucket }
+            val remote = snapshotItemFor(snapshot, binding)
                 ?: snapshot.items.firstOrNull {
                     it.bucket == binding.bucket &&
                         kindCompatible(local.kind, it.kind, service) &&
@@ -469,7 +469,7 @@ class TrackingManager(
             val local = scoped.firstOrNull { it.titleKey == binding.titleKey } ?: continue
             if (!isParallel(local)) continue
             if (trackKindOf(local.kind) !in caps.kinds) continue
-            val remote = snapshot.items.firstOrNull { it.remoteId == binding.remoteId && it.bucket == binding.bucket }
+            val remote = snapshotItemFor(snapshot, binding)
                 ?: snapshot.items.firstOrNull {
                     it.bucket == binding.bucket &&
                         kindCompatible(local.kind, it.kind, service) &&
@@ -714,9 +714,7 @@ class TrackingManager(
         val binding = store.bindings(profile).firstOrNull {
             it.service == service && it.titleKey == titleKey && it.bucket == target.ref.bucket
         } ?: return null
-        val item = snapshot?.items?.firstOrNull {
-            it.remoteId == binding.remoteId && it.bucket == binding.bucket
-        } ?: snapshot?.items?.firstOrNull {
+        val item = snapshotItemFor(snapshot, binding) ?: snapshot?.items?.firstOrNull {
             it.bucket == binding.bucket && idsMatch(target.ref.ids, it.ids)
         } ?: return null
         val base = store.baseline(profile, binding.titleKey, service, binding.bucket)
@@ -1082,9 +1080,7 @@ class TrackingManager(
                 profile, resolvedTitle, service, episode.season, episode.number, snapshot, bindings
             ) ?: continue
             val binding = bindings.firstOrNull { it.bucket == target.ref.bucket } ?: continue
-            val item = snapshot.items.firstOrNull {
-                it.remoteId == binding.remoteId && it.bucket == binding.bucket
-            } ?: snapshot.items.firstOrNull {
+            val item = snapshotItemFor(snapshot, binding) ?: snapshot.items.firstOrNull {
                 it.bucket == binding.bucket && idsMatch(target.ref.ids, it.ids)
             } ?: continue
             val allProgress = libraryPort.progress(profile)
@@ -1162,6 +1158,7 @@ class TrackingManager(
         val resolved = resolver.resolveTitle(profile, kind, titleKey, title, source) ?: return false
         val numbering = if (kind == Kind.ANIME && (
                 remote.bucket.startsWith("mal:") ||
+                    remote.bucket.startsWith("simkl:") ||
                     remote.watched.any { it.season == null } ||
                     remote.resume.any { it.key.season == null }
                 )
@@ -1234,9 +1231,7 @@ class TrackingManager(
         val binding = candidates.firstOrNull { it.bucket == computed?.ref?.bucket }
             ?: candidates.singleOrNull()?.takeIf { computed == null || it.manual }
             ?: return computed
-        val item = snapshot?.items?.firstOrNull {
-            it.remoteId == binding.remoteId && it.bucket == binding.bucket
-        } ?: snapshot?.items?.firstOrNull {
+        val item = snapshotItemFor(snapshot, binding) ?: snapshot?.items?.firstOrNull {
             it.bucket == binding.bucket && computed != null && idsMatch(computed.ref.ids, it.ids)
         }
         val key = computed?.key
@@ -1252,6 +1247,14 @@ class TrackingManager(
         return TrackingTarget(service, ref, key)
     }
 
+    // A manual binding from a Simkl search result can use "simkl:<id>" while the
+    // synced anime entry uses "mal:<id>". The remote ID stays the same.
+    private fun snapshotItemFor(snapshot: RemoteSnapshot?, binding: TrackingBinding): RemoteItem? {
+        val items = snapshot?.items ?: return null
+        return items.firstOrNull { it.remoteId == binding.remoteId && it.bucket == binding.bucket }
+            ?: items.firstOrNull { it.remoteId == binding.remoteId }
+    }
+
     private fun manualKey(
         kind: Kind,
         season: Int,
@@ -1261,7 +1264,9 @@ class TrackingManager(
         kind == Kind.MOVIE -> MediaKey.MOVIE
         kind == Kind.SERIES && season > 0 && number > 0 -> MediaKey(season, number)
         kind == Kind.ANIME && number <= 0 ->
-            if (binding.bucket.startsWith("mal:")) MediaKey(null, 1) else MediaKey.MOVIE
+            if (binding.bucket.startsWith("mal:") || binding.bucket.startsWith("simkl:")) {
+                MediaKey(null, 1)
+            } else MediaKey.MOVIE
         else -> null
     }
 
@@ -1367,7 +1372,7 @@ class TrackingManager(
         remote: RemoteItem?,
         service: TrackingService
     ): RemoteRef? {
-        val item = remote?.takeIf { it.bucket == binding.bucket }
+        val item = remote?.takeIf { it.bucket == binding.bucket || it.remoteId == binding.remoteId }
         if (item != null) {
             return RemoteRef(item.kind, item.ids, binding.bucket, item.title.ifBlank { local.titleText }, item.year)
         }
@@ -1441,6 +1446,7 @@ class TrackingManager(
         if (kind == Kind.ANIME && (
                 key?.season == null ||
                     item.bucket.startsWith("mal:") ||
+                    item.bucket.startsWith("simkl:") ||
                     item.watched.any { it.season == null } ||
                     item.resume.any { it.key.season == null }
                 )
@@ -1482,7 +1488,8 @@ class TrackingManager(
 
     private fun hasAnyId(ids: TrackingIds): Boolean =
         !ids.imdb.isNullOrBlank() || ids.tmdb != null || ids.tvdb != null ||
-            ids.mal != null || ids.kitsu != null || !ids.mdblist.isNullOrBlank()
+            ids.mal != null || ids.kitsu != null || !ids.mdblist.isNullOrBlank() ||
+            ids.simkl != null
 
     private fun trackKindOf(kind: Kind): TrackKind = when (kind) {
         Kind.MOVIE -> TrackKind.MOVIE

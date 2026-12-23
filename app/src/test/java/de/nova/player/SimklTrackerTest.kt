@@ -149,25 +149,116 @@ class SimklTrackerTest {
         assertTrue(show.resume.isEmpty())
     }
 
-    @Test fun searchUsesKindPathAndDropsItemsWithoutIds() = runBlocking {
+    @Test fun searchUsesTvPathAndSimklIds() = runBlocking {
         Net.apiTransport = { url, headers, _ ->
-            assertTrue(url.startsWith("https://api.simkl.com/search/show?"))
-            assertTrue(url.contains("q=Anime"))
+            assertTrue(url.startsWith("https://api.simkl.com/search/tv?"))
+            assertTrue(url.contains("q=Dexter"))
             assertTrue(url.contains("limit=10"))
             assertTrue(url.contains("extended=full"))
             assertTrue(url.contains("client_id=cid"))
             assertEquals("Bearer token", headers["Authorization"])
             assertEquals("Nova/1.0", headers["User-Agent"])
-            """{"show":[{"title":"Serie","year":2020,"ids":{"simkl":5,"tvdb":22,"kitsu":7}},{"title":"Ohne IDs"}]}"""
+            """[{"title":"Dexter","year":2006,"ids":{"simkl_id":11121,"slug":"dexter","tmdb":"1405"}},{"title":"Ohne IDs"}]"""
         }
-        val items = tracker.search(auth, "Anime", TrackKind.SHOW)
+        val items = tracker.search(auth, "Dexter", TrackKind.SHOW)
         assertEquals(1, items.size)
-        assertEquals("Serie", items.single().title)
+        assertEquals("Dexter", items.single().title)
         assertEquals(TrackKind.SHOW, items.single().kind)
         assertEquals("title", items.single().bucket)
-        assertEquals(22, items.single().ids.tvdb)
-        assertEquals(7, items.single().ids.kitsu)
+        assertEquals(11121, items.single().ids.simkl)
+        assertEquals(1405, items.single().ids.tmdb)
         assertTrue(items.single().watched.isEmpty())
         assertTrue(items.single().resume.isEmpty())
+    }
+
+    @Test fun animeSnapshotUsesShowWrapperAndSeasons() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            when {
+                url.contains("/sync/all-items/anime") ->
+                    """{"anime":[{"show":{"title":"Shingeki no Kyojin Season 2","year":2017,"ids":{"simkl":439744,"mal":25777,"tmdb":"1429"}},"status":"watching","seasons":[{"number":1,"episodes":[{"number":26,"watched_at":"2026-01-02T00:00:00Z"},{"number":27}]}]}]}"""
+                url.contains("/sync/playback") -> "[]"
+                else -> "{}"
+            }
+        }
+        val snapshot = tracker.pull(auth)
+        val anime = snapshot.items.single()
+        assertEquals("Shingeki no Kyojin Season 2", anime.title)
+        assertEquals(439744, anime.ids.simkl)
+        assertEquals(25777, anime.ids.mal)
+        assertEquals("mal:25777", anime.bucket)
+        assertEquals(TrackKind.ANIME, anime.kind)
+        assertEquals(setOf(MediaKey(null, 26)), anime.watched)
+    }
+
+    @Test fun episodePullFallsBackToOriginalOn400() = runBlocking {
+        val urls = mutableListOf<String>()
+        Net.apiTransport = { url, _, _ ->
+            urls += url
+            when {
+                url.contains("/sync/all-items/shows") && url.contains("include_all_episodes=yes") ->
+                    throw HttpError(400, url)
+                url.contains("/sync/all-items/shows") ->
+                    """{"shows":[{"show":{"title":"Dexter","ids":{"simkl":11121}},"seasons":[{"number":1,"episodes":[{"number":1,"watched_at":"2026-01-02T00:00:00Z"}]}]}]}"""
+                url.contains("/sync/playback") -> "[]"
+                else -> "{}"
+            }
+        }
+        val snapshot = tracker.pull(auth)
+        assertEquals(11121, snapshot.items.single().ids.simkl)
+        assertTrue(urls.any { it.contains("/sync/all-items/shows") && it.contains("include_all_episodes=yes") })
+        assertTrue(urls.any { it.contains("/sync/all-items/shows") && it.contains("include_all_episodes=original") })
+    }
+
+    @Test fun animeSearchUsesSimklIdAndWritesItWhenMalIsMissing() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            assertTrue(url.startsWith("https://api.simkl.com/search/anime?"))
+            """[{"title":"Cowboy Bebop","year":1998,"ids":{"simkl_id":37089,"slug":"cowboy-bebop","tmdb":"30991"}}]"""
+        }
+        val item = tracker.search(auth, "Cowboy", TrackKind.ANIME).single()
+        assertEquals(37089, item.ids.simkl)
+        assertEquals("simkl:37089", item.bucket)
+        assertEquals(TrackKind.ANIME, item.kind)
+
+        var body = ""
+        Net.jsonTransport = { _, _, json ->
+            body = json
+            "{}"
+        }
+        val ref = RemoteRef(TrackKind.ANIME, item.ids, item.bucket, item.title, item.year)
+        val out = tracker.push(auth, listOf(PushCommand.Watched(ref, MediaKey(null, 1), 0L))).single()
+        assertEquals(PushStatus.OK, out.status)
+        assertTrue(body.contains("\"simkl\":37089"))
+        assertTrue(body.contains("\"anime\":["))
+        assertFalse(body.contains("\"mal\""))
+    }
+
+    @Test fun pullAsksForExternalIdsAndEpisodes() = runBlocking {
+        val urls = mutableListOf<String>()
+        Net.apiTransport = { url, _, _ ->
+            urls += url
+            when {
+                url.contains("/sync/all-items/shows") ->
+                    """{"shows":[{"show":{"title":"Dexter","ids":{"simkl":11121,"imdb":"tt0773262","tmdb":1405,"tvdb":79349}},"status":"watching","seasons":[{"number":1,"episodes":[{"number":1,"watched_at":"2026-01-02T00:00:00Z"},{"number":2}]}]}]}"""
+                url.contains("/sync/all-items/anime") -> """{"anime":[]}"""
+                url.contains("/sync/all-items/movies") -> """{"movies":[]}"""
+                else -> "[]"
+            }
+        }
+        val snapshot = tracker.pull(auth)
+        val show = snapshot.items.single()
+        assertEquals("Dexter", show.title)
+        assertEquals(11121, show.ids.simkl)
+        assertEquals(1405, show.ids.tmdb)
+        assertEquals("tt0773262", show.ids.imdb)
+        assertEquals(79349, show.ids.tvdb)
+        assertEquals(setOf(MediaKey(1, 1)), show.watched)
+        val showsUrl = urls.first { it.contains("/sync/all-items/shows") }
+        assertTrue(showsUrl.contains("extended=full"))
+        assertTrue(showsUrl.contains("episode_watched_at=yes"))
+        assertTrue(showsUrl.contains("include_all_episodes=yes"))
+        val moviesUrl = urls.first { it.contains("/sync/all-items/movies") }
+        assertTrue(moviesUrl.contains("extended=full"))
+        val animeUrl = urls.first { it.contains("/sync/all-items/anime") }
+        assertTrue(animeUrl.contains("episode_watched_at=yes"))
     }
 }

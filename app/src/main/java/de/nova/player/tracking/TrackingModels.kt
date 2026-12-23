@@ -43,7 +43,8 @@ data class TrackingIds(
     val tvdb: Int? = null,
     val mal: Int? = null,
     val kitsu: Int? = null,
-    val mdblist: String? = null
+    val mdblist: String? = null,
+    val simkl: Int? = null
 )
 
 data class RemoteResume(

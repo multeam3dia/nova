@@ -969,6 +969,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.84 (23.12.2026)
+
+- Simkl: Die Zuordnung sucht Serien jetzt unter dem richtigen Suchtyp. „Dexter“ und andere Serien erscheinen im Zuordnungsdialog. Treffer mit nur einer Simkl-ID lassen sich zuordnen und senden.
+- Simkl: Der Abgleich liest jetzt externe IDs und gesehene Folgen mit ein. Titel aus der eigenen Liste werden damit automatisch zugeordnet, und der Simkl-Stand wird übernommen. Anime wird dabei richtig gelesen.
+- Einstellungen: Nach dem Verbinden von Simkl, MDBList oder MAL startet der Abgleich automatisch, wenn „Automatisch abgleichen“ an ist.
+- Hinweis: Wer Simkl schon vor diesem Update verbunden hatte, tippt einmal auf „Jetzt abgleichen“, damit der alte Stand neu geladen wird. Echte Konto- und Gerätetests stehen weiter aus.
+
 ## Stand 0.9.83 (23.12.2026)
 
 - Suche: Neben dem Suchfeld gibt es jetzt einen Mikrofon-Knopf für die Sprachsuche. Der Knopf erscheint nur, wenn das Gerät einen Sprachdienst hat, und ist auch mit der TV-Fernbedienung erreichbar. Der erkannte Text landet im Suchfeld und startet die Suche; Zwischentexte erscheinen schon während des Sprechens. Beim ersten Druck fragt die App nach der Mikrofon-Berechtigung.

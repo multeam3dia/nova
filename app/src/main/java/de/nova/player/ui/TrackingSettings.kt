@@ -195,30 +195,37 @@ private fun TrackingSettingsOn(
 
     val syncConfig = settings.trackingConfig()
     val plan = TrackingSelection.plan(syncConfig)
-    FilledTonalButton(
-        onClick = {
-            val blocked = TrackingSettingsLogic.syncBlockedMessage(syncConfig, plan)
-            if (blocked != null) {
-                syncNote = blocked
-            } else if (!syncing) {
-                syncing = true
-                syncNote = null
-                scope.launch {
-                    try {
-                        val report = app.tracking.syncNow(profile)
-                        val lines = TrackingSettingsLogic.reportMessages(report.services)
-                        syncNote = if (lines.isEmpty()) "Abgleich abgeschlossen."
-                        else lines.joinToString("\n")
-                    } catch (c: CancellationException) {
-                        throw c
-                    } catch (_: Throwable) {
-                        syncNote = "Abgleich fehlgeschlagen."
-                    } finally {
-                        syncing = false
-                    }
+    var lastConnected by remember(profile) { mutableStateOf(connected) }
+    val startSync: () -> Unit = {
+        val blocked = TrackingSettingsLogic.syncBlockedMessage(syncConfig, plan)
+        if (blocked != null) {
+            syncNote = blocked
+        } else if (!syncing) {
+            syncing = true
+            syncNote = null
+            scope.launch {
+                try {
+                    val report = app.tracking.syncNow(profile)
+                    val lines = TrackingSettingsLogic.reportMessages(report.services)
+                    syncNote = if (lines.isEmpty()) "Abgleich abgeschlossen."
+                    else lines.joinToString("\n")
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (_: Throwable) {
+                    syncNote = "Abgleich fehlgeschlagen."
+                } finally {
+                    syncing = false
                 }
             }
-        },
+        }
+    }
+    LaunchedEffect(connected) {
+        val added = connected - lastConnected
+        lastConnected = connected
+        if (added.isNotEmpty() && syncConfig.autoSync) startSync()
+    }
+    FilledTonalButton(
+        onClick = startSync,
         enabled = !syncing,
         modifier = Modifier
             .padding(horizontal = 14.dp, vertical = 6.dp)

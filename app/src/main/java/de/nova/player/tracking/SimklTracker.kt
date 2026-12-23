@@ -40,13 +40,20 @@ class SimklTracker(
     override suspend fun pull(auth: TrackerAuth): RemoteSnapshot {
         val token = bearerToken(auth) ?: throw TrackingApiException(401, null, "Anmeldung fehlt")
         val builders = LinkedHashMap<String, ItemBuilder>()
-        fetchCollection("$base/sync/all-items/movies", token) { root ->
+        // "full" adds the external IDs and (for shows/anime) the episode
+        // lists. Without it the snapshot has only Simkl IDs and no watched
+        // episodes, so nothing can be matched or imported.
+        fetchCollection(
+            "$base/sync/all-items/movies",
+            token,
+            listOf("extended" to "full")
+        ) { root ->
             parseMovies(root, builders)
         }
-        fetchCollection("$base/sync/all-items/shows", token) { root ->
+        fetchEpisodes("$base/sync/all-items/shows", token) { root ->
             parseShows(root, builders)
         }
-        fetchCollection("$base/sync/all-items/anime", token) { root ->
+        fetchEpisodes("$base/sync/all-items/anime", token) { root ->
             parseAnime(root, builders)
         }
         fetchCollection("$base/sync/playback", token) { root ->
@@ -113,7 +120,7 @@ class SimklTracker(
         val token = bearerToken(auth) ?: return emptyList()
         val type = when (kind) {
             TrackKind.MOVIE -> "movie"
-            TrackKind.SHOW -> "show"
+            TrackKind.SHOW -> "tv"
             TrackKind.ANIME -> "anime"
         }
         val url = apiUrl(
@@ -136,13 +143,11 @@ class SimklTracker(
             }
             if (title.isBlank()) continue
             val year = titleObj.int("year") ?: obj.int("year")
-            val ids = if (kind == TrackKind.ANIME) {
-                info.ids.mal?.let { TrackingIds(mal = it) } ?: continue
-            } else {
-                info.ids
-            }
+            val ids = info.ids
             val bucket = if (kind == TrackKind.ANIME) {
-                "mal:${ids.mal}"
+                ids.mal?.let { "mal:$it" }
+                    ?: ids.simkl?.let { "simkl:$it" }
+                    ?: continue
             } else {
                 "title"
             }
@@ -161,9 +166,42 @@ class SimklTracker(
         return out
     }
 
+    private suspend fun fetchEpisodes(
+        path: String,
+        token: String,
+        onRoot: (JsonElement) -> Unit
+    ) {
+        val variants = listOf(
+            listOf(
+                "extended" to "full",
+                "episode_watched_at" to "yes",
+                "include_all_episodes" to "yes"
+            ),
+            // A very large library can hit the episode limit. "original"
+            // returns only recorded episodes and is much smaller.
+            listOf(
+                "extended" to "full",
+                "episode_watched_at" to "yes",
+                "include_all_episodes" to "original"
+            )
+        )
+        var failure: TrackingApiException? = null
+        for (extra in variants) {
+            try {
+                fetchCollection(path, token, extra, onRoot)
+                return
+            } catch (e: TrackingApiException) {
+                if (e.status != 400) throw e
+                failure = e
+            }
+        }
+        throw failure ?: TrackingApiException(0, null, "Anfrage fehlgeschlagen")
+    }
+
     private suspend fun fetchCollection(
         path: String,
         token: String,
+        extra: List<Pair<String, String>> = emptyList(),
         onRoot: (JsonElement) -> Unit
     ) {
         val seenCursors = HashSet<String>()
@@ -171,8 +209,8 @@ class SimklTracker(
         var pages = 0
         while (pages < MAX_PAGES) {
             pages++
-            val extra = cursor?.let { listOf("cursor" to it) }.orEmpty()
-            val root = requestJson(apiUrl(path, extra), token)
+            val params = extra + cursor?.let { listOf("cursor" to it) }.orEmpty()
+            val root = requestJson(apiUrl(path, params), token)
             onRoot(root)
             val next = nextCursor(root)
             if (next == null || !seenCursors.add(next)) break
@@ -312,11 +350,10 @@ class SimklTracker(
                 group.forEachIndexed { i, command ->
                     if (validFlags[i]) episodes += command.key.number
                 }
-                val mal = ref.ids.mal ?: 0
                 buildJsonObject {
                     putJsonArray("anime") {
                         addJsonObject {
-                            put("ids", buildJsonObject { put("mal", mal) })
+                            put("ids", animeIds(ref.ids))
                             putJsonArray("episodes") {
                                 episodes.sorted().forEach { episode ->
                                     addJsonObject { put("number", episode) }
@@ -361,16 +398,14 @@ class SimklTracker(
                 }
             }
             TrackKind.ANIME -> {
-                val mal = ref.ids.mal
+                val ids = animeIds(ref.ids)
                 val number = command.key.number
-                if (mal == null || mal <= 0 || number <= 0) {
+                if (ids.isEmpty() || number <= 0) {
                     return invalid("Ungültige Zuordnung")
                 }
                 buildJsonObject {
                     put("progress", command.percent.coerceIn(0, 100))
-                    put("anime", buildJsonObject {
-                        put("ids", buildJsonObject { put("mal", mal) })
-                    })
+                    put("anime", buildJsonObject { put("ids", ids) })
                     put("episode", buildJsonObject { put("number", number) })
                 }
             }
@@ -394,9 +429,7 @@ class SimklTracker(
             }
             TrackKind.ANIME -> {
                 collection = "anime"
-                val mal = ref.ids.mal
-                if (mal == null || mal <= 0) return invalid("Ungültige Zuordnung")
-                ids = buildJsonObject { put("mal", mal) }
+                ids = animeIds(ref.ids)
             }
         }
         if (ids.isEmpty()) return invalid("Ungültige Zuordnung")
@@ -415,8 +448,16 @@ class SimklTracker(
         TrackKind.MOVIE -> movieIds(ref.ids).isNotEmpty() && key.isMovie
         TrackKind.SHOW -> showIds(ref.ids).isNotEmpty() &&
             key.season != null && key.season > 0 && key.number > 0
-        TrackKind.ANIME -> ref.ids.mal != null && ref.ids.mal > 0 && key.number > 0
+        TrackKind.ANIME -> hasAnimeId(ref.ids) && key.number > 0
     }
+
+    private fun animeIds(ids: TrackingIds): JsonObject = buildJsonObject {
+        ids.mal?.takeIf { it > 0 }?.let { put("mal", it) }
+        ids.simkl?.takeIf { it > 0 }?.let { put("simkl", it) }
+    }
+
+    private fun hasAnimeId(ids: TrackingIds): Boolean =
+        (ids.mal != null && ids.mal > 0) || (ids.simkl != null && ids.simkl > 0)
 
     private fun parseMovies(root: JsonElement, builders: MutableMap<String, ItemBuilder>) {
         for (element in entries(root, "movies")) {
@@ -459,7 +500,8 @@ class SimklTracker(
     private fun parseAnime(root: JsonElement, builders: MutableMap<String, ItemBuilder>) {
         for (element in entries(root, "anime")) {
             val entry = element as? JsonObject ?: continue
-            val anime = entry["anime"] as? JsonObject ?: entry
+            // /sync/all-items/anime nests the media object under "show".
+            val anime = entry["show"] as? JsonObject ?: entry["anime"] as? JsonObject ?: entry
             val idsObj = (anime["ids"] as? JsonObject) ?: (entry["ids"] as? JsonObject)
             val info = parseIds(idsObj)
             val title = anime.str("title") ?: entry.str("title") ?: ""
@@ -515,6 +557,25 @@ class SimklTracker(
                 if (!isWatched(episodeEntry, episode)) continue
                 val at = epoch(watchedAt(episodeEntry, episode))
                 out += MediaKey(null, number) to at
+            }
+        }
+        val seasonsArrays = buildList {
+            (anime["seasons"] as? JsonArray)?.let(::add)
+            if (entry !== anime) (entry["seasons"] as? JsonArray)?.let(::add)
+        }
+        for (seasons in seasonsArrays) {
+            for (seasonElement in seasons) {
+                val seasonObj = seasonElement as? JsonObject ?: continue
+                val episodes = seasonObj["episodes"] as? JsonArray ?: continue
+                for (episodeElement in episodes) {
+                    val episodeEntry = episodeElement as? JsonObject ?: continue
+                    val episode = episodeEntry["episode"] as? JsonObject ?: episodeEntry
+                    val number = episode.int("number") ?: episodeEntry.int("number") ?: continue
+                    if (number <= 0) continue
+                    if (!isWatched(episodeEntry, episode)) continue
+                    val at = epoch(watchedAt(episodeEntry, episode))
+                    out += MediaKey(null, number) to at
+                }
             }
         }
         return out
@@ -609,7 +670,7 @@ class SimklTracker(
             return existing
         }
         val outIds = if (kind == TrackKind.ANIME) {
-            info.ids.mal?.let { TrackingIds(mal = it) } ?: TrackingIds()
+            TrackingIds(mal = info.ids.mal, simkl = info.ids.simkl)
         } else {
             info.ids
         }
@@ -655,21 +716,25 @@ class SimklTracker(
 
     private fun parseIds(obj: JsonObject?): IdsInfo {
         if (obj == null) return IdsInfo(TrackingIds(), null)
+        val simkl = obj.str("simkl", "simkl_id", "simklid")
         return IdsInfo(
             ids = TrackingIds(
                 imdb = obj.str("imdb", "imdbid"),
                 tmdb = obj.int("tmdb", "tmdbid"),
                 tvdb = obj.int("tvdb", "tvdbid"),
                 mal = obj.int("mal", "malid"),
-                kitsu = obj.int("kitsu", "kitsuid")
+                kitsu = obj.int("kitsu", "kitsuid"),
+                simkl = simkl?.toIntOrNull()
             ),
-            simkl = obj.str("simkl", "simklid")
+            simkl = simkl
         )
     }
 
     private fun hasUsableSearchIds(info: IdsInfo, kind: TrackKind): Boolean {
-        if (kind == TrackKind.ANIME) return info.ids.mal != null
+        // Search results carry only the Simkl ID, a slug and sometimes TMDB.
+        if (info.simkl != null) return true
         val ids = info.ids
+        if (kind == TrackKind.ANIME) return ids.mal != null
         return ids.imdb != null || ids.tmdb != null || ids.tvdb != null ||
             ids.mal != null || ids.kitsu != null
     }
@@ -700,7 +765,8 @@ class SimklTracker(
         tvdb = existing.tvdb ?: incoming.tvdb,
         mal = existing.mal ?: incoming.mal,
         kitsu = existing.kitsu ?: incoming.kitsu,
-        mdblist = existing.mdblist ?: incoming.mdblist
+        mdblist = existing.mdblist ?: incoming.mdblist,
+        simkl = existing.simkl ?: incoming.simkl
     )
 
     private fun movieIds(ids: TrackingIds): JsonObject = buildJsonObject {
@@ -709,6 +775,7 @@ class SimklTracker(
         ids.tvdb?.let { put("tvdb", it) }
         ids.mal?.let { put("mal", it) }
         ids.kitsu?.let { put("kitsu", it) }
+        ids.simkl?.let { put("simkl", it) }
     }
 
     private fun showIds(ids: TrackingIds): JsonObject = buildJsonObject {
@@ -717,6 +784,7 @@ class SimklTracker(
         ids.tvdb?.let { put("tvdb", it) }
         ids.mal?.let { put("mal", it) }
         ids.kitsu?.let { put("kitsu", it) }
+        ids.simkl?.let { put("simkl", it) }
     }
 
     private fun wireStatus(status: WatchStatus): String? = when (status) {

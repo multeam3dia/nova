@@ -855,6 +855,36 @@ class TrackingManagerTest {
         assertEquals(2, watched.ref.ids.mal)
     }
 
+    @Test fun manualAnimeBindingFromSimklSearchUsesSnapshotItem() = runBlocking {
+        val url = "/anime/show/staffel-1/episode-1"
+        val titleKey = titleUrl(url)
+        val localEntry = entry(key = "ep1", finished = false, kind = Kind.ANIME, url = url)
+        val snapshotItem = RemoteItem(
+            remoteId = "simkl:anime:439744", kind = TrackKind.ANIME,
+            ids = TrackingIds(mal = 16498, simkl = 439744), title = "Show",
+            bucket = "mal:16498", watched = setOf(MediaKey(null, 1)),
+            watchedAt = mapOf(MediaKey(null, 1) to 500L)
+        )
+        val source = Provider(TrackingService.SIMKL).apply {
+            snapshot = RemoteSnapshot(TrackingService.SIMKL, listOf(snapshotItem), 1L)
+        }
+        val store = MemoryStore()
+        val library = ProgressPort(listOf(localEntry))
+        val config = TrackingConfig(
+            enabled = true, connected = setOf(TrackingService.SIMKL), importService = null,
+            animeMode = AnimeTrackingMode.SIMKL_MDBLIST
+        )
+        val m = manager(config, store, listOf(source), library)
+        val picked = RemoteItem(
+            remoteId = "simkl:anime:439744", kind = TrackKind.ANIME,
+            ids = TrackingIds(simkl = 439744, tmdb = 1), title = "Show", bucket = "simkl:439744"
+        )
+        assertTrue(m.bindManually("p", TrackingService.SIMKL, titleKey, Kind.ANIME, "Show", SourceId.ANIWORLD, picked))
+        val report = m.sync("p")
+        assertEquals(0, report.services.single().unassigned)
+        assertTrue(library.saved.any { it.key == localEntry.key && it.finished })
+    }
+
     @Test fun resolveConflictChooseLocalUsesBindingWithoutLocalProgressEntry() = runBlocking {
         val url = "/show/staffel-1/episode-1"
         val titleKey = titleUrl(url)

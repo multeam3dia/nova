@@ -4,8 +4,13 @@ import de.nova.player.core.Kind
 import de.nova.player.core.SourceId
 import de.nova.player.tracking.MediaKey
 import de.nova.player.tracking.PlaybackSignal
+import de.nova.player.tracking.RemoteItem
+import de.nova.player.tracking.RemoteSnapshot
 import de.nova.player.tracking.ServiceReport
+import de.nova.player.tracking.TrackKind
 import de.nova.player.tracking.TrackingCodec
+import de.nova.player.tracking.TrackingIds
+import de.nova.player.tracking.TrackingService
 import de.nova.player.tracking.TrackingIntent
 import de.nova.player.tracking.TrackingOutboxPolicy
 import de.nova.player.tracking.TrackingState
@@ -79,6 +84,17 @@ class TrackingPersistenceTest {
         assertEquals(state, TrackingCodec.decodeState(TrackingCodec.encodeState(state)))
         assertEquals(MediaKey(null, 7), MediaKey.parse("a:7"))
         assertEquals("s:2:e:4", MediaKey(2, 4).wire())
+    }
+
+    @Test fun remoteSnapshotCodecRoundTripsSimklIds() {
+        val item = RemoteItem(
+            remoteId = "simkl:show:11121", kind = TrackKind.SHOW,
+            ids = TrackingIds(imdb = "tt0773262", tmdb = 1405, simkl = 11121),
+            title = "Dexter", year = 2006, bucket = "title",
+            watched = setOf(MediaKey(1, 1))
+        )
+        val snapshot = RemoteSnapshot(TrackingService.SIMKL, listOf(item), 1L)
+        assertEquals(snapshot, TrackingCodec.decodeRemoteSnapshot(TrackingCodec.encodeRemoteSnapshot(snapshot)))
     }
 
     @Test fun reportCodecRoundTripsUnassignedCount() {

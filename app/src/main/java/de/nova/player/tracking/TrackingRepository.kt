@@ -192,6 +192,7 @@ object TrackingCodec {
             putNullable("mal", item.ids.mal)
             putNullable("kitsu", item.ids.kitsu)
             putNullable("mdblist", item.ids.mdblist)
+            putNullable("simkl", item.ids.simkl)
         })
         put("title", item.title)
         putNullable("year", item.year)
@@ -262,6 +263,7 @@ object TrackingCodec {
         putNullable("mal", ids.mal)
         putNullable("kitsu", ids.kitsu)
         putNullable("mdblist", ids.mdblist)
+        putNullable("simkl", ids.simkl)
     }.toString()
 
     fun decodeIdsString(raw: String): TrackingIds? {
@@ -277,7 +279,8 @@ object TrackingCodec {
         tvdb = idsObj.int("tvdb"),
         mal = idsObj.int("mal"),
         kitsu = idsObj.int("kitsu"),
-        mdblist = idsObj.text("mdblist")
+        mdblist = idsObj.text("mdblist"),
+        simkl = idsObj.int("simkl")
     )
 
     fun encodeReport(report: ServiceReport): String = buildJsonObject {
