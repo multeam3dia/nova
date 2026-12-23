@@ -1,7 +1,6 @@
 package de.nova.player.ui
 
 import android.net.Uri
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -19,6 +18,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -167,45 +167,48 @@ fun NovaRoot() {
 
     if (isTv) {
         // A TV has no bottom bar. A rail on the left keeps the focus order simple.
-        Row(
-            Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
+        // The Surface sets the light text color, like the Scaffold on a phone.
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.fillMaxSize()
         ) {
-            if (onMain) {
-                NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
-                    destinations.forEach { item ->
-                        val selected = route == item.route
-                        NavigationRailItem(
-                            selected = selected,
-                            onClick = { nav.goTo(item.route) },
-                            icon = { Icon(item.icon, contentDescription = item.label) },
-                            label = { Text(item.label) },
-                            modifier = Modifier.focusRing()
-                        )
+            Row(Modifier.fillMaxSize()) {
+                if (onMain) {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                        destinations.forEach { item ->
+                            val selected = route == item.route
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { nav.goTo(item.route) },
+                                icon = { Icon(item.icon, contentDescription = item.label) },
+                                label = { Text(item.label) },
+                                modifier = Modifier.focusRing()
+                            )
+                        }
                     }
                 }
-            }
-            Box(
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    // 4K TVs overscan a little, so keep the edges free. The
-                    // top needs less room than the bottom.
-                    .padding(
-                        start = if (inPlayer) 0.dp else 28.dp,
-                        top = if (inPlayer) 0.dp else 20.dp,
-                        end = if (inPlayer) 0.dp else 28.dp,
-                        bottom = if (inPlayer) 0.dp else 32.dp
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        // 4K TVs overscan a little, so keep the edges free. The
+                        // top needs less room than the bottom.
+                        .padding(
+                            start = if (inPlayer) 0.dp else 28.dp,
+                            top = if (inPlayer) 0.dp else 20.dp,
+                            end = if (inPlayer) 0.dp else 28.dp,
+                            bottom = if (inPlayer) 0.dp else 32.dp
+                        )
+                ) {
+                    AppNavHost(
+                        nav,
+                        app,
+                        library,
+                        newEntries = newEntries,
+                        onSeenTitle = { url -> app.newEpisodes.remove(settings.profile, url) }
                     )
-            ) {
-                AppNavHost(
-                    nav,
-                    app,
-                    library,
-                    newEntries = newEntries,
-                    onSeenTitle = { url -> app.newEpisodes.remove(settings.profile, url) }
-                )
+                }
             }
         }
     } else {

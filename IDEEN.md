@@ -971,6 +971,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.91 (23.12.2026)
+
+- TV-Darstellung: Texte ohne eigene Farbe sind im TV-Layout jetzt hell statt dunkel. Das betrifft auch die Namen der Hauptkategorien und Bereiche in der Reihenfolge-Einstellung.
+- Hinweis: Echte Gerätetests für die TV-Darstellung stehen aus.
+
 ## Stand 0.9.90 (23.12.2026)
 
 - Start: „Mehr laden“ bleibt jetzt auch beim Wechsel zwischen beliebten Gruppen, Buchstaben und Genres erhalten. Wechselt man zurück, stehen die geladenen Titel wieder da. Erst ein Wechsel der Subkategorie (Beliebt, A–Z, Genre, Suche) oder der Hauptkategorie (Filme, Serien, Anime) schließt sie.
