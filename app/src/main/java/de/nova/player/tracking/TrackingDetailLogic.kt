@@ -27,4 +27,12 @@ object TrackingDetailLogic {
 
     fun bound(service: TrackingService, titleKey: String, bindings: List<TrackingBinding>): Boolean =
         bindings.any { it.service == service && it.titleKey == titleKey }
+
+    /** Bound services always show their state; unbound ones only when asked. */
+    fun visible(
+        service: TrackingService,
+        titleKey: String,
+        bindings: List<TrackingBinding>,
+        showUnbound: Boolean
+    ): Boolean = showUnbound || bound(service, titleKey, bindings)
 }

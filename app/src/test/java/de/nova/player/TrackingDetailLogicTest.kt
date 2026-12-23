@@ -35,6 +35,14 @@ class TrackingDetailLogicTest {
         assertEquals("Simkl: 2", TrackingDetailLogic.label(TrackingService.SIMKL, 2, null, true))
     }
 
+    @Test fun visibleHidesUnboundServicesWithoutLibraryEntry() {
+        val binding = TrackingBinding("p", "/aot", TrackingService.SIMKL, "title", "r1", true, "STANDARD", "AoT", 1L)
+        assertTrue(TrackingDetailLogic.visible(TrackingService.SIMKL, "/aot", listOf(binding), showUnbound = false))
+        assertFalse(TrackingDetailLogic.visible(TrackingService.MAL, "/aot", listOf(binding), showUnbound = false))
+        assertTrue(TrackingDetailLogic.visible(TrackingService.MAL, "/aot", listOf(binding), showUnbound = true))
+        assertFalse(TrackingDetailLogic.visible(TrackingService.MAL, "/other", emptyList(), showUnbound = false))
+    }
+
     @Test fun boundDetectsServiceBindingForSameTitleOnly() {
         val binding = TrackingBinding("p", "/aot", TrackingService.SIMKL, "title", "r1", true, "STANDARD", "AoT", 1L)
         assertFalse(TrackingDetailLogic.bound(TrackingService.SIMKL, "/aot", emptyList()))

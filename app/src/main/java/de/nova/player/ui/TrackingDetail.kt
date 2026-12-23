@@ -65,11 +65,16 @@ fun TrackingChipRow(
     titleKey: String,
     bindings: List<TrackingBinding>,
     onBind: (TrackingService) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showUnbound: Boolean = true
 ) {
     val ordered = SERVICE_ORDER.filter { it in services }
     if (ordered.isEmpty()) return
     val localBindings = bindings.filter { it.titleKey == titleKey }
+    val visible = ordered.filter {
+        TrackingDetailLogic.visible(it, titleKey, localBindings, showUnbound)
+    }
+    if (visible.isEmpty()) return
     val unbound = ordered.filter { !TrackingDetailLogic.bound(it, titleKey, localBindings) }
     Row(
         modifier = modifier
@@ -79,7 +84,7 @@ fun TrackingChipRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        for (service in ordered) {
+        for (service in visible) {
             FilterChip(
                 selected = false,
                 onClick = { onBind(service) },
@@ -100,7 +105,7 @@ fun TrackingChipRow(
                     .focusRing(CircleShape)
             )
         }
-        if (unbound.isNotEmpty()) {
+        if (showUnbound && unbound.isNotEmpty()) {
             FilledTonalButton(
                 onClick = { onBind(unbound.first()) },
                 modifier = Modifier

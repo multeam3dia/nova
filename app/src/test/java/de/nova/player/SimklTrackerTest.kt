@@ -185,6 +185,7 @@ class SimklTrackerTest {
         assertEquals("Shingeki no Kyojin Season 2", anime.title)
         assertEquals(439744, anime.ids.simkl)
         assertEquals(25777, anime.ids.mal)
+        assertEquals(1429, anime.ids.tmdb)
         assertEquals("mal:25777", anime.bucket)
         assertEquals(TrackKind.ANIME, anime.kind)
         assertEquals(setOf(MediaKey(null, 26)), anime.watched)
@@ -230,6 +231,7 @@ class SimklTrackerTest {
         assertTrue(body.contains("\"simkl\":37089"))
         assertTrue(body.contains("\"anime\":["))
         assertFalse(body.contains("\"mal\""))
+        assertFalse(body.contains("\"tmdb\""))
     }
 
     @Test fun pullAsksForExternalIdsAndEpisodes() = runBlocking {

@@ -69,6 +69,12 @@ class TrackingResolver(private val lookup: TrackingMediaLookup) {
         )
     }
 
+    suspend fun absoluteEpisode(
+        title: TrackingTitle,
+        season: Int,
+        number: Int
+    ): Int? = lookup.absoluteEpisode(title.titleKey, title.source, season, number)
+
     suspend fun target(
         title: TrackingTitle,
         service: TrackingService,

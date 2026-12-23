@@ -969,6 +969,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.85 (23.12.2026)
+
+- Tracking: Beim Öffnen einer Titelseite sucht Nova den Titel jetzt bei der Importquelle (z. B. Simkl), ordnet ihn automatisch zu und übernimmt gesehene Folgen und Pausenstände. Das klappt auch bei Titeln, die nicht in Nova laufen oder nur auf der Merkliste stehen. Beim Wechsel der Staffel wird der Stand ebenfalls übernommen.
+- Merkliste und Anime: Simkl-Titel werden auch über Simkl- und TMDB-IDs erkannt. Fehlt die MAL-ID, nutzt Nova die ID aus dem Simkl-Eintrag, damit Folgen zugeordnet werden können.
+- Titelseite: „Nicht zugeordnet“ und „Zuordnen“ erscheinen nur noch bei Titeln mit Fortschritt oder auf der Merkliste. Ein gebundener Dienst zeigt seinen Stand weiter.
+- Hinweis: Wer Simkl vor 0.9.84 verbunden hatte, tippt einmal auf „Jetzt abgleichen“. Echte Konto- und Gerätetests stehen weiter aus.
+
 ## Stand 0.9.84 (23.12.2026)
 
 - Simkl: Die Zuordnung sucht Serien jetzt unter dem richtigen Suchtyp. „Dexter“ und andere Serien erscheinen im Zuordnungsdialog. Treffer mit nur einer Simkl-ID lassen sich zuordnen und senden.

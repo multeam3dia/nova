@@ -82,6 +82,7 @@ class TrackingManagerTest {
         val pulled = mutableListOf<TrackerAuth>()
         val pushed = mutableListOf<PushCommand>()
         var searchItems: List<RemoteItem> = emptyList()
+        val searched = mutableListOf<Pair<String, TrackKind>>()
         override suspend fun pull(auth: TrackerAuth): RemoteSnapshot {
             pulled += auth
             pullError?.let { throw it }
@@ -92,15 +93,21 @@ class TrackingManagerTest {
             pushError?.let { throw it }
             return commands.map { PushOutcome(PushStatus.OK) }
         }
-        override suspend fun search(auth: TrackerAuth, query: String, kind: TrackKind) = searchItems
+        override suspend fun search(auth: TrackerAuth, query: String, kind: TrackKind): List<RemoteItem> {
+            searched += query to kind
+            return searchItems
+        }
     }
 
-    private class ProgressPort(initial: List<ProgressEntry>) : TrackingLibraryPort {
+    private class ProgressPort(
+        initial: List<ProgressEntry>,
+        private val watch: List<WatchEntry> = emptyList()
+    ) : TrackingLibraryPort {
         var progress = initial
         val saved = mutableListOf<ProgressEntry>()
         val removed = mutableListOf<String>()
         override suspend fun progress(profile: String) = progress
-        override suspend fun watchlist(profile: String) = emptyList<WatchEntry>()
+        override suspend fun watchlist(profile: String) = watch
         override suspend fun saveRemote(profile: String, entries: List<ProgressEntry>) {
             saved += entries
             progress = progress.filterNot { old -> entries.any { it.key == old.key } } + entries
@@ -602,6 +609,148 @@ class TrackingManagerTest {
             remoteManager.applyRemoteToEpisodes("p", titleKey, Kind.SERIES, "Show", SourceId.ANIWORLD, listOf(episode))
         )
         assertEquals(40, store.resumePercent("p", episode.url))
+    }
+
+    @Test fun applyRemoteToEpisodesAutoBindsOnOpenFromSnapshot() = runBlocking {
+        val url = "/show/staffel-1/episode-1"
+        val titleKey = titleUrl(url)
+        val episode = Episode(title = "Folge 1", url = url, number = 1, season = 1)
+        val remoteItem = RemoteItem(
+            remoteId = "simkl:1", kind = TrackKind.SHOW,
+            ids = TrackingIds(imdb = "tt1", tmdb = 1, tvdb = 22), title = "Show",
+            watched = setOf(MediaKey(1, 1)), watchedAt = mapOf(MediaKey(1, 1) to 1_000L)
+        )
+        val store = MemoryStore()
+        store.saveRemote("p", RemoteSnapshot(TrackingService.SIMKL, listOf(remoteItem), 1L))
+        val library = ProgressPort(emptyList())
+        val config = TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL)
+        val changed = manager(config, store, listOf(Provider(TrackingService.SIMKL)), library)
+            .applyRemoteToEpisodes("p", titleKey, Kind.SERIES, "Show", SourceId.ANIWORLD, listOf(episode))
+        assertEquals(1, changed)
+        assertTrue(library.saved.single().finished)
+        val binding = store.bindings.single()
+        assertFalse(binding.manual)
+        assertEquals(titleKey, binding.titleKey)
+        assertEquals("title", binding.bucket)
+    }
+
+    @Test fun applyRemoteToEpisodesDoesNotBindTitleOutsideAccount() = runBlocking {
+        val url = "/show/staffel-1/episode-1"
+        val titleKey = titleUrl(url)
+        val episode = Episode(title = "Folge 1", url = url, number = 1, season = 1)
+        val store = MemoryStore()
+        store.saveRemote("p", RemoteSnapshot(TrackingService.SIMKL, emptyList(), 1L))
+        val library = ProgressPort(emptyList())
+        val source = Provider(TrackingService.SIMKL).apply {
+            searchItems = listOf(
+                RemoteItem(
+                    remoteId = "simkl:search:9", kind = TrackKind.SHOW,
+                    ids = TrackingIds(tmdb = 99), title = "Show", year = 2020,
+                    watched = setOf(MediaKey(1, 1))
+                )
+            )
+        }
+        val config = TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL)
+        val changed = manager(config, store, listOf(source), library)
+            .applyRemoteToEpisodes("p", titleKey, Kind.SERIES, "Show", SourceId.ANIWORLD, listOf(episode))
+        assertEquals(0, changed)
+        assertTrue(source.searched.isEmpty())
+        assertTrue(store.bindings.isEmpty())
+    }
+
+    @Test fun animeWithoutMalImportsByAbsoluteSimklNumber() = runBlocking {
+        val url = "/anime/show/staffel-1/episode-1"
+        val titleKey = titleUrl(url)
+        val lookup = object : Lookup() {
+            override suspend fun metadata(kind: Kind, titleUrl: String, title: String, source: SourceId) =
+                TitleMetadata(
+                    titleUrl, "Show", 2024, kind, source, null,
+                    ExternalIds(tmdb = 1), MetadataStatus.FILLED,
+                    MetadataOrigin.MDBLIST, 1L, null, null
+                )
+        }
+        val remoteItem = RemoteItem(
+            remoteId = "simkl:anime:727", kind = TrackKind.ANIME,
+            ids = TrackingIds(simkl = 727), title = "Show", year = 2024,
+            bucket = "simkl:727", watched = setOf(MediaKey(null, 1)),
+            watchedAt = mapOf(MediaKey(null, 1) to 1_000L)
+        )
+        val store = MemoryStore()
+        store.saveRemote("p", RemoteSnapshot(TrackingService.SIMKL, listOf(remoteItem), 1L))
+        val library = ProgressPort(emptyList())
+        val episode = Episode(title = "Folge 1", url = url, number = 1, season = 1)
+        val config = TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL)
+        val changed = manager(config, store, listOf(Provider(TrackingService.SIMKL)), library, lookup)
+            .applyRemoteToEpisodes("p", titleKey, Kind.ANIME, "Show", SourceId.ANIWORLD, listOf(episode))
+        assertEquals(1, changed)
+        assertTrue(library.saved.single().finished)
+    }
+
+    @Test fun showTitleCloseToAnotherShowIsNotAutoBound() = runBlocking {
+        val lookup = object : Lookup() {
+            override suspend fun metadata(kind: Kind, titleUrl: String, title: String, source: SourceId) =
+                TitleMetadata(
+                    titleUrl, "Dark", 2008, kind, source, null,
+                    ExternalIds(tmdb = 1), MetadataStatus.FILLED,
+                    MetadataOrigin.MDBLIST, 1L, null, null
+                )
+        }
+        val url = "/serie/dark"
+        val watch = WatchEntry(
+            url = url, title = "Dark", source = SourceId.SERIENSTREAM.name,
+            kind = Kind.SERIES.name, addedAt = 1L
+        )
+        val remoteItem = RemoteItem(
+            remoteId = "simkl:show:9", kind = TrackKind.SHOW,
+            ids = TrackingIds(tmdb = 99), title = "Dark Matter", year = 2008
+        )
+        val source = Provider(TrackingService.SIMKL).apply {
+            snapshot = RemoteSnapshot(TrackingService.SIMKL, listOf(remoteItem), 1L)
+        }
+        val store = MemoryStore()
+        val config = TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL)
+        manager(config, store, listOf(source), ProgressPort(emptyList(), listOf(watch)), lookup).sync("p")
+        assertTrue(store.bindings.isEmpty())
+    }
+
+    @Test fun animeWatchlistBindsOnSyncAndImportsWatchedOnOpen() = runBlocking {
+        val url = "/anime/show/staffel-1/episode-1"
+        val titleKey = titleUrl(url)
+        val watch = WatchEntry(
+            url = url, title = "Show", source = SourceId.ANIWORLD.name,
+            kind = Kind.ANIME.name, addedAt = 1L
+        )
+        val lookup = object : Lookup() {
+            override suspend fun metadata(kind: Kind, titleUrl: String, title: String, source: SourceId) =
+                TitleMetadata(
+                    titleUrl, "Show", 2024, kind, source, null,
+                    ExternalIds(tmdb = 1, tvdb = 22), MetadataStatus.FILLED,
+                    MetadataOrigin.MDBLIST, 1L, null, null
+                )
+        }
+        val remoteItem = RemoteItem(
+            remoteId = "simkl:anime:439744", kind = TrackKind.ANIME,
+            ids = TrackingIds(mal = 16498, simkl = 439744, tmdb = 1), title = "Die Show",
+            bucket = "mal:16498", watched = setOf(MediaKey(null, 1)),
+            watchedAt = mapOf(MediaKey(null, 1) to 1_000L)
+        )
+        val source = Provider(TrackingService.SIMKL).apply {
+            snapshot = RemoteSnapshot(TrackingService.SIMKL, listOf(remoteItem), 1L)
+        }
+        val store = MemoryStore()
+        val library = ProgressPort(emptyList(), listOf(watch))
+        val config = TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL)
+        val m = manager(config, store, listOf(source), library, lookup)
+        m.sync("p")
+        val binding = store.bindings.single()
+        assertEquals("mal:16498", binding.bucket)
+        assertFalse(binding.manual)
+        val episode = Episode(title = "Folge 1", url = url, number = 1, season = 1)
+        val changed = m.applyRemoteToEpisodes(
+            "p", titleKey, Kind.ANIME, "Show", SourceId.ANIWORLD, listOf(episode)
+        )
+        assertEquals(1, changed)
+        assertTrue(library.saved.single().finished)
     }
 
     @Test fun openStatusConflictKeepsQueuedStatusPending() = runBlocking {

@@ -170,6 +170,7 @@ fun DetailScreen(
     var markBusy by remember(url) { mutableStateOf(false) }
     var markNote by remember(url) { mutableStateOf<String?>(null) }
     val progress by library.progress.collectAsState()
+    val trackingWatchlist by library.watchlist.collectAsState()
     val progressLoaded by library.progressLoaded.collectAsState()
     val settings by settingsStore.flow.collectAsState(initial = Settings())
     val isTv = LocalIsTv.current
@@ -183,14 +184,22 @@ fun DetailScreen(
     val trackingServices = if (settings.trackingEnabled && trackingPlan.active) {
         TrackingDetailLogic.services(trackingPlan, kind)
     } else emptySet()
+    // A title outside the library stays quiet: no "Nicht zugeordnet" and no
+    // "Zuordnen" button unless it has progress or is on the watchlist.
+    val inTrackingLibrary = remember(activeUrl, progress, trackingWatchlist, activeSource.id) {
+        trackingWatchlist.containsKey(activeUrl) || progress.values.any { entry ->
+            val entrySource = runCatching { SourceId.valueOf(entry.source) }.getOrNull()
+                ?: return@any false
+            runCatching {
+                Sources.byId(entrySource).titleUrl(entry.url) == activeUrl
+            }.getOrDefault(false)
+        }
+    }
     val bindings by remember(settings.trackingEnabled, profile) {
         if (settings.trackingEnabled) app.tracking.bindingFlow(profile)
         else flowOf(emptyList<TrackingBinding>())
     }.collectAsState(initial = emptyList())
     var trackingVersion by remember(profile, settings.trackingEnabled) { mutableStateOf(0) }
-    var appliedTrackingVersion by remember(activeUrl, episodes, profile, settings.trackingEnabled) {
-        mutableStateOf<Int?>(null)
-    }
     var trackingDialogService by remember(profile, settings.trackingEnabled) {
         mutableStateOf<TrackingService?>(null)
     }
@@ -299,7 +308,6 @@ fun DetailScreen(
         if (!settings.trackingEnabled || !trackingPlan.active) return@LaunchedEffect
         val d = loaded ?: return@LaunchedEffect
         val list = loadedEpisodes ?: return@LaunchedEffect
-        if (appliedTrackingVersion == trackingVersion) return@LaunchedEffect
         val changed = app.tracking.applyRemoteToEpisodes(
             profile = profile,
             titleKey = activeUrl,
@@ -308,12 +316,7 @@ fun DetailScreen(
             source = activeSource.id,
             episodes = list
         )
-        if (changed > 0) {
-            appliedTrackingVersion = trackingVersion + 1
-            trackingVersion++
-        } else {
-            appliedTrackingVersion = trackingVersion
-        }
+        if (changed > 0) trackingVersion++
     }
     // The newest unfinished episode or film of this title.
     val resume = loaded?.let { d -> WatchLogic.resumeEntry(d, progress) }
@@ -459,6 +462,7 @@ fun DetailScreen(
                                 titleKey = activeUrl,
                                 bindings = bindings,
                                 onBind = { service -> trackingDialogService = service },
+                                showUnbound = inTrackingLibrary,
                                 modifier = Modifier.padding(top = 6.dp)
                             )
                         }
@@ -824,12 +828,7 @@ fun DetailScreen(
                             source = activeSource.id,
                             episodes = boundEpisodes
                         )
-                        if (changed > 0) {
-                            appliedTrackingVersion = trackingVersion + 1
-                            trackingVersion++
-                        } else {
-                            appliedTrackingVersion = trackingVersion
-                        }
+                        if (changed > 0) trackingVersion++
                     } catch (c: CancellationException) {
                         throw c
                     } catch (_: Throwable) {

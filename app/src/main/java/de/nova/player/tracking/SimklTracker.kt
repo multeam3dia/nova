@@ -666,14 +666,12 @@ class SimklTracker(
             if (existing.title.isBlank() && title.isNotBlank()) existing.title = title
             if (existing.year == null && year != null) existing.year = year
             if (status != null) existing.status = status
-            if (kind != TrackKind.ANIME) existing.ids = mergeIds(existing.ids, info.ids)
+            existing.ids = mergeIds(existing.ids, info.ids)
             return existing
         }
-        val outIds = if (kind == TrackKind.ANIME) {
-            TrackingIds(mal = info.ids.mal, simkl = info.ids.simkl)
-        } else {
-            info.ids
-        }
+        // Keep every external ID for matching. Anime writes still send only
+        // the MAL and Simkl IDs through animeIds().
+        val outIds = info.ids
         val bucket = when {
             kind == TrackKind.ANIME && info.ids.mal != null -> "mal:${info.ids.mal}"
             kind == TrackKind.ANIME -> "simkl:${info.simkl ?: baseKey.substringAfter(':')}"
