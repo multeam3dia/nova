@@ -71,6 +71,7 @@ import de.nova.player.tracking.TrackingSelection
 import de.nova.player.tracking.TrackingService
 import de.nova.player.update.UpdateCheckResult
 import de.nova.player.update.UpdateDecision
+import de.nova.player.update.UpdateNetwork
 import de.nova.player.update.UpdatePolicy
 import de.nova.player.update.UpdateRelease
 import de.nova.player.update.UpdateScheduler
@@ -81,6 +82,7 @@ import de.nova.player.work.TrackingWorkPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -135,10 +137,16 @@ class NovaApp : Application(), ImageLoaderFactory {
     private val libraries = mutableMapOf<String, LibraryStore>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val updateDownloadLock = Mutex()
+    @Volatile
+    private var preloadJob: Job? = null
 
     private val _pendingUpdate = MutableStateFlow<UpdateRelease?>(null)
     /** A newer release that the app found at start, unless it is skipped or snoozed. */
     val pendingUpdate: StateFlow<UpdateRelease?> = _pendingUpdate.asStateFlow()
+
+    private val _preloadedUpdate = MutableStateFlow<String?>(null)
+    /** Tag of the release whose APK was loaded quietly in the background. */
+    val preloadedUpdate: StateFlow<String?> = _preloadedUpdate.asStateFlow()
 
     private val _lastUpdateResult = MutableStateFlow("")
     /** Last automatic check result with time, shown under Updates. */
@@ -664,6 +672,7 @@ class NovaApp : Application(), ImageLoaderFactory {
                 }
                 _pendingUpdate.value = release
                 noteUpdate("Neue Version ${release.tag} gefunden (installiert $current)")
+                maybePreloadUpdate(release)
                 UpdateCheckResult.CHECKED
             } catch (c: kotlinx.coroutines.CancellationException) {
                 throw c
@@ -707,7 +716,11 @@ class NovaApp : Application(), ImageLoaderFactory {
      * Loads the APK for [release] once. The settings and the update dialog both
      * call this, so they share one download and one file per release.
      */
-    suspend fun updateApk(release: UpdateRelease, onProgress: (Int) -> Unit): File =
+    suspend fun updateApk(
+        release: UpdateRelease,
+        onProgress: (Int) -> Unit,
+        keepGoing: (() -> Boolean)? = null
+    ): File =
         updateDownloadLock.withLock {
             withContext(Dispatchers.IO) {
                 val existing = Updater.cachedApk(this@NovaApp, release)
@@ -715,9 +728,38 @@ class NovaApp : Application(), ImageLoaderFactory {
                     onProgress(100)
                     return@withContext existing
                 }
-                Updater.download(this@NovaApp, release, onProgress)
+                Updater.download(this@NovaApp, release, onProgress, keepGoing)
             }
         }
+
+    /**
+     * Loads the APK of a found update quietly in the background, so a later
+     * tap on "Installieren" opens the installer at once. Runs only when the
+     * setting is on and the connection is not metered. Errors stay quiet.
+     */
+    private fun maybePreloadUpdate(release: UpdateRelease) {
+        if (preloadJob?.isActive == true) return
+        preloadJob = scope.launch {
+            val prefs = quietly { settings.flow.first() } ?: return@launch
+            if (!UpdatePolicy.shouldPreload(prefs.updatePreload, UpdateNetwork.isUnmetered(this@NovaApp))) {
+                return@launch
+            }
+            if (Updater.cachedApk(this@NovaApp, release) != null) return@launch
+            try {
+                // Stop when the connection becomes metered or is lost.
+                updateApk(release, {}) { UpdateNetwork.isUnmetered(this@NovaApp) }
+                _preloadedUpdate.value = release.tag
+                Diagnose.log("Update-Hinweis", "Update ${release.tag} im Hintergrund geladen")
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                Diagnose.log(
+                    "Update-Hinweis",
+                    "Vorladen fehlgeschlagen: ${t.message ?: t.javaClass.simpleName}"
+                )
+            }
+        }
+    }
 
     fun markUpdateInstallStarted(release: UpdateRelease) {
         val until = System.currentTimeMillis() + UpdatePolicy.INSTALL_QUIET_MS
@@ -737,6 +779,8 @@ class NovaApp : Application(), ImageLoaderFactory {
         _pendingUpdate.value = null
         scope.launch {
             if (skip) {
+                preloadJob?.cancel()
+                preloadJob = null
                 settings.setSkippedVersion(release.tag)
                 Diagnose.log("Update-Hinweis", "Im Dialog übersprungen: ${release.tag}")
             } else {

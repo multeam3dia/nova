@@ -51,4 +51,10 @@ object UpdatePolicy {
 
     /** The update dialog waits while an episode or film plays. */
     fun showDialog(inPlayer: Boolean): Boolean = !inPlayer
+
+    /**
+     * A new APK is loaded quietly in the background only when the user allows
+     * it and the connection is not metered. Mobile data stays free.
+     */
+    fun shouldPreload(enabled: Boolean, unmetered: Boolean): Boolean = enabled && unmetered
 }

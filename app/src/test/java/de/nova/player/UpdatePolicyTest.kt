@@ -44,6 +44,14 @@ class UpdatePolicyTest {
     }
 
     @Test
+    fun preloadNeedsTheSettingAndAnUnmeteredConnection() {
+        assertTrue(UpdatePolicy.shouldPreload(enabled = true, unmetered = true))
+        assertFalse(UpdatePolicy.shouldPreload(enabled = false, unmetered = true))
+        assertFalse(UpdatePolicy.shouldPreload(enabled = true, unmetered = false))
+        assertFalse(UpdatePolicy.shouldPreload(enabled = false, unmetered = false))
+    }
+
+    @Test
     fun dialogWaitsDuringPlayback() {
         assertTrue(UpdatePolicy.showDialog(inPlayer = false))
         assertFalse(UpdatePolicy.showDialog(inPlayer = true))

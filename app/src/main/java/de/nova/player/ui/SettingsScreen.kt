@@ -50,6 +50,7 @@ import de.nova.player.data.SettingsChoices
 import de.nova.player.data.SettingsStore
 import de.nova.player.data.StorageInfo
 import de.nova.player.data.SubtitleOptions
+import de.nova.player.data.applyBackupToProfile
 import de.nova.player.metadata.EmbeddedSecrets
 import de.nova.player.metadata.MdbListOAuth
 import de.nova.player.metadata.MetadataStore
@@ -927,13 +928,7 @@ private fun DataSettings(store: SettingsStore, settings: Settings, library: Libr
                 } else if (backup == null) {
                     backupNote = "Die Datei ist keine gültige Sicherung."
                 } else {
-                    val (progress, watchlist) = library.importBackup(backup)
-                    val applied = backup.settings?.let { store.applyBackup(it) } ?: 0
-                    val settingsNote = if (applied > 0) {
-                        " $applied Einstellungen übernommen."
-                    } else ""
-                    backupNote = "Übernommen: $progress Fortschritte und " +
-                        "$watchlist Titel in der Favoritenliste (neuere Stände).$settingsNote"
+                    backupNote = applyBackupToProfile(library, store, backup)
                 }
             }
         }
@@ -978,6 +973,8 @@ private fun DataSettings(store: SettingsStore, settings: Settings, library: Libr
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
         )
     }
+
+    PairSection(store, settings, library)
 
     SettingsDivider()
 

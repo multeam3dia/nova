@@ -13,6 +13,7 @@ import androidx.core.content.FileProvider
 import de.nova.player.core.Net
 import de.nova.player.data.Diagnose
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.File
@@ -110,11 +111,16 @@ object Updater {
             it.isFile && it.length() >= MIN_APK_BYTES && signaturesMatch(context, it)
         }
 
-    /** Loads the APK into the cache and reports the percent it has done. */
+    /**
+     * Loads the APK into the cache and reports the percent it has done.
+     * [keepGoing] is asked during the download, so a quiet background load can
+     * stop when the connection changes. Null means no check.
+     */
     suspend fun download(
         context: Context,
         release: UpdateRelease,
-        onProgress: (Int) -> Unit
+        onProgress: (Int) -> Unit,
+        keepGoing: (() -> Boolean)? = null
     ): File = withContext(Dispatchers.IO) {
         if (!release.apkUrl.startsWith("https://", ignoreCase = true)) {
             throw UpdateError("Der Download-Link des Releases ist nicht sicher.")
@@ -137,11 +143,17 @@ object Updater {
                         val buffer = ByteArray(64 * 1024)
                         var done = 0L
                         var last = -1
+                        var checked = 0L
                         while (true) {
+                            ensureActive()
                             val read = input.read(buffer)
                             if (read <= 0) break
                             output.write(buffer, 0, read)
                             done += read
+                            if (keepGoing != null && done - checked >= GUARD_BYTES) {
+                                checked = done
+                                if (!keepGoing()) throw UpdateError("Download abgebrochen.")
+                            }
                             if (total > 0) {
                                 val percent = ((done * 100) / total).toInt().coerceIn(0, 100)
                                 if (percent != last) {
@@ -180,6 +192,9 @@ object Updater {
     }
 
     private const val MIN_APK_BYTES = 1024L * 1024L
+
+    /** How much data is loaded between two checks of [download]'s keepGoing. */
+    private const val GUARD_BYTES = 512L * 1024L
 
     /**
      * Android only installs an update when the key is the same. This check gives a

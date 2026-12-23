@@ -50,9 +50,11 @@ import de.nova.player.update.UpdateError
 import de.nova.player.update.UpdateRelease
 import de.nova.player.update.Updater
 import de.nova.player.update.Version
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /** Which step "Erneut versuchen" repeats. */
@@ -177,9 +179,9 @@ fun UpdateSection(
         state = UpdateUi.Downloading(0)
         scope.launch {
             try {
-                val file = app.updateApk(release) { percent ->
+                val file = app.updateApk(release, onProgress = { percent ->
                     state = UpdateUi.Downloading(percent)
-                }
+                })
                 installFile(file, release)
             } catch (c: kotlinx.coroutines.CancellationException) {
                 throw c
@@ -342,6 +344,29 @@ fun UpdateSection(
         Hint("Letzte automatische Prüfung: $lastResult")
     }
 
+    Text(
+        text = "Update im Hintergrund laden",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    ChipRow(
+        labels = listOf("An", "Aus"),
+        selected = if (settings.updatePreload) 0 else 1,
+        onSelect = { index ->
+            scope.launch { store.setUpdatePreload(index == 0) }
+        }
+    )
+    Text(
+        text = "Bei An lädt die App eine neue Version still, solange sie offen ist und " +
+            "eine Verbindung ohne Datenlimit anliegt (meist WLAN). Der Update-Dialog " +
+            "zeigt dann „Update bereit“ und installiert sofort. Über mobile Daten " +
+            "wird nichts geladen.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+
     when (val s = state) {
         is UpdateUi.Downloading -> {
             LinearProgressIndicator(
@@ -412,6 +437,7 @@ private fun Hint(text: String) {
 /** Steps of the install dialog that opens when the automatic check finds a release. */
 private sealed interface InstallUi {
     data object Idle : InstallUi
+    data class Available(val file: File) : InstallUi
     data class Downloading(val percent: Int) : InstallUi
     data class Blocked(val file: File) : InstallUi
     data class Ready(val file: File) : InstallUi
@@ -441,6 +467,17 @@ fun UpdateDialog(
     val busy = state is InstallUi.Downloading
     val primaryFocus = remember { FocusRequester() }
     val summary = remember(release.tag, release.notes) { ReleaseNotes.summary(release.notes) }
+    val preloadedTag by app.preloadedUpdate.collectAsState()
+
+    // An APK that was loaded in the background opens the installer at once.
+    // The preload state wakes this check when the download finishes while the
+    // dialog is already open.
+    LaunchedEffect(release.tag, preloadedTag) {
+        if (state is InstallUi.Idle) {
+            val cached = withContext(Dispatchers.IO) { Updater.cachedApk(context, release) }
+            if (cached != null && state is InstallUi.Idle) state = InstallUi.Available(cached)
+        }
+    }
 
     fun failText(t: Throwable, fallback: String): String =
         if (t is UpdateError) t.message ?: fallback else Errors.message(t)
@@ -486,9 +523,9 @@ fun UpdateDialog(
         state = InstallUi.Downloading(0)
         scope.launch {
             try {
-                val file = app.updateApk(release) { percent ->
+                val file = app.updateApk(release, onProgress = { percent ->
                     state = InstallUi.Downloading(percent)
-                }
+                })
                 start(file)
             } catch (c: kotlinx.coroutines.CancellationException) {
                 throw c
@@ -557,6 +594,9 @@ fun UpdateDialog(
                         }
                         when (val s = state) {
                             InstallUi.Idle -> Unit
+                            is InstallUi.Available -> DialogHint(
+                                "Update bereit. Installieren öffnet direkt den Installer."
+                            )
                             is InstallUi.Downloading -> {
                                 Text(
                                     text = "Update wird geladen … ${s.percent} %",
@@ -601,6 +641,48 @@ fun UpdateDialog(
                                 ) {
                                     Text(
                                         "Jetzt installieren",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = onLater,
+                                    modifier = Modifier
+                                        .widthIn(max = maxButtonWidth)
+                                        .focusRing(RoundedCornerShape(24.dp))
+                                ) {
+                                    Text(
+                                        "Später",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = onSkip,
+                                    modifier = Modifier
+                                        .widthIn(max = maxButtonWidth)
+                                        .focusRing(RoundedCornerShape(24.dp))
+                                ) {
+                                    Text(
+                                        "Überspringen",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            is InstallUi.Available -> {
+                                Button(
+                                    onClick = { start(s.file) },
+                                    modifier = Modifier
+                                        .widthIn(max = maxButtonWidth)
+                                        .focusRequester(primaryFocus)
+                                        .focusRing(RoundedCornerShape(24.dp))
+                                ) {
+                                    Text(
+                                        "Installieren",
                                         maxLines = 1,
                                         softWrap = false,
                                         overflow = TextOverflow.Ellipsis

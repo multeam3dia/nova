@@ -51,6 +51,7 @@ data class Settings(
     val skippedVersion: String = "",
     val updateSnoozeUntil: Long = 0,
     val autoUpdateCheck: Boolean = true,
+    val updatePreload: Boolean = true,
     /** Search history per scope: 0 = all categories, 1..3 = the categories. */
     val searches: Map<Int, List<String>> = emptyMap(),
     val layout: String = LayoutMode.AUTO.name,
@@ -146,6 +147,7 @@ class SettingsStore(private val context: Context) {
     private val keySkipped = stringPreferencesKey("update_skipped")
     private val keySnooze = stringPreferencesKey("update_snooze_until")
     private val keyAutoUpdate = booleanPreferencesKey("update_auto_check")
+    private val keyUpdatePreload = booleanPreferencesKey("update_preload")
     private val keyLastResult = stringPreferencesKey("update_last_result")
     private val keyLastCheck = longPreferencesKey("update_last_auto_check")
     private val keySeenVersion = stringPreferencesKey("update_seen_version")
@@ -229,6 +231,7 @@ class SettingsStore(private val context: Context) {
             skippedVersion = prefs[keySkipped].orEmpty(),
             updateSnoozeUntil = prefs[keySnooze]?.toLongOrNull() ?: 0L,
             autoUpdateCheck = prefs[keyAutoUpdate] ?: true,
+            updatePreload = prefs[keyUpdatePreload] ?: true,
             searches = (0..3).mapNotNull { i ->
                 val list = SearchHistory.decode(prefs[keySearches(i)])
                 if (list.isEmpty()) null else i to list
@@ -496,6 +499,11 @@ class SettingsStore(private val context: Context) {
     /** Turns automatic update checks on or off. The manual check always works. */
     suspend fun setAutoUpdateCheck(value: Boolean) {
         context.dataStore.edit { it[keyAutoUpdate] = value }
+    }
+
+    /** Allows the silent download of new update APKs on a connection without data limit. */
+    suspend fun setUpdatePreload(value: Boolean) {
+        context.dataStore.edit { it[keyUpdatePreload] = value }
     }
 
     /** A manual check wins: pause and skipped version no longer block hints. */

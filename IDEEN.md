@@ -442,6 +442,8 @@ gegen die Liste geprüft (siehe Abschnitt „Abgleich mit Nova“).
     Einmal-Code, sendet ein UDP-Beacon auf 47821 und antwortet auf `HIKARI-PAIR?<code>`.
     Das Handy im selben WLAN holt `/bundle?t=<code>`, Limit 256 MB, falscher Code 403.
     Kein Server, keine Cloud; passt zu Novas vorhandener Sicherung.
+    Umgesetzt in 0.9.88 in umgekehrter Richtung: Der TV wartet mit Code und Beacon,
+    das Handy sendet die Sicherung per POST.
 
 61. **Quellen-Selbsttest in vier Stufen**
     Sozo (`provider_probe.dart`) prüft Suche → Detail → erste Folge auflösen →
@@ -969,6 +971,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.88 (23.12.2026)
+
+- Übertragung: Favoritenliste, Fortschritt und Einstellungen lassen sich im gleichen WLAN von einem Gerät auf das andere übertragen, ohne Konto und ohne Server. Am TV startet man „Vom Handy empfangen“ und sieht einen Code für diese Übertragung; am Handy wählt man „Ans TV senden“. Zugangsdaten und Schlüssel bleiben auf dem Gerät.
+- Update: Eine neue Version wird still im Hintergrund geladen, solange die App offen ist und eine Verbindung ohne Datenlimit anliegt (meist WLAN). Der Update-Dialog zeigt dann „Update bereit“ und installiert sofort. Wechselt die Verbindung auf mobile Daten, bricht das Vorladen ab. Der Schalter „Update im Hintergrund laden“ steht in den Einstellungen unter „Sicherung & Updates“.
+- Hinweis: Echte Gerätetests für die Übertragung im WLAN und das Vorladen stehen aus. Braucht das WLAN keine Rundrufe (UDP-Broadcast), findet das Handy den TV nicht.
+
 ## Stand 0.9.87 (23.12.2026)
 
 - Tracking: Beim Öffnen einer Titelseite fragt Nova den aktuellen Stand jetzt auch bei MDBList und MAL direkt ab. Der zuletzt gespeicherte Stand wird nur genutzt, wenn die Abfrage fehlschlägt oder der Dienst keinen Einzelabruf erlaubt.
@@ -1231,7 +1239,8 @@ Umschalten des Layouts an.
 72. **Update im Hintergrund vorladen**
     Die App lädt eine neue APK still, solange sie offen ist und WLAN anliegt. Der Dialog
     zeigt dann „Update bereit“, und der Installer startet sofort ohne langen Download.
-    Noch nicht umgesetzt.
+    Umgesetzt in 0.9.88: Schalter in den Einstellungen, nur bei Verbindung ohne
+    Datenlimit (meist WLAN), Abbruch bei Wechsel auf mobile Daten.
 
 73. **Diagnose mit Systemdaten**
     Zusätzlich zu Fehlern: Gerät, Fire-OS-/Android-Version, App-Version, Bildschirmgröße,
@@ -1253,7 +1262,9 @@ Umschalten des Layouts an.
     geprüft werden können. Nur wieder aufnehmen, wenn es einen konkreten Bedarf gibt.
 
 76. **Datensparen / nur WLAN**
-    Update-Download, Cover und automatische Prüfungen nur im WLAN. Noch nicht umgesetzt.
+    Update-Download, Cover und automatische Prüfungen nur im WLAN.
+    Teilweise umgesetzt in 0.9.88: Vorladen von Updates nur bei Verbindung ohne
+    Datenlimit. Der Rest ist offen.
 
 77. **Wiedergabe nach Neustart fortsetzen**
     Letzte Folge und Position merken und nach Update oder Neustart direkt „Weiterschauen“
