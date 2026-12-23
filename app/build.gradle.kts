@@ -11,6 +11,25 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+fun quoteBuildConfig(value: String): String =
+    "\"" + value
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r") + "\""
+
+// Client-IDs sind öffentlich, keine Secrets. Sie kommen aus einer Gradle-Property
+// oder Umgebungsvariable; im Release-Workflow aus Repository-Variablen.
+val simklClientId = (providers.gradleProperty("SIMKL_CLIENT_ID").orNull
+    ?: providers.environmentVariable("SIMKL_CLIENT_ID").orNull)
+    ?.trim().orEmpty()
+val malClientId = (providers.gradleProperty("MAL_CLIENT_ID").orNull
+    ?: providers.environmentVariable("MAL_CLIENT_ID").orNull)
+    ?.trim().orEmpty()
+val mdbListClientId = (providers.gradleProperty("MDBLIST_CLIENT_ID").orNull
+    ?: providers.environmentVariable("MDBLIST_CLIENT_ID").orNull)
+    ?.trim().orEmpty()
+
 android {
     namespace = "de.nova.player"
     compileSdk = 34
@@ -23,11 +42,11 @@ android {
         // The release workflow passes the version from the git tag.
         versionCode = (project.findProperty("VER_CODE") as String?)?.toIntOrNull() ?: 92
         versionName = (project.findProperty("VER_NAME") as String?) ?: "0.9.81"
-        // Client-ID aus dem MDBList-Developer-Portal (Device-Code-App). Sie ist
-        // öffentlich, kein Secret. Leer → OAuth-Schaltfläche in der UI deaktiviert.
-        buildConfigField("String", "MDBLIST_CLIENT_ID", "\"\"")
-        buildConfigField("String", "SIMKL_CLIENT_ID", "\"\"")
-        buildConfigField("String", "MAL_CLIENT_ID", "\"\"")
+        // Leer → „Client-ID fehlt“ in der UI; Werte ohne Codeänderung konfigurierbar.
+        // MDBList ist öffentlich, kein Secret; eigene API-Schlüssel gehen weiterhin.
+        buildConfigField("String", "MDBLIST_CLIENT_ID", quoteBuildConfig(mdbListClientId))
+        buildConfigField("String", "SIMKL_CLIENT_ID", quoteBuildConfig(simklClientId))
+        buildConfigField("String", "MAL_CLIENT_ID", quoteBuildConfig(malClientId))
         buildConfigField("String", "MAL_REDIRECT_URI", "\"nova://oauth/mal\"")
     }
 
