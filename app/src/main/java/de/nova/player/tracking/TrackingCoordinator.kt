@@ -76,9 +76,10 @@ class TrackingCoordinator(
         kind: Kind,
         title: String,
         source: SourceId,
-        episodes: List<Episode>
+        episodes: List<Episode>,
+        refreshRemote: Boolean = false
     ): Int = manager.applyRemoteToEpisodes(
-        profile, titleKey, kind, title, source, episodes
+        profile, titleKey, kind, title, source, episodes, refreshRemote
     )
 
     suspend fun resolveConflict(profile: String, conflictId: Long, chooseLocal: Boolean) {

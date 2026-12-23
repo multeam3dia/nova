@@ -334,6 +334,16 @@ class TrackingManager(
         return true
     }
 
+    private fun mergeTrackingIds(old: TrackingIds, fresh: TrackingIds): TrackingIds = TrackingIds(
+        imdb = fresh.imdb ?: old.imdb,
+        tmdb = fresh.tmdb ?: old.tmdb,
+        tvdb = fresh.tvdb ?: old.tvdb,
+        mal = fresh.mal ?: old.mal,
+        kitsu = fresh.kitsu ?: old.kitsu,
+        mdblist = fresh.mdblist ?: old.mdblist,
+        simkl = fresh.simkl ?: old.simkl
+    )
+
     private fun bestTitleItem(
         localTitle: String,
         localYear: Int?,
@@ -1099,15 +1109,23 @@ class TrackingManager(
         kind: Kind,
         title: String,
         source: SourceId,
-        episodes: List<Episode>
+        episodes: List<Episode>,
+        refreshRemote: Boolean = false
     ): Int {
         val config = configForProfile(profile)
         val plan = TrackingSelection.plan(config)
         if (!plan.active) return 0
         val scope = scopeOf(kind)
         val service = plan.imports(scope) ?: return 0
-        val snapshot = store.remote(profile, service) ?: return 0
         val resolvedTitle = resolver.resolveTitle(profile, kind, titleKey, title, source) ?: return 0
+        val stored = store.remote(profile, service)
+        if (stored == null && !refreshRemote) return 0
+        val snapshot = if (refreshRemote) {
+            refreshSnapshotForTitle(
+                profile, resolvedTitle, kind, service,
+                stored ?: RemoteSnapshot(service, emptyList(), 0L)
+            )
+        } else stored ?: return 0
         var bindings = store.bindings(profile).filter {
             it.service == service && it.titleKey == resolvedTitle.titleKey
         }
@@ -1189,6 +1207,59 @@ class TrackingManager(
             }
         }
         return changed
+    }
+
+    private suspend fun refreshSnapshotForTitle(
+        profile: String,
+        title: TrackingTitle,
+        kind: Kind,
+        service: TrackingService,
+        stored: RemoteSnapshot
+    ): RemoteSnapshot {
+        val provider = providers[service] ?: return stored
+        val serviceAuth = auth.auth(profile, service) ?: return stored
+        val trackKind = trackKindOf(kind)
+        val refresh = try {
+            provider.refreshTitle(serviceAuth, title, trackKind)
+        } catch (e: TrackingApiException) {
+            if (e.status != 401) return stored
+            val renewed = auth.refresh(profile, service) ?: return stored
+            try {
+                provider.refreshTitle(renewed, title, trackKind)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                return stored
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
+            return stored
+        } ?: return stored
+        val item = refresh.item
+        val oldIndex = stored.items.indexOfFirst { candidate ->
+            if (!kindCompatible(kind, candidate.kind, service)) return@indexOfFirst false
+            if (item != null && candidate.remoteId == item.remoteId) return@indexOfFirst true
+            if (idsMatch(title.ids, candidate.ids)) return@indexOfFirst true
+            if (item != null && idsMatch(item.ids, candidate.ids)) return@indexOfFirst true
+            titleScore(title.title, title.year, candidate) > 0
+        }
+        val old = stored.items.getOrNull(oldIndex)
+        val items = stored.items.toMutableList()
+        if (oldIndex >= 0) items.removeAt(oldIndex)
+        if (item != null) {
+            // The live lookup echoes only the IDs we sent. Keep IDs and the
+            // resume state that only the full sync snapshot had.
+            val ids = if (old != null) mergeTrackingIds(old.ids, item.ids) else item.ids
+            val bucket = if (kind == Kind.ANIME && ids.mal != null) {
+                "mal:${ids.mal}"
+            } else item.bucket
+            val resume = if (item.resume.isEmpty()) old?.resume.orEmpty() else item.resume
+            items += item.copy(ids = ids, bucket = bucket, resume = resume)
+        }
+        val next = stored.copy(items = items, fetchedAt = now())
+        store.saveRemote(profile, next)
+        return next
     }
 
     private suspend fun autoBindForTitle(

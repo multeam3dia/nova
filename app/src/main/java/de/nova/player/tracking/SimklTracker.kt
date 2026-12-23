@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -166,6 +167,130 @@ class SimklTracker(
         return out
     }
 
+    override suspend fun refreshTitle(
+        auth: TrackerAuth,
+        title: TrackingTitle,
+        kind: TrackKind
+    ): TitleRefresh? {
+        val token = bearerToken(auth) ?: throw TrackingApiException(401, null, "Anmeldung fehlt")
+        val ids = buildJsonObject {
+            title.ids.imdb?.takeIf { it.isNotBlank() }?.let { put("imdb", it) }
+            title.ids.tmdb?.let { put("tmdb", it) }
+            title.ids.tvdb?.let { put("tvdb", it) }
+            title.ids.mal?.let { put("mal", it) }
+            title.ids.kitsu?.let { put("kitsu", it) }
+            title.ids.simkl?.let { put("simkl", it) }
+        }
+        val body = buildJsonArray {
+            addJsonObject {
+                put("ids", ids)
+                put("title", title.title)
+                title.year?.let { put("year", it) }
+                put(
+                    "type",
+                    when (kind) {
+                        TrackKind.MOVIE -> "movie"
+                        TrackKind.SHOW -> "show"
+                        TrackKind.ANIME -> "anime"
+                    }
+                )
+            }
+        }
+        val root = requestPostJson(
+            apiUrl("$base/sync/watched", listOf("extended" to "episodes")),
+            body.toString(),
+            token
+        )
+        val array = root as? JsonArray ?: throw TrackingApiException(0, null, "Antwort ungültig")
+        val entry = array.firstOrNull() as? JsonObject
+            ?: throw TrackingApiException(0, null, "Antwort ungültig")
+        val result = (entry["result"] as? JsonPrimitive)?.contentOrNull
+        val rawStatus = entry.str("list")
+        if (result == "not_found" || (result == "false" && rawStatus == null)) {
+            return TitleRefresh(null)
+        }
+        if (result != "true" && rawStatus == null) {
+            throw TrackingApiException(0, null, "Antwort ungültig")
+        }
+        val simkl = entry.int("simkl") ?: title.ids.simkl
+        val outIds = title.ids.copy(simkl = simkl)
+        val bucket = when {
+            kind == TrackKind.ANIME && outIds.mal != null -> "mal:${outIds.mal}"
+            kind == TrackKind.ANIME -> "simkl:${simkl ?: outIds.tmdb ?: outIds.imdb.orEmpty()}"
+            else -> "title"
+        }
+        val idPart = simkl?.toString() ?: outIds.imdb
+            ?: outIds.tmdb?.toString() ?: outIds.tvdb?.toString()
+            ?: outIds.mal?.toString() ?: title.title
+        val watched = linkedSetOf<MediaKey>()
+        val watchedAt = linkedMapOf<MediaKey, Long>()
+        if (kind == TrackKind.MOVIE) {
+            val rawAt = entry.str("last_watched_at")
+            val status = watchStatus(rawStatus)
+            if (result == "true" || status == WatchStatus.COMPLETED || rawAt != null) {
+                watched += MediaKey.MOVIE
+                val at = epoch(rawAt)
+                if (at > 0L) watchedAt[MediaKey.MOVIE] = at
+            }
+        } else {
+            for ((key, at) in parseWatchedEpisodes(entry, kind)) {
+                watched += key
+                if (at > 0L) watchedAt[key] = at
+            }
+        }
+        return TitleRefresh(
+            RemoteItem(
+                remoteId = "simkl:${kind.name.lowercase(Locale.US)}:$idPart",
+                kind = kind,
+                ids = outIds,
+                title = title.title,
+                year = title.year,
+                bucket = bucket,
+                status = watchStatus(rawStatus),
+                watched = watched,
+                watchedAt = watchedAt
+            )
+        )
+    }
+
+    private fun parseWatchedEpisodes(entry: JsonObject, kind: TrackKind): List<Pair<MediaKey, Long>> {
+        val out = ArrayList<Pair<MediaKey, Long>>()
+        fun add(number: Int, season: Int?, ep: JsonObject, parent: JsonObject) {
+            if (number <= 0) return
+            val rawAt = ep.str("last_watched_at") ?: ep.str("watched_at")
+                ?: parent.str("last_watched_at") ?: parent.str("watched_at")
+            val isWatched = ep.bool("watched") == true || parent.bool("watched") == true || rawAt != null
+            if (!isWatched) return
+            val key = if (kind == TrackKind.ANIME) MediaKey(null, number)
+            else MediaKey(season ?: 1, number)
+            out += key to epoch(rawAt)
+        }
+        val seasons = entry["seasons"] as? JsonArray
+        if (seasons != null) {
+            for (seasonElement in seasons) {
+                val seasonObj = seasonElement as? JsonObject ?: continue
+                val seasonNumber = seasonObj.int("number") ?: seasonObj.int("season") ?: 1
+                val episodes = seasonObj["episodes"] as? JsonArray ?: continue
+                for (episodeElement in episodes) {
+                    val episodeEntry = episodeElement as? JsonObject ?: continue
+                    val episode = episodeEntry["episode"] as? JsonObject ?: episodeEntry
+                    val number = episode.int("number") ?: episodeEntry.int("number") ?: continue
+                    add(number, seasonNumber, episode, episodeEntry)
+                }
+            }
+        }
+        val flat = entry["episodes"] as? JsonArray
+        if (flat != null) {
+            for (episodeElement in flat) {
+                val episodeEntry = episodeElement as? JsonObject ?: continue
+                val episode = episodeEntry["episode"] as? JsonObject ?: episodeEntry
+                val number = episode.int("number") ?: episodeEntry.int("number") ?: continue
+                add(number, null, episode, episodeEntry)
+            }
+        }
+        return out
+    }
+
     private suspend fun fetchEpisodes(
         path: String,
         token: String,
@@ -221,6 +346,27 @@ class SimklTracker(
     private suspend fun requestJson(url: String, token: String): JsonElement {
         val raw = try {
             Net.apiText(url, headers(token))
+        } catch (e: HttpError) {
+            throw TrackingApiException(e.code, e.retryAfterSeconds, "HTTP ${e.code}")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            throw TrackingApiException(0, null, "Netzwerkfehler")
+        } catch (_: Exception) {
+            throw TrackingApiException(0, null, "Anfrage fehlgeschlagen")
+        }
+        return try {
+            Net.json.parseToJsonElement(raw)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            throw TrackingApiException(0, null, "Antwort ungültig")
+        }
+    }
+
+    private suspend fun requestPostJson(url: String, body: String, token: String): JsonElement {
+        val raw = try {
+            Net.apiPostJson(url, body, headers(token))
         } catch (e: HttpError) {
             throw TrackingApiException(e.code, e.retryAfterSeconds, "HTTP ${e.code}")
         } catch (e: CancellationException) {

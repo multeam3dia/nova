@@ -43,6 +43,9 @@ sealed interface PushCommand {
     ) : PushCommand
 }
 
+/** Result of a live check of one title. A null item means: not in the user's library. */
+data class TitleRefresh(val item: RemoteItem?)
+
 interface TrackerProvider {
     val service: TrackingService
     val capabilities: TrackerCapabilities
@@ -50,6 +53,13 @@ interface TrackerProvider {
     suspend fun pull(auth: TrackerAuth): RemoteSnapshot
     suspend fun push(auth: TrackerAuth, commands: List<PushCommand>): List<PushOutcome>
     suspend fun search(auth: TrackerAuth, query: String, kind: TrackKind): List<RemoteItem>
+
+    /** Null when the service has no single-title lookup. */
+    suspend fun refreshTitle(
+        auth: TrackerAuth,
+        title: TrackingTitle,
+        kind: TrackKind
+    ): TitleRefresh? = null
 }
 
 class TrackingApiException(

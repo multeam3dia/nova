@@ -1,7 +1,9 @@
 package de.nova.player
 
 import de.nova.player.core.HttpError
+import de.nova.player.core.Kind
 import de.nova.player.core.Net
+import de.nova.player.core.SourceId
 import de.nova.player.tracking.MediaKey
 import de.nova.player.tracking.PlaybackSignal
 import de.nova.player.tracking.PushCommand
@@ -10,12 +12,15 @@ import de.nova.player.tracking.RemoteRef
 import de.nova.player.tracking.SimklTracker
 import de.nova.player.tracking.TrackKind
 import de.nova.player.tracking.TrackerAuth
+import de.nova.player.tracking.TrackingApiException
 import de.nova.player.tracking.TrackingIds
+import de.nova.player.tracking.TrackingTitle
 import de.nova.player.tracking.WatchStatus
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -232,6 +237,64 @@ class SimklTrackerTest {
         assertTrue(body.contains("\"anime\":["))
         assertFalse(body.contains("\"mal\""))
         assertFalse(body.contains("\"tmdb\""))
+    }
+
+    @Test fun refreshTitleReadsLiveWatchedEpisodes() = runBlocking {
+        var body = ""
+        Net.jsonTransport = { url, _, json ->
+            assertTrue(url.startsWith("https://api.simkl.com/sync/watched?"))
+            assertTrue(url.contains("extended=episodes"))
+            body = json
+            """[{"result":true,"simkl":11121,"list":"watching","last_watched_at":"2026-01-03T00:00:00Z","seasons":[{"number":1,"episodes":[{"number":1,"watched":true,"last_watched_at":"2026-01-02T00:00:00Z"},{"number":2,"watched":false}]}]}]"""
+        }
+        val title = TrackingTitle(
+            "/dexter", "Dexter", Kind.SERIES, SourceId.SERIENSTREAM, 2006,
+            TrackingIds(imdb = "tt0773262", tmdb = 1405, tvdb = 79349), null
+        )
+        val item = tracker.refreshTitle(auth, title, TrackKind.SHOW)!!.item!!
+        assertEquals("simkl:show:11121", item.remoteId)
+        assertEquals("title", item.bucket)
+        assertEquals(WatchStatus.WATCHING, item.status)
+        assertEquals(setOf(MediaKey(1, 1)), item.watched)
+        assertTrue(item.watchedAt.getValue(MediaKey(1, 1)) > 0L)
+        assertTrue(body.contains("\"imdb\":\"tt0773262\""))
+        assertTrue(body.contains("\"type\":\"show\""))
+        assertTrue(body.contains("\"title\":\"Dexter\""))
+    }
+
+    @Test fun refreshTitleParsesAnimeAndNotFound() = runBlocking {
+        var call = 0
+        Net.jsonTransport = { _, _, _ ->
+            call++
+            if (call == 1) {
+                """[{"result":true,"simkl":439744,"list":"watching","seasons":[{"number":1,"episodes":[{"number":26,"watched":true,"last_watched_at":"2026-01-02T00:00:00Z"}]}]}]"""
+            } else {
+                """[{"result":false,"simkl":53536,"list":null}]"""
+            }
+        }
+        val title = TrackingTitle(
+            "/aot", "AoT", Kind.ANIME, SourceId.ANIWORLD, 2013,
+            TrackingIds(mal = 25777, simkl = 439744), 25777
+        )
+        val item = tracker.refreshTitle(auth, title, TrackKind.ANIME)!!.item!!
+        assertEquals("mal:25777", item.bucket)
+        assertEquals(setOf(MediaKey(null, 26)), item.watched)
+        assertNull(tracker.refreshTitle(auth, title, TrackKind.ANIME)?.item)
+    }
+
+    @Test fun refreshTitleRejectsUnexpectedResponse() = runBlocking {
+        Net.jsonTransport = { _, _, _ -> "{}" }
+        val title = TrackingTitle(
+            "/dexter", "Dexter", Kind.SERIES, SourceId.SERIENSTREAM, 2006,
+            TrackingIds(imdb = "tt0773262"), null
+        )
+        var failed = false
+        try {
+            tracker.refreshTitle(auth, title, TrackKind.SHOW)
+        } catch (_: TrackingApiException) {
+            failed = true
+        }
+        assertTrue(failed)
     }
 
     @Test fun pullAsksForExternalIdsAndEpisodes() = runBlocking {

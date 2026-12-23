@@ -46,6 +46,8 @@ import de.nova.player.tracking.TrackingPlan
 import de.nova.player.tracking.TrackingResolver
 import de.nova.player.tracking.TrackingSelection
 import de.nova.player.tracking.TrackingService
+import de.nova.player.tracking.TrackingTitle
+import de.nova.player.tracking.TitleRefresh
 import de.nova.player.tracking.TrackingState
 import de.nova.player.tracking.TrackingStore
 import de.nova.player.tracking.TrackingTokenStore
@@ -83,6 +85,16 @@ class TrackingManagerTest {
         val pushed = mutableListOf<PushCommand>()
         var searchItems: List<RemoteItem> = emptyList()
         val searched = mutableListOf<Pair<String, TrackKind>>()
+        var refresh = TitleRefresh(null)
+        var refreshCalls = 0
+        override suspend fun refreshTitle(
+            auth: TrackerAuth,
+            title: TrackingTitle,
+            kind: TrackKind
+        ): TitleRefresh? {
+            refreshCalls++
+            return refresh
+        }
         override suspend fun pull(auth: TrackerAuth): RemoteSnapshot {
             pulled += auth
             pullError?.let { throw it }
@@ -656,6 +668,107 @@ class TrackingManagerTest {
         assertEquals(0, changed)
         assertTrue(source.searched.isEmpty())
         assertTrue(store.bindings.isEmpty())
+    }
+
+    @Test fun applyRemoteToEpisodesRefreshesLiveSimklStateOnOpen() = runBlocking {
+        val url = "/show/staffel-1/episode-1"
+        val titleKey = titleUrl(url)
+        val episode = Episode(title = "Folge 1", url = url, number = 1, season = 1)
+        val remoteItem = RemoteItem(
+            remoteId = "simkl:show:11121", kind = TrackKind.SHOW,
+            ids = TrackingIds(imdb = "tt1", tmdb = 1, tvdb = 22, simkl = 11121), title = "Show",
+            watched = setOf(MediaKey(1, 1)), watchedAt = mapOf(MediaKey(1, 1) to 1_000L)
+        )
+        val store = MemoryStore()
+        val library = ProgressPort(emptyList())
+        val source = Provider(TrackingService.SIMKL).apply {
+            refresh = TitleRefresh(remoteItem)
+        }
+        val config = TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL)
+        val changed = manager(config, store, listOf(source), library)
+            .applyRemoteToEpisodes(
+                "p", titleKey, Kind.SERIES, "Show", SourceId.ANIWORLD, listOf(episode),
+                refreshRemote = true
+            )
+        assertEquals(1, source.refreshCalls)
+        assertEquals(1, changed)
+        assertTrue(library.saved.single().finished)
+        assertTrue(
+            store.remote("p", TrackingService.SIMKL)!!.items.any {
+                it.remoteId == "simkl:show:11121"
+            }
+        )
+    }
+
+    @Test fun refreshWithoutSimklEntryDropsStaleWatchedState() = runBlocking {
+        val url = "/show/staffel-1/episode-1"
+        val titleKey = titleUrl(url)
+        val episode = Episode(title = "Folge 1", url = url, number = 1, season = 1)
+        val stale = RemoteItem(
+            remoteId = "simkl:show:11121", kind = TrackKind.SHOW,
+            ids = TrackingIds(imdb = "tt1", tmdb = 1, tvdb = 22, simkl = 11121), title = "Show",
+            watched = setOf(MediaKey(1, 1)), watchedAt = mapOf(MediaKey(1, 1) to 1_000L)
+        )
+        val store = MemoryStore()
+        store.saveRemote("p", RemoteSnapshot(TrackingService.SIMKL, listOf(stale), 1L))
+        val library = ProgressPort(emptyList())
+        val source = Provider(TrackingService.SIMKL).apply {
+            refresh = TitleRefresh(null)
+        }
+        val config = TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL)
+        val changed = manager(config, store, listOf(source), library)
+            .applyRemoteToEpisodes(
+                "p", titleKey, Kind.SERIES, "Show", SourceId.ANIWORLD, listOf(episode),
+                refreshRemote = true
+            )
+        assertEquals(1, source.refreshCalls)
+        assertEquals(0, changed)
+        assertTrue(library.saved.isEmpty())
+        assertTrue(store.remote("p", TrackingService.SIMKL)!!.items.isEmpty())
+    }
+
+    @Test fun refreshKeepsOldIdsAndAnimeBucket() = runBlocking {
+        val url = "/anime/show/staffel-1/episode-1"
+        val titleKey = titleUrl(url)
+        val lookup = object : Lookup() {
+            override suspend fun metadata(kind: Kind, titleUrl: String, title: String, source: SourceId) =
+                TitleMetadata(
+                    titleUrl, "Show", 2024, kind, source, null,
+                    ExternalIds(tmdb = 1), MetadataStatus.FILLED,
+                    MetadataOrigin.MDBLIST, 1L, null, null
+                )
+        }
+        val oldItem = RemoteItem(
+            remoteId = "simkl:anime:439744", kind = TrackKind.ANIME,
+            ids = TrackingIds(mal = 16498, simkl = 439744, tmdb = 1), title = "Show",
+            bucket = "mal:16498", watched = setOf(MediaKey(null, 1)),
+            watchedAt = mapOf(MediaKey(null, 1) to 500L),
+            resume = listOf(RemoteResume(MediaKey(null, 2), 40, 500L))
+        )
+        val fresh = RemoteItem(
+            remoteId = "simkl:anime:439744", kind = TrackKind.ANIME,
+            ids = TrackingIds(simkl = 439744), title = "Show",
+            bucket = "simkl:439744", watched = setOf(MediaKey(null, 1)),
+            watchedAt = mapOf(MediaKey(null, 1) to 1_000L)
+        )
+        val store = MemoryStore()
+        store.saveRemote("p", RemoteSnapshot(TrackingService.SIMKL, listOf(oldItem), 1L))
+        val library = ProgressPort(emptyList())
+        val source = Provider(TrackingService.SIMKL).apply {
+            refresh = TitleRefresh(fresh)
+        }
+        val episode = Episode(title = "Folge 1", url = url, number = 1, season = 1)
+        val config = TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL)
+        val changed = manager(config, store, listOf(source), library, lookup)
+            .applyRemoteToEpisodes(
+                "p", titleKey, Kind.ANIME, "Show", SourceId.ANIWORLD, listOf(episode),
+                refreshRemote = true
+            )
+        assertEquals(1, changed)
+        val updated = store.remote("p", TrackingService.SIMKL)!!.items.single()
+        assertEquals("mal:16498", updated.bucket)
+        assertEquals(16498, updated.ids.mal)
+        assertEquals(1, updated.resume.size)
     }
 
     @Test fun animeWithoutMalImportsByAbsoluteSimklNumber() = runBlocking {

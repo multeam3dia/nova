@@ -200,6 +200,10 @@ fun DetailScreen(
         else flowOf(emptyList<TrackingBinding>())
     }.collectAsState(initial = emptyList())
     var trackingVersion by remember(profile, settings.trackingEnabled) { mutableStateOf(0) }
+    // One live check per opened detail page. Season changes reuse its result.
+    var trackingRefreshed by remember(activeUrl, profile, settings.trackingEnabled) {
+        mutableStateOf(false)
+    }
     var trackingDialogService by remember(profile, settings.trackingEnabled) {
         mutableStateOf<TrackingService?>(null)
     }
@@ -314,8 +318,10 @@ fun DetailScreen(
             kind = kind,
             title = d.title,
             source = activeSource.id,
-            episodes = list
+            episodes = list,
+            refreshRemote = !trackingRefreshed
         )
+        trackingRefreshed = true
         if (changed > 0) trackingVersion++
     }
     // The newest unfinished episode or film of this title.
