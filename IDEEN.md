@@ -971,6 +971,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.89 (23.12.2026)
+
+- Start: In „Beliebt“, „A–Z“ und „Genre“ bleiben die nach „Mehr laden“ geladenen Titel offen, wenn man eine Titelseite öffnet und zurückkommt. Gruppe, Buchstabe und Genre bleiben dabei erhalten.
+- Die geladenen Titel schließen sich erst wieder, wenn man die Subkategorie (Beliebt, A–Z, Genre, Suche) oder die Hauptkategorie (Filme, Serien, Anime) wechselt.
+- Hinweis: Echte Gerätetests für das Öffnen einer Titelseite und die Rückkehr stehen aus.
+
 ## Stand 0.9.88 (23.12.2026)
 
 - Übertragung: Favoritenliste, Fortschritt und Einstellungen lassen sich im gleichen WLAN von einem Gerät auf das andere übertragen, ohne Konto und ohne Server. Am TV startet man „Vom Handy empfangen“ und sieht einen Code für diese Übertragung; am Handy wählt man „Ans TV senden“. Zugangsdaten und Schlüssel bleiben auf dem Gerät.

@@ -260,11 +260,14 @@ private fun AppNavHost(
     onSeenTitle: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // Keeps the extra pages of "Mehr laden" across a visit to a title page.
+    val homeFeed = remember { HomeFeedState() }
     NavHost(navController = nav, startDestination = HOME, modifier = modifier) {
         composable(HOME) {
             HomeScreen(
                 settings = app.settings,
                 library = library,
+                feed = homeFeed,
                 onOpen = { card ->
                     nav.navigate(detailRoute(card.url, card.kind.name, card.poster, card.source.name))
                 },
