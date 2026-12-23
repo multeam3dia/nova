@@ -353,6 +353,7 @@ fun HomeScreen(
                 results = shownResults,
                 history = prefs.searches[scopeIndex].orEmpty(),
                 onSearch = { runSearch(it, "Eingabe") },
+                onVoice = { runSearch(it, "Sprachsuche") },
                 onClearHistory = { scope.launch { settings.clearSearches(scopeIndex) } },
                 onOpen = onOpen,
                 onOpenPerson = onOpenPerson,

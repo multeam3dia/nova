@@ -14,6 +14,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Voice search listens through the speech service of the device. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Runs on a phone and on a TV. No touchscreen is required on a TV. -->
     <queries>
@@ -26,6 +28,10 @@
             <action android:name="android.intent.action.INSTALL_PACKAGE" />
             <data android:mimeType="application/vnd.android.package-archive" />
         </intent>
+        <!-- Android 11+ hides the speech service without this entry. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
     </queries>
 
     <uses-feature
@@ -33,6 +39,10 @@
         android:required="false" />
     <uses-feature
         android:name="android.hardware.touchscreen"
+        android:required="false" />
+    <!-- The app also runs on TV boxes without a microphone. -->
+    <uses-feature
+        android:name="android.hardware.microphone"
         android:required="false" />
 
     <!-- Some stream servers answer only over HTTP, so cleartext stays on.

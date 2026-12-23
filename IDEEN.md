@@ -969,6 +969,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.83 (23.12.2026)
+
+- Suche: Neben dem Suchfeld gibt es jetzt einen Mikrofon-Knopf für die Sprachsuche. Der Knopf erscheint nur, wenn das Gerät einen Sprachdienst hat, und ist auch mit der TV-Fernbedienung erreichbar. Der erkannte Text landet im Suchfeld und startet die Suche; Zwischentexte erscheinen schon während des Sprechens. Beim ersten Druck fragt die App nach der Mikrofon-Berechtigung.
+- TV-Fernbedienung: In Textfeldern verlassen Links und Rechts ein nicht bearbeitetes Feld jetzt wieder. Damit bleibt der Mikrofon-Knopf auch bei gefülltem Suchfeld erreichbar.
+- Hinweis: Die Sprachsuche ist auf einem Gerät noch nicht getestet.
+
 ## Stand 0.9.82 (23.12.2026)
 
 - Tracking: Die Client-IDs für Simkl, MAL und MDBList werden jetzt beim Release aus GitHub-Repository-Variablen gelesen und in die App eingebaut. Eine Codeänderung ist dafür nicht nötig. Fehlen die Variablen oder sind sie leer, bleiben die IDs leer und die App zeigt weiter „Client-ID fehlt“.

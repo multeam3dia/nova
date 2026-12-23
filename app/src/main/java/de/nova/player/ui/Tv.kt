@@ -156,10 +156,9 @@ fun TvTextField(
                         }
                         false
                     }
-                    // Left and right leave only an empty field.
-                    event.key == Key.DirectionLeft || event.key == Key.DirectionRight -> {
-                        !active && value.isNotEmpty()
-                    }
+                    // Left and right leave the field. While typing, the field
+                    // handles them itself to move the cursor.
+                    event.key == Key.DirectionLeft || event.key == Key.DirectionRight -> false
                     else -> false
                 }
             }

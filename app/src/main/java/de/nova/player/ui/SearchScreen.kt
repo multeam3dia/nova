@@ -22,11 +22,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,6 +66,7 @@ fun SearchSection(
     results: Load<SearchHits>,
     history: List<String>,
     onSearch: (String) -> Unit,
+    onVoice: (String) -> Unit,
     onClearHistory: () -> Unit,
     onOpen: (Card) -> Unit,
     onOpenPerson: (PersonHit) -> Unit,
@@ -71,6 +75,12 @@ fun SearchSection(
     onToggleAll: () -> Unit
 ) {
     val isTv = LocalIsTv.current
+    // Voice input into the search field. It stays hidden when the device has
+    // no speech service; on a TV it is reachable with the remote.
+    val voice = rememberVoiceSearch(
+        onText = onQueryChange,
+        onSearch = onVoice
+    )
     // The history shows while the search field or a chip of the history has
     // the focus. After the focus leaves, it stays a few seconds, so the user
     // has time to move to a chip and pick a term. A tap on the field opens it
@@ -108,9 +118,15 @@ fun SearchSection(
             // On a TV this is a plain row until the user presses OK on it.
             TvTextField(
                 value = query,
-                onValueChange = onQueryChange,
-                label = "Titel oder Person suchen",
-                onDone = { onSearch(query) },
+                onValueChange = { text ->
+                    voice.cancel()
+                    onQueryChange(text)
+                },
+                label = if (voice.listening) "Sprich jetzt …" else "Titel oder Person suchen",
+                onDone = {
+                    voice.cancel()
+                    onSearch(query)
+                },
                 interactionSource = fieldInteraction,
                 modifier = Modifier
                     .weight(1f)
@@ -126,8 +142,33 @@ fun SearchSection(
                     }
                     .padding(start = 12.dp, end = 12.dp, top = 0.dp, bottom = 8.dp)
             )
+            if (voice.available) {
+                IconButton(
+                    onClick = voice.toggle,
+                    modifier = if (isTv) Modifier.focusRing(CircleShape) else Modifier
+                ) {
+                    Icon(
+                        if (voice.listening) Icons.Default.Stop else Icons.Default.Mic,
+                        contentDescription = if (voice.listening) {
+                            "Sprachsuche beenden"
+                        } else {
+                            "Sprachsuche"
+                        },
+                        tint = if (voice.listening) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            LocalContentColor.current
+                        }
+                    )
+                }
+            }
             if (!isTv) {
-                IconButton(onClick = { onSearch(query) }) {
+                IconButton(
+                    onClick = {
+                        voice.cancel()
+                        onSearch(query)
+                    }
+                ) {
                     Icon(Icons.Default.Search, contentDescription = "Suchen")
                 }
             }
@@ -138,7 +179,10 @@ fun SearchSection(
         ChipRow(
             labels = listOf("Alle Kategorien"),
             selected = if (allCategories) 0 else -1,
-            onSelect = { onToggleAll() },
+            onSelect = {
+                voice.cancel()
+                onToggleAll()
+            },
             markSelected = true
         )
         // The history stays visible after a search too, so the user always
@@ -159,6 +203,7 @@ fun SearchSection(
                     history,
                     onSelect = { text ->
                         // The chosen term also goes into the field.
+                        voice.cancel()
                         onQueryChange(text)
                         onSearch(text)
                     },
