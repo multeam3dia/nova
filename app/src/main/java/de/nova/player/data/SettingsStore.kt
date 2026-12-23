@@ -55,6 +55,10 @@ data class Settings(
     /** Search history per scope: 0 = all categories, 1..3 = the categories. */
     val searches: Map<Int, List<String>> = emptyMap(),
     val layout: String = LayoutMode.AUTO.name,
+    /** Order of the main categories on the home screen. */
+    val kindOrder: List<String> = HomeOrder.kindNames,
+    /** Order of the sections on the home screen. */
+    val sectionOrder: List<String> = HomeOrder.sectionKeys,
     val newEpisodesCheck: String = CheckMode.BACKGROUND.name,
     val newEpisodesHours: Int = CheckInterval.DEFAULT_HOURS,
     val tmdbToken: String = "",
@@ -153,6 +157,8 @@ class SettingsStore(private val context: Context) {
     private val keySeenVersion = stringPreferencesKey("update_seen_version")
     private fun keySearches(scope: Int) = stringPreferencesKey("searches_$scope")
     private val keyLayout = stringPreferencesKey("layout")
+    private val keyKindOrder = stringPreferencesKey("home_kind_order")
+    private val keySectionOrder = stringPreferencesKey("home_section_order")
     private val keyCheck = stringPreferencesKey("new_episodes_check")
     private val keyCheckHours = intPreferencesKey("new_episodes_hours")
     private val keyGenreUsage = stringPreferencesKey("genre_usage")
@@ -237,6 +243,8 @@ class SettingsStore(private val context: Context) {
                 if (list.isEmpty()) null else i to list
             }.toMap(),
             layout = LayoutMode.parse(prefs[keyLayout]).name,
+            kindOrder = HomeOrder.decode(prefs[keyKindOrder], HomeOrder.kindNames),
+            sectionOrder = HomeOrder.decode(prefs[keySectionOrder], HomeOrder.sectionKeys),
             newEpisodesCheck = CheckMode.parse(prefs[keyCheck]).name,
             newEpisodesHours = CheckInterval.clamp(
                 prefs[keyCheckHours] ?: CheckInterval.DEFAULT_HOURS
@@ -557,6 +565,16 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setLayout(value: String) {
         context.dataStore.edit { it[keyLayout] = LayoutMode.parse(value).name }
+    }
+
+    suspend fun setKindOrder(order: List<String>) {
+        val clean = HomeOrder.normalize(order, HomeOrder.kindNames)
+        context.dataStore.edit { it[keyKindOrder] = HomeOrder.encode(clean) }
+    }
+
+    suspend fun setSectionOrder(order: List<String>) {
+        val clean = HomeOrder.normalize(order, HomeOrder.sectionKeys)
+        context.dataStore.edit { it[keySectionOrder] = HomeOrder.encode(clean) }
     }
 
     suspend fun setNewEpisodesCheck(value: String) {

@@ -44,6 +44,7 @@ import de.nova.player.core.PopularRow
 import de.nova.player.core.SearchHits
 import de.nova.player.data.Diagnose
 import de.nova.player.data.GenreUsage
+import de.nova.player.data.HomeOrder
 import de.nova.player.data.LibraryLogic
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.ProgressEntry
@@ -73,6 +74,21 @@ private const val SEARCH = 3
 private const val POPULAR_MORE_PAGES = 6
 private const val MORE_PAGES = 3
 
+private fun sectionKey(section: Int): String = when (section) {
+    POPULAR -> "POPULAR"
+    ALPHABET -> "ALPHABET"
+    GENRE -> "GENRE"
+    else -> "SEARCH"
+}
+
+private fun sectionFromKey(key: String): Int? = when (key) {
+    "POPULAR" -> POPULAR
+    "ALPHABET" -> ALPHABET
+    "GENRE" -> GENRE
+    "SEARCH" -> SEARCH
+    else -> null
+}
+
 @Composable
 internal fun HomeScreen(
     settings: SettingsStore,
@@ -88,6 +104,14 @@ internal fun HomeScreen(
     val scope = rememberCoroutineScope()
     val prefs by settings.flow.collectAsState(initial = Settings())
     val progress by library.progress.collectAsState()
+
+    // The user can set the order of the categories and the sections.
+    val categoryKinds = prefs.kindOrder
+        .mapNotNull { name -> Kind.entries.firstOrNull { it.name == name } }
+        .ifEmpty { Kind.entries }
+    val sectionOrder = prefs.sectionOrder
+        .mapNotNull { key -> sectionFromKey(key) }
+        .ifEmpty { listOf(POPULAR, ALPHABET, GENRE, SEARCH) }
 
     // The search state lives here while the user stays in the main category.
     // A section change keeps text and results; a category change clears them.
@@ -281,10 +305,10 @@ internal fun HomeScreen(
 
     // The category row stays visible in every section, also in the search.
     // Picking a category turns the global search off.
-    val categoryLabels = Kind.entries.map { it.label }
-    val categoryIndex = Kind.entries.indexOf(kind)
+    val categoryLabels = categoryKinds.map { it.label }
+    val categoryIndex = categoryKinds.indexOf(kind).coerceAtLeast(0)
     fun pickKind(index: Int) {
-        val next = Kind.entries.getOrNull(index) ?: return
+        val next = categoryKinds.getOrNull(index) ?: return
         val categoryChange = SearchSessionLogic.changesCategory(kind, next)
         if (categoryChange) {
             // A category switch is a view change: drop the old search.
@@ -334,9 +358,10 @@ internal fun HomeScreen(
             }
         }
         ChipRow(
-            labels = listOf("Beliebt", "A–Z", "Genre", "Suche"),
-            selected = section,
-            onSelect = { next ->
+            labels = sectionOrder.map { HomeOrder.sectionLabel(sectionKey(it)) },
+            selected = sectionOrder.indexOf(section).coerceAtLeast(0),
+            onSelect = { index ->
+                val next = sectionOrder.getOrNull(index) ?: return@ChipRow
                 // Only the section changes; text and results stay in the
                 // main category. The extra entries of "Mehr laden" close.
                 if (next != section) {
@@ -489,8 +514,9 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSta
     var selected by rememberSaveable(kind) { mutableStateOf(0) }
     // The group bar shows one row and expands on demand, so no group is lost.
     var groupsExpanded by remember(kind) { mutableStateOf(false) }
-    // The extra pages of "Mehr laden" live in [feed]. They stay open across a
-    // title page and close on a group, section or category change.
+    // The extra pages of "Mehr laden" live in [feed], one entry per group.
+    // They stay open across a title page and a group switch; a section or
+    // category change closes them.
     var loadingMore by remember(kind, selected) { mutableStateOf(false) }
     // Not keyed by kind: a job of the old category must still be found and
     // cancelled when the category changes.
@@ -558,18 +584,13 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSta
         runId++
     }
 
-    // The extra pages belong to one group. A new group starts without them;
-    // back from a title page the same group keeps its extra pages.
+    // Remember the shown group, so returning from a title page restores it.
+    // Each group keeps its own extra pages.
     LaunchedEffect(kind, selected, rows) {
         val loaded = (rows as? Load.Ok)?.value ?: return@LaunchedEffect
         val active = loaded.filter { it.cards.isNotEmpty() }.getOrNull(selected)
             ?: return@LaunchedEffect
-        if (feed.popularGroup != active.name) {
-            feed.popularGroup = active.name
-            feed.popularExtra = emptyList()
-            feed.popularPage = 0
-            feed.popularDone = false
-        }
+        feed.popularGroup = active.name
     }
 
     when (val s = rows) {
@@ -582,9 +603,9 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSta
             } else {
                 val index = selected.coerceIn(0, groups.lastIndex)
                 val group = groups[index]
-                val sameGroup = feed.popularGroup == group.name
-                val extra = if (sameGroup) feed.popularExtra else emptyList()
-                val moreDone = sameGroup && feed.popularDone
+                val saved = feed.popular(group.name)
+                val extra = saved.extra
+                val moreDone = saved.done
                 Column(Modifier.fillMaxSize()) {
                     if (groups.size > 1) {
                         CollapsibleChipFlow(
@@ -644,8 +665,8 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSta
                                                 // first batch, so it comes first. When page 1
                                                 // is known already, the next pages follow in
                                                 // the same press, up to six pages.
-                                                var next = feed.popularPage
-                                                val limit = feed.popularPage + POPULAR_MORE_PAGES
+                                                var next = saved.page
+                                                val limit = saved.page + POPULAR_MORE_PAGES
                                                 var added = emptyList<Card>()
                                                 var emptyPage = false
                                                 while (added.isEmpty() && next < limit) {
@@ -676,7 +697,7 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSta
                                                         break
                                                     }
                                                     added = Cards.newOnly(
-                                                        group.cards + feed.popularExtra,
+                                                        group.cards + feed.popular(group.name).extra,
                                                         fetched
                                                     )
                                                     Diagnose.log(
@@ -687,13 +708,22 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSta
                                                     )
                                                 }
                                                 if (run != runId) return@launch
+                                                val current = feed.popular(group.name)
                                                 if (added.isNotEmpty()) {
-                                                    feed.popularPage = next
-                                                    feed.popularExtra = feed.popularExtra + added
+                                                    feed.putPopular(
+                                                        group.name,
+                                                        current.copy(
+                                                            extra = current.extra + added,
+                                                            page = next
+                                                        )
+                                                    )
                                                 } else if (emptyPage) {
                                                     // Only a truly empty page ends the list.
                                                     // Pages with only known titles do not.
-                                                    feed.popularDone = true
+                                                    feed.putPopular(
+                                                        group.name,
+                                                        current.copy(done = true)
+                                                    )
                                                 }
                                             } finally {
                                                 if (run == runId) {
@@ -722,22 +752,23 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSta
 private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedState) {
     val source = Sources.of(kind)
     var letter by rememberSaveable(kind) { mutableStateOf("A") }
-    // Back from a title page the loaded pages of the same letter stay. The
-    // extra pages live in [feed] and close on a letter, section or category
-    // change.
-    val restored = feed.alphabetLetter == letter && feed.alphabetItems.isNotEmpty()
+    // Back from a title page or from another letter the loaded pages of this
+    // letter stay. Each letter keeps its own pages in [feed]; a section or
+    // category change closes them.
+    val saved = feed.alphabet(letter)
+    val restored = saved.items.isNotEmpty()
     var items by remember(kind, letter) {
-        mutableStateOf(if (restored) feed.alphabetItems else emptyList())
+        mutableStateOf(if (restored) saved.items else emptyList())
     }
     var page by remember(kind, letter) {
-        mutableStateOf(if (restored) feed.alphabetPage else 1)
+        mutableStateOf(if (restored) saved.page else 1)
     }
     var state by remember(kind, letter) {
         mutableStateOf<Load<Unit>>(if (restored) Load.Ok(Unit) else Load.Loading)
     }
     var more by remember(kind, letter) { mutableStateOf(false) }
     var allLoaded by remember(kind, letter) {
-        mutableStateOf(if (restored) feed.alphabetAllLoaded else false)
+        mutableStateOf(if (restored) saved.allLoaded else false)
     }
     var loadingAll by remember(kind, letter) { mutableStateOf(false) }
     // The filter starts collapsed and empty on every view. Plain remember: a
@@ -757,29 +788,27 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSt
 
     suspend fun loadFirst(run: Int) {
         if (run != runId) return
+        val current = letter
         state = Load.Loading
-        Diagnose.log("A-Z", "Start Art=${kind.name}, Buchstabe=$letter, Seite=1")
+        Diagnose.log("A-Z", "Start Art=${kind.name}, Buchstabe=$current, Seite=1")
         try {
-            val next = source.byLetter(letter, 1)
+            val next = source.byLetter(current, 1)
             if (run != runId) return
             Diagnose.log(
                 "A-Z",
-                "Ergebnis Art=${kind.name}, Buchstabe=$letter, Seite=1, " +
+                "Ergebnis Art=${kind.name}, Buchstabe=$current, Seite=1, " +
                     "Titel=${next.size}, Liste=[${TitleDiagnose.cardList(next)}]"
             )
             items = next
             allLoaded = next.isEmpty()
             page = 1
             state = Load.Ok(Unit)
-            feed.alphabetLetter = letter
-            feed.alphabetItems = next
-            feed.alphabetPage = 1
-            feed.alphabetAllLoaded = next.isEmpty()
+            feed.putAlphabet(current, AlphabetFeed(next, 1, next.isEmpty()))
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
             if (run == runId) {
-                Diagnose.record("A-Z", "Art=${kind.name}, Buchstabe=$letter, Seite=1", t)
+                Diagnose.record("A-Z", "Art=${kind.name}, Buchstabe=$current, Seite=1", t)
                 state = Load.Fail(Errors.message(t))
             }
         }
@@ -788,39 +817,38 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSt
     // One press on "Mehr laden" fetches up to MORE_PAGES pages in a row. The
     // button shows "Wird geladen …" for the whole run.
     suspend fun loadMorePages(from: Int, run: Int) {
+        val current = letter
         try {
             var next = from
             var loaded = 0
             while (loaded < MORE_PAGES && !allLoaded) {
                 if (run != runId) return
                 val got = try {
-                    source.byLetter(letter, next)
+                    source.byLetter(current, next)
                 } catch (c: CancellationException) {
                     throw c
                 } catch (t: Throwable) {
-                    if (run == runId) Diagnose.record("A-Z", "Art=${kind.name}, Buchstabe=$letter, Seite=$next", t)
+                    if (run == runId) Diagnose.record("A-Z", "Art=${kind.name}, Buchstabe=$current, Seite=$next", t)
                     break
                 }
                 if (run != runId) return
                 if (got.isEmpty()) {
                     Diagnose.log(
                         "A-Z",
-                        "Art=${kind.name}, Buchstabe=$letter, Seite=$next: leer"
+                        "Art=${kind.name}, Buchstabe=$current, Seite=$next: leer"
                     )
                     allLoaded = true
-                    feed.alphabetAllLoaded = true
+                    feed.putAlphabet(current, AlphabetFeed(items, page, true))
                     break
                 }
                 Diagnose.log(
                     "A-Z",
-                    "Art=${kind.name}, Buchstabe=$letter, Seite=$next, " +
+                    "Art=${kind.name}, Buchstabe=$current, Seite=$next, " +
                         "Titel=${got.size}, Liste=[${TitleDiagnose.cardList(got)}]"
                 )
                 items = (items + got).distinctBy { it.url }
                 page = next
-                feed.alphabetLetter = letter
-                feed.alphabetItems = items
-                feed.alphabetPage = next
+                feed.putAlphabet(current, AlphabetFeed(items, page, false))
                 next += 1
                 loaded += 1
             }
@@ -838,19 +866,17 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSt
         moreJob?.cancel()
         moreJob = null
         val run = ++runId
-        // Back from a title page: keep the pages already loaded for this
-        // letter. Another letter starts fresh at page 1.
-        if (feed.alphabetLetter == letter && feed.alphabetItems.isNotEmpty()) {
-            items = feed.alphabetItems
-            page = feed.alphabetPage
-            allLoaded = feed.alphabetAllLoaded
+        val current = letter
+        // Back from a title page or from another letter: keep the pages
+        // already loaded for this letter.
+        val kept = feed.alphabet(current)
+        if (kept.items.isNotEmpty()) {
+            items = kept.items
+            page = kept.page
+            allLoaded = kept.allLoaded
             state = Load.Ok(Unit)
             return@LaunchedEffect
         }
-        feed.alphabetLetter = letter
-        feed.alphabetItems = emptyList()
-        feed.alphabetPage = 1
-        feed.alphabetAllLoaded = false
         loadFirst(run)
     }
 
@@ -862,6 +888,7 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSt
             return@LaunchedEffect
         }
         val run = ++runId
+        val current = letter
         loadingAll = true
         try {
             val last = page + 200
@@ -869,33 +896,31 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSt
             while (!allLoaded && next <= last) {
                 if (run != runId) return@LaunchedEffect
                 val got = try {
-                    source.byLetter(letter, next)
+                    source.byLetter(current, next)
                 } catch (c: CancellationException) {
                     throw c
                 } catch (t: Throwable) {
-                    if (run == runId) Diagnose.record("A-Z", "Art=${kind.name}, Buchstabe=$letter, Seite=$next", t)
+                    if (run == runId) Diagnose.record("A-Z", "Art=${kind.name}, Buchstabe=$current, Seite=$next", t)
                     break
                 }
                 if (run != runId) return@LaunchedEffect
                 if (got.isEmpty()) {
                     Diagnose.log(
                         "A-Z",
-                        "Art=${kind.name}, Buchstabe=$letter, Seite=$next (Filter lädt Rest): leer"
+                        "Art=${kind.name}, Buchstabe=$current, Seite=$next (Filter lädt Rest): leer"
                     )
                     allLoaded = true
-                    feed.alphabetAllLoaded = true
+                    feed.putAlphabet(current, AlphabetFeed(items, page, true))
                     break
                 }
                 Diagnose.log(
                     "A-Z",
-                    "Art=${kind.name}, Buchstabe=$letter, Seite=$next (Filter lädt Rest), " +
+                    "Art=${kind.name}, Buchstabe=$current, Seite=$next (Filter lädt Rest), " +
                         "Titel=${got.size}, Liste=[${TitleDiagnose.cardList(got)}]"
                 )
                 items = (items + got).distinctBy { it.url }
                 page = next
-                feed.alphabetLetter = letter
-                feed.alphabetItems = items
-                feed.alphabetPage = next
+                feed.putAlphabet(current, AlphabetFeed(items, page, false))
                 next += 1
             }
         } finally {
@@ -1039,8 +1064,9 @@ private fun GenreSection(
     var pendingUse by remember(kind) { mutableStateOf<String?>(null) }
     var cards by remember(kind) { mutableStateOf<Load<List<Card>>>(Load.Idle) }
     var cardAttempt by remember(kind) { mutableStateOf(0) }
-    // The extra pages of "Mehr laden" live in [feed]. They stay open across a
-    // title page and close on a genre, section or category change.
+    // The extra pages of "Mehr laden" live in [feed], one entry per genre.
+    // They stay open across a title page and a genre switch; a section or
+    // category change closes them.
     var loadingMore by remember(kind) { mutableStateOf(false) }
     // Not keyed by kind: a job of the old category must still be found and
     // cancelled when the category changes.
@@ -1116,14 +1142,9 @@ private fun GenreSection(
             cards = Load.Idle
             return@LaunchedEffect
         }
-        // Back from a title page the extra entries stay. Another genre starts
-        // with page 1 and no extra entries.
-        if (feed.genreSlug != genre.slug) {
-            feed.genreSlug = genre.slug
-            feed.genreExtra = emptyList()
-            feed.genrePage = 1
-            feed.genreDone = false
-        }
+        // Remember the chosen genre, so returning from a title page restores
+        // it. Each genre keeps its own extra entries.
+        feed.genreSlug = genre.slug
         val data = genreData
         if (genre.slug == GenreGrouping.OTHER_SLUG && data != null && data.otherSlugs.isNotEmpty()) {
             cards = Load.Ok(data.otherCards)
@@ -1132,7 +1153,8 @@ private fun GenreSection(
                 "Art=${kind.name}, Genre=${genre.slug} (Sonstige), Seite=1, " +
                     "Titel=${data.otherCards.size}, Liste=[${TitleDiagnose.cardList(data.otherCards)}]"
             )
-            feed.genreDone = true
+            val saved = feed.genre(genre.slug)
+            if (!saved.done) feed.putGenre(genre.slug, saved.copy(done = true))
             return@LaunchedEffect
         }
         cards = Load.Loading
@@ -1202,9 +1224,9 @@ private fun GenreSection(
                         }
                         is Load.Ok -> {
                             val current = selected
-                            val sameGenre = feed.genreSlug == current?.slug
-                            val extra = if (sameGenre) feed.genreExtra else emptyList()
-                            val moreDone = sameGenre && feed.genreDone
+                            val saved = feed.genre(current?.slug.orEmpty())
+                            val extra = saved.extra
+                            val moreDone = saved.done
                             PosterGrid(
                                 cards = c.value + extra,
                                 onOpen = { card ->
@@ -1227,22 +1249,23 @@ private fun GenreSection(
                                             moreJob = null
                                             val run = ++moreRun
                                             loadingMore = true
+                                            val slug = genre.slug
                                             val first = (cards as? Load.Ok)?.value.orEmpty()
                                             moreJob = scope.launch {
                                                 try {
-                                                    var next = feed.genrePage
+                                                    var next = feed.genre(slug).page
                                                     var loaded = 0
                                                     while (loaded < MORE_PAGES) {
                                                         if (run != moreRun) return@launch
                                                         val got = try {
-                                                            source.byGenre(genre.slug, next + 1)
+                                                            source.byGenre(slug, next + 1)
                                                         } catch (c: CancellationException) {
                                                             throw c
                                                         } catch (t: Throwable) {
                                                             if (run == moreRun) {
                                                                 Diagnose.record(
                                                                     "Genre",
-                                                                    "Art=${kind.name}, Genre=${genre.slug}, Seite=${next + 1}",
+                                                                    "Art=${kind.name}, Genre=$slug, Seite=${next + 1}",
                                                                     t
                                                                 )
                                                             }
@@ -1252,24 +1275,30 @@ private fun GenreSection(
                                                         // while a page loads. Then this run ends
                                                         // without a write.
                                                         if (run != moreRun) return@launch
+                                                        val state = feed.genre(slug)
                                                         if (got.isEmpty()) {
                                                             Diagnose.log(
                                                                 "Genre",
-                                                                "Art=${kind.name}, Genre=${genre.slug}, Seite=${next + 1}: leer"
+                                                                "Art=${kind.name}, Genre=$slug, Seite=${next + 1}: leer"
                                                             )
-                                                            feed.genreDone = true
+                                                            feed.putGenre(slug, state.copy(done = true))
                                                             break
                                                         }
-                                                        val added = Cards.newOnly(first + feed.genreExtra, got)
+                                                        val added = Cards.newOnly(first + state.extra, got)
                                                         Diagnose.log(
                                                             "Genre",
-                                                            "Art=${kind.name}, Genre=${genre.slug}, Seite=${next + 1}, " +
+                                                            "Art=${kind.name}, Genre=$slug, Seite=${next + 1}, " +
                                                                 "Geladen=${got.size}, Neu=${added.size}, " +
                                                                 "Liste=[${TitleDiagnose.cardList(added)}]"
                                                         )
                                                         next += 1
-                                                        feed.genrePage = next
-                                                        feed.genreExtra = feed.genreExtra + added
+                                                        feed.putGenre(
+                                                            slug,
+                                                            state.copy(
+                                                                extra = state.extra + added,
+                                                                page = next
+                                                            )
+                                                        )
                                                         loaded += 1
                                                     }
                                                 } finally {

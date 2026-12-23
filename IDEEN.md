@@ -971,6 +971,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.90 (23.12.2026)
+
+- Start: „Mehr laden“ bleibt jetzt auch beim Wechsel zwischen beliebten Gruppen, Buchstaben und Genres erhalten. Wechselt man zurück, stehen die geladenen Titel wieder da. Erst ein Wechsel der Subkategorie (Beliebt, A–Z, Genre, Suche) oder der Hauptkategorie (Filme, Serien, Anime) schließt sie.
+- Einstellungen: Unter „Allgemein → Startseite“ lässt sich die Reihenfolge der Hauptkategorien (Filme, Serien, Anime) und der Bereiche (Beliebt, A–Z, Genre, Suche) mit „Hoch“ und „Runter“ selbst festlegen. Die Startseite zeigt sie sofort in dieser Reihenfolge.
+- Hinweis: Echte Gerätetests für das Wechseln und Zurückkehren, für die Titelseite und die Bedienung per Fernbedienung stehen aus.
+
 ## Stand 0.9.89 (23.12.2026)
 
 - Start: In „Beliebt“, „A–Z“ und „Genre“ bleiben die nach „Mehr laden“ geladenen Titel offen, wenn man eine Titelseite öffnet und zurückkommt. Gruppe, Buchstabe und Genre bleiben dabei erhalten.

@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -42,6 +43,7 @@ import de.nova.player.data.BackupLogic
 import de.nova.player.data.CheckInterval
 import de.nova.player.data.CheckMode
 import de.nova.player.data.Diagnose
+import de.nova.player.data.HomeOrder
 import de.nova.player.data.LayoutMode
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.Profiles
@@ -329,6 +331,29 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
 
     SettingsDivider()
 
+    SectionTitle("Startseite")
+    Text(
+        text = "Legt die Reihenfolge der Hauptkategorien und der Bereiche auf der " +
+            "Startseite fest. Die Startseite zeigt sie sofort in dieser Reihenfolge.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    OrderEditor(
+        title = "Hauptkategorien",
+        order = settings.kindOrder,
+        label = { HomeOrder.kindLabel(it) },
+        onMove = { next -> scope.launch { store.setKindOrder(next) } }
+    )
+    OrderEditor(
+        title = "Bereiche",
+        order = settings.sectionOrder,
+        label = { HomeOrder.sectionLabel(it) },
+        onMove = { next -> scope.launch { store.setSectionOrder(next) } }
+    )
+
+    SettingsDivider()
+
     SectionTitle("Downloads")
     Text(
         text = "Direkt-Download (MP4): Lädt HLS-Streams bevorzugt als direkte MP4-Datei. " +
@@ -417,6 +442,59 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
     SettingsDivider()
 
     MetadataSettings(store, settings)
+}
+
+@Composable
+private fun OrderEditor(
+    title: String,
+    order: List<String>,
+    label: (String) -> String,
+    onMove: (List<String>) -> Unit
+) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    order.forEachIndexed { index, entry ->
+        // A stable key keeps the focus on the moved entry, so a remote can
+        // press "Hoch" or "Runter" again without losing the entry. Edge
+        // buttons stay enabled and ignore a move that would leave the list.
+        key(entry) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = label(entry),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                FilledTonalButton(
+                    onClick = {
+                        val next = HomeOrder.move(order, index, -1)
+                        if (next != order) onMove(next)
+                    },
+                    modifier = Modifier
+                        .padding(end = 6.dp)
+                        .focusRing(RoundedCornerShape(24.dp))
+                ) {
+                    Text("Hoch", maxLines = 1, softWrap = false)
+                }
+                FilledTonalButton(
+                    onClick = {
+                        val next = HomeOrder.move(order, index, 1)
+                        if (next != order) onMove(next)
+                    },
+                    modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                ) {
+                    Text("Runter", maxLines = 1, softWrap = false)
+                }
+            }
+        }
+    }
 }
 
 @Composable
