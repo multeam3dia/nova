@@ -41,7 +41,7 @@ android {
         targetSdk = 34
         // The release workflow passes the version from the git tag.
         versionCode = (project.findProperty("VER_CODE") as String?)?.toIntOrNull() ?: 104
-        versionName = (project.findProperty("VER_NAME") as String?) ?: "0.9.97"
+        versionName = (project.findProperty("VER_NAME") as String?) ?: "0.9.98"
         // Leer → „Client-ID fehlt“ in der UI; Werte ohne Codeänderung konfigurierbar.
         // MDBList ist öffentlich, kein Secret; eigene API-Schlüssel gehen weiterhin.
         buildConfigField("String", "MDBLIST_CLIENT_ID", quoteBuildConfig(mdbListClientId))

@@ -431,7 +431,9 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
     SectionTitle("Startseite")
     Text(
         text = "Legt die Reihenfolge der Hauptkategorien und der Bereiche auf der " +
-            "Startseite fest. Die Startseite zeigt sie sofort in dieser Reihenfolge.",
+            "Startseite fest. Der erste Eintrag wird beim Öffnen der Startseite " +
+            "geöffnet. Die Reihenfolge der Hauptkategorien gilt auch für die Filter " +
+            "in „Meine Liste“. Die Startseite zeigt sie sofort in dieser Reihenfolge.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)

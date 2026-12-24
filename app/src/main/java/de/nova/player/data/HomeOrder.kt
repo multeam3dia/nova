@@ -21,6 +21,12 @@ object HomeOrder {
     fun kindLabel(name: String): String =
         Kind.entries.firstOrNull { it.name == name }?.label ?: name
 
+    /** The main categories in the stored order, with missing ones at the end. */
+    fun orderedKinds(order: Collection<String>): List<Kind> =
+        normalize(order, kindNames).mapNotNull { name ->
+            Kind.entries.firstOrNull { it.name == name }
+        }
+
     /** Reads a stored order. Unknown keys are dropped, missing ones go to the end. */
     fun decode(raw: String?, defaults: List<String>): List<String> =
         normalize(raw.orEmpty().split(","), defaults)

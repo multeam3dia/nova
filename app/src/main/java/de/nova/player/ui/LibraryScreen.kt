@@ -48,6 +48,7 @@ import coil.compose.AsyncImage
 import de.nova.player.core.Kind
 import de.nova.player.core.SourceId
 import de.nova.player.data.DownloadEntry
+import de.nova.player.data.HomeOrder
 import de.nova.player.data.LibraryLogic
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.NewEpisodeInfo
@@ -71,8 +72,11 @@ fun LibraryScreen(
     val watchlist by library.watchlist.collectAsState()
     val savedDownloads by downloads.entries.collectAsState()
     val downloadTasks by downloads.tasks.collectAsState()
-    val savedList = LocalAppSettings.current.savedList
+    val appSettings = LocalAppSettings.current
+    val savedList = appSettings.savedList
     val listLabel = savedList.label
+    // The categories of the home page also order the filters here.
+    val orderedKinds = HomeOrder.orderedKinds(appSettings.kindOrder)
     // The rows of Weiterschauen, Favoritenliste and Neue Folgen show the same
     // quick info as the poster grid.
     val quickInfo = rememberQuickInfo(QuickInfoArea.LIBRARY)
@@ -80,19 +84,24 @@ fun LibraryScreen(
     // 0 "Weiterschauen", 1 "Favoritenliste", 2 "Neue Folgen", 3 "Offline".
     var tab by rememberSaveable { mutableStateOf(0) }
 
-    // "Weiterschauen": 0 = all categories, 1..3 = the kinds; null = all letters.
-    var continueFilter by rememberSaveable { mutableStateOf(0) }
+    // "Weiterschauen": null = all categories, otherwise the chosen kind name.
+    // The name keeps the pick when the order of the categories changes.
+    var continueFilterKind by rememberSaveable { mutableStateOf<String?>(null) }
     var continueLetter by rememberSaveable { mutableStateOf<String?>(null) }
     var continueByTitle by rememberSaveable { mutableStateOf(false) }
 
     // Filter, letter and sort of the watchlist.
-    var filter by rememberSaveable { mutableStateOf(0) }
+    var watchFilterKind by rememberSaveable { mutableStateOf<String?>(null) }
     var letter by rememberSaveable { mutableStateOf<String?>(null) }
     var byTitle by rememberSaveable { mutableStateOf(false) }
 
-    val pickedContinueKind = Kind.entries.getOrNull(continueFilter - 1)
+    val pickedContinueKind = continueFilterKind?.let { name ->
+        orderedKinds.firstOrNull { it.name == name }
+    }
     val pickedContinueLetter = continueLetter
-    val kind = Kind.entries.getOrNull(filter - 1)
+    val kind = watchFilterKind?.let { name ->
+        orderedKinds.firstOrNull { it.name == name }
+    }
     val pickedLetter = letter
 
     val allContinue = LibraryLogic.started(progress)
@@ -184,12 +193,15 @@ fun LibraryScreen(
                 item(key = "watch-filter") {
                     ChipRow(
                         labels = listOf("Alle") +
-                            Kind.entries.map { entry -> "${entry.label} (${counts[entry] ?: 0})" },
-                        selected = filter,
-                        onSelect = { filter = it },
+                            orderedKinds.map { entry -> "${entry.label} (${counts[entry] ?: 0})" },
+                        selected = if (kind == null) 0 else 1 + orderedKinds.indexOf(kind),
+                        onSelect = { index ->
+                            watchFilterKind = orderedKinds.getOrNull(index - 1)?.name
+                        },
                         hint = { index, _ ->
                             if (index == 0) "Hebt den Filter auf und zeigt alle Titel der $listLabel."
-                            else "Zeigt nur ${Kind.entries[index - 1].label} aus deiner $listLabel."
+                            else "Zeigt nur ${orderedKinds.getOrNull(index - 1)?.label.orEmpty()} " +
+                                "aus deiner $listLabel."
                         }
                     )
                 }
@@ -255,14 +267,18 @@ fun LibraryScreen(
                 item(key = "continue-filter") {
                     ChipRow(
                         labels = listOf("Alle") +
-                            Kind.entries.map { entry ->
+                            orderedKinds.map { entry ->
                                 "${entry.label} (${continueCounts[entry] ?: 0})"
                             },
-                        selected = continueFilter,
-                        onSelect = { continueFilter = it },
+                        selected = if (pickedContinueKind == null) 0
+                            else 1 + orderedKinds.indexOf(pickedContinueKind),
+                        onSelect = { index ->
+                            continueFilterKind = orderedKinds.getOrNull(index - 1)?.name
+                        },
                         hint = { index, _ ->
                             if (index == 0) "Hebt den Filter auf und zeigt alle angefangenen Titel."
-                            else "Zeigt nur ${Kind.entries[index - 1].label} in Weiterschauen."
+                            else "Zeigt nur ${orderedKinds.getOrNull(index - 1)?.label.orEmpty()} " +
+                                "in Weiterschauen."
                         }
                     )
                 }

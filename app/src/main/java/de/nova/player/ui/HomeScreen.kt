@@ -26,6 +26,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -102,20 +103,29 @@ internal fun HomeScreen(
     onOpenPerson: (PersonHit) -> Unit,
     onPlayEpisode: (ProgressEntry) -> Unit
 ) {
-    var kindName by rememberSaveable { mutableStateOf(Kind.MOVIE.name) }
-    val kind = Kind.valueOf(kindName)
-    var section by rememberSaveable { mutableStateOf(POPULAR) }
     val scope = rememberCoroutineScope()
-    val prefs by settings.flow.collectAsState(initial = Settings())
+    // Null until the stored settings are read, so a saved choice on this
+    // screen is not replaced by the default order for one frame.
+    val loadedPrefs by produceState<Settings?>(initialValue = null, settings) {
+        settings.flow.collect { value = it }
+    }
+    val prefs = loadedPrefs ?: Settings()
+    val prefsLoaded = loadedPrefs != null
     val progress by library.progress.collectAsState()
 
     // The user can set the order of the categories and the sections.
-    val categoryKinds = prefs.kindOrder
-        .mapNotNull { name -> Kind.entries.firstOrNull { it.name == name } }
-        .ifEmpty { Kind.entries }
+    val categoryKinds = HomeOrder.orderedKinds(prefs.kindOrder)
     val sectionOrder = prefs.sectionOrder
         .mapNotNull { key -> sectionFromKey(key) }
         .ifEmpty { listOf(POPULAR, ALPHABET, GENRE, SEARCH) }
+    // The entry in first place is opened first. A new first entry replaces it.
+    val firstKindName = categoryKinds.first().name
+    val firstSection = sectionOrder.first()
+    var kindName by rememberSaveable { mutableStateOf(firstKindName) }
+    val kind = Kind.valueOf(kindName)
+    var section by rememberSaveable { mutableStateOf(firstSection) }
+    var openedKind by rememberSaveable { mutableStateOf(firstKindName) }
+    var openedSection by rememberSaveable { mutableStateOf(firstSection) }
 
     // The search state lives here while the user stays in the main category.
     // A section change keeps text and results; a category change clears them.
@@ -170,6 +180,30 @@ internal fun HomeScreen(
         dropResults()
         query = ""
         keyboard?.hide()
+    }
+
+    // When the settings are loaded or the order changes, the entry in first
+    // place becomes the opened category and section.
+    LaunchedEffect(firstKindName, prefsLoaded) {
+        if (!prefsLoaded) return@LaunchedEffect
+        if (openedKind != firstKindName) {
+            openedKind = firstKindName
+            if (kindName != firstKindName) {
+                clearSearch("Reihenfolge")
+                kindName = firstKindName
+                feed.clear()
+            }
+        }
+    }
+    LaunchedEffect(firstSection, prefsLoaded) {
+        if (!prefsLoaded) return@LaunchedEffect
+        if (openedSection != firstSection) {
+            openedSection = firstSection
+            if (section != firstSection) {
+                feed.clear()
+                section = firstSection
+            }
+        }
     }
 
     fun runSearch(text: String, reason: String = "Eingabe") {
@@ -319,14 +353,14 @@ internal fun HomeScreen(
             clearSearch("Kategoriewechsel")
             kindName = next.name
         }
-        // A new main category or a jump back to "Beliebt" closes the loaded
-        // extra entries. The same category in the same section keeps them.
-        if (categoryChange || section != POPULAR) feed.clear()
+        // A new main category or a jump back to the first section closes the
+        // loaded extra entries. The same category in the same section keeps them.
+        if (categoryChange || section != firstSection) feed.clear()
         searchAll = false
-        // The "Weiterschauen" row lives in "Beliebt", so the category view
-        // shows it. Only the section is selected; the focus stays on the
-        // category chip that was pressed.
-        section = POPULAR
+        // A category opens the first section in the chosen order. Only the
+        // section is selected; the focus stays on the category chip that was
+        // pressed.
+        section = firstSection
     }
 
     // Old covers never show under other text or in another scope.
@@ -346,7 +380,8 @@ internal fun HomeScreen(
                 selected = categoryIndex,
                 onSelect = { index -> pickKind(index) },
                 hint = { _, label ->
-                    "Wechselt zu $label und springt zurück zu den beliebten Titeln."
+                    "Wechselt zu $label und öffnet den Bereich " +
+                        "„${HomeOrder.sectionLabel(sectionKey(firstSection))}“."
                 }
             )
         } else {

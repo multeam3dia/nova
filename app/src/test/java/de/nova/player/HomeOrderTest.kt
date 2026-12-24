@@ -47,6 +47,18 @@ class HomeOrderTest {
     }
 
     @Test
+    fun orderedKindsFollowsStoredOrderAndKeepsMissingOnes() {
+        assertEquals(
+            listOf(Kind.ANIME, Kind.SERIES, Kind.MOVIE),
+            HomeOrder.orderedKinds(listOf("ANIME", "SERIES", "MOVIE"))
+        )
+        assertEquals(
+            listOf(Kind.SERIES, Kind.MOVIE, Kind.ANIME),
+            HomeOrder.orderedKinds(listOf("FALSCH", "SERIES"))
+        )
+    }
+
+    @Test
     fun moveSwapsNeighboursAndIgnoresEdges() {
         val start = listOf("MOVIE", "SERIES", "ANIME")
         assertEquals(listOf("SERIES", "MOVIE", "ANIME"), HomeOrder.move(start, 0, 1))
