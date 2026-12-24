@@ -45,6 +45,7 @@ import kotlinx.coroutines.withContext
 fun PairSection(store: SettingsStore, settings: Settings, library: LibraryStore) {
     val isTv = LocalIsTv.current
     val scope = rememberCoroutineScope()
+    val listLabel = settings.savedList.label
     var busy by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -62,7 +63,7 @@ fun PairSection(store: SettingsStore, settings: Settings, library: LibraryStore)
 
     SectionTitle("Übertragung")
     Text(
-        text = "Überträgt Favoritenliste, Fortschritt und Einstellungen des Profils " +
+        text = "Überträgt $listLabel, Fortschritt und Einstellungen des Profils " +
             "„${Profiles.label(settings.profile)}“ im gleichen WLAN auf ein anderes Gerät mit Nova. " +
             "Zugangsdaten und Schlüssel bleiben auf diesem Gerät.",
         style = MaterialTheme.typography.bodySmall,
@@ -140,7 +141,7 @@ fun PairSection(store: SettingsStore, settings: Settings, library: LibraryStore)
                     .focusRing(RoundedCornerShape(24.dp))
                     .buttonHint(
                         "Vom Handy empfangen",
-                        "Zeigt einen Code an und wartet auf Favoritenliste, Fortschritt und Einstellungen vom Handy."
+                        "Zeigt einen Code an und wartet auf $listLabel, Fortschritt und Einstellungen vom Handy."
                     )
             ) {
                 Text(if (busy) "Warte auf Handy …" else "Vom Handy empfangen", maxLines = 1, softWrap = false)
@@ -185,7 +186,7 @@ fun PairSection(store: SettingsStore, settings: Settings, library: LibraryStore)
                     .focusRing(RoundedCornerShape(24.dp))
                     .buttonHint(
                         "Ans TV senden",
-                        "Sucht den TV im gleichen WLAN und sendet Favoritenliste, Fortschritt und Einstellungen."
+                        "Sucht den TV im gleichen WLAN und sendet $listLabel, Fortschritt und Einstellungen."
                     )
             ) {
                 Text(if (busy) "Suche TV …" else "Ans TV senden", maxLines = 1, softWrap = false)

@@ -120,6 +120,7 @@ fun NovaRoot() {
     val onMain = route in mainRoutes
     val inPlayer = route?.startsWith("player") == true
     val buttonArea = buttonHelpAreaFor(route)
+    val listLabel = settings.savedList.label
     val pendingUpdate by app.pendingUpdate.collectAsState()
 
     // "Neue Folgen": the check at app start runs always once. While the app
@@ -189,7 +190,7 @@ fun NovaRoot() {
                                 label = { Text(item.label) },
                                 modifier = Modifier
                                     .focusRing()
-                                    .buttonHint(item.label, destinationHint(item))
+                                    .buttonHint(item.label, destinationHint(item, listLabel))
                             )
                         }
                     }
@@ -223,7 +224,7 @@ fun NovaRoot() {
                 if (onMain) {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                         destinations.forEach { item ->
-                            BottomItem(nav, item, route == item.route)
+                            BottomItem(nav, item, route == item.route, listLabel)
                         }
                     }
                 }
@@ -423,19 +424,24 @@ private fun NavHostController.goTo(route: String) {
 }
 
 @Composable
-private fun RowScope.BottomItem(nav: NavHostController, item: Destination, selected: Boolean) {
+private fun RowScope.BottomItem(
+    nav: NavHostController,
+    item: Destination,
+    selected: Boolean,
+    listLabel: String
+) {
     NavigationBarItem(
         selected = selected,
         onClick = { nav.goTo(item.route) },
         icon = { Icon(item.icon, contentDescription = item.label) },
         label = { Text(item.label) },
-        modifier = Modifier.buttonHint(item.label, destinationHint(item))
+        modifier = Modifier.buttonHint(item.label, destinationHint(item, listLabel))
     )
 }
 
-private fun destinationHint(item: Destination): String = when (item.route) {
+private fun destinationHint(item: Destination, listLabel: String): String = when (item.route) {
     HOME -> "Öffnet die Startseite mit Filmen, Serien und Anime."
-    LIBRARY -> "Öffnet Weiterschauen, Favoritenliste, Neue Folgen und Downloads."
+    LIBRARY -> "Öffnet Weiterschauen, $listLabel, Neue Folgen und Downloads."
     SETTINGS -> "Öffnet die Einstellungen der App."
     else -> item.label
 }

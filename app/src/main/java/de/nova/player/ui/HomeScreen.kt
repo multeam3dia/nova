@@ -993,8 +993,8 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSt
             expanded = lettersExpanded,
             onToggle = { lettersExpanded = !lettersExpanded },
             hint = { _, label ->
-                if (label == "#") "Zeigt nur Titel, die mit einer Zahl oder einem Symbol beginnen."
-                else "Zeigt nur Titel, die mit „$label“ beginnen."
+                if (label == "#") "Filtert die Liste auf Titel, die mit einer Zahl oder einem Symbol beginnen."
+                else "Filtert die Liste auf Titel, die mit „$label“ beginnen."
             },
             trailing = {
                 FilterToggleChip(active = filterOpen) {
@@ -1254,7 +1254,7 @@ private fun GenreSection(
                         expanded = expanded,
                         onToggle = { expanded = !expanded },
                         hint = { _, label ->
-                            "Zeigt die Titel des Genres „$label“."
+                            "Filtert die Liste auf das Genre „$label“."
                         }
                     )
                     when (val c = cards) {

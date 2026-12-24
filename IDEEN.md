@@ -971,6 +971,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.96 (24.12.2026)
+
+- Knopfbeschreibungen: Texte, die nur die Aktion wiederholt haben, erklären jetzt den Zusammenhang oder die Folge. „Zurück“ sagt, dass die Ansicht geschlossen wird, „Merken“ sagt, dass der Titel in „Meine Liste“ erscheint, und „Gesehene ausblenden“ sagt, dass der Fortschritt bleibt. Auch die übrigen Texte auf Titelseiten, in Listen, im Player und in den Einstellungen sind klarer. Fehlende Beschreibungen im Update-Dialog sind ergänzt.
+- Einstellungen: Unter „Allgemein → Darstellung“ lässt sich jetzt wählen, ob die gespeicherten Titel „Merkliste“ oder „Favoritenliste“ heißen. Standard ist „Merkliste“ mit dem Knopf „Merken“ und „In Merkliste“; „Favoritenliste“ nutzt weiter „Favoriten“ und „In Favoriten“. Die Wahl gilt sofort in der ganzen App und wird in Sicherungen übernommen.
+- Hinweis: Sichtprüfung und Gerätetests stehen aus.
+
 ## Stand 0.9.95 (24.12.2026)
 
 - Schnellinfo: Die Wartezeit bis zur Schnellinfo steht jetzt standardmäßig auf 6 Sekunden. Wer schon eine andere Zeit gewählt hat, behält sie.

@@ -71,6 +71,8 @@ fun LibraryScreen(
     val watchlist by library.watchlist.collectAsState()
     val savedDownloads by downloads.entries.collectAsState()
     val downloadTasks by downloads.tasks.collectAsState()
+    val savedList = LocalAppSettings.current.savedList
+    val listLabel = savedList.label
     // The rows of Weiterschauen, Favoritenliste and Neue Folgen show the same
     // quick info as the poster grid.
     val quickInfo = rememberQuickInfo(QuickInfoArea.LIBRARY)
@@ -122,7 +124,7 @@ fun LibraryScreen(
                 labels = listOf(
                     if (allContinue.isEmpty()) "Weiterschauen"
                     else "Weiterschauen (${allContinue.size})",
-                    "Favoritenliste",
+                    listLabel,
                     if (newRows.isNotEmpty()) "Neue Folgen (${newRows.size})"
                     else "Neue Folgen",
                     if (savedDownloads.isNotEmpty() || downloadTasks.isNotEmpty())
@@ -134,8 +136,8 @@ fun LibraryScreen(
                 hint = { index, _ ->
                     when (index) {
                         0 -> "Öffnet Weiterschauen: angefangene Titel, die du fortsetzen kannst."
-                        1 -> "Öffnet deine Favoritenliste mit allen gemerkten Titeln."
-                        2 -> "Öffnet die Titel, bei denen es neue Folgen gibt."
+                        1 -> "Öffnet deine $listLabel mit allen gemerkten Titeln."
+                        2 -> "Zeigt Titel deiner $listLabel, bei denen neue Folgen erschienen sind."
                         else -> "Öffnet heruntergeladene Filme und Folgen für die Offline-Wiedergabe."
                     }
                 },
@@ -186,8 +188,8 @@ fun LibraryScreen(
                         selected = filter,
                         onSelect = { filter = it },
                         hint = { index, _ ->
-                            if (index == 0) "Zeigt alle Titel der Favoritenliste."
-                            else "Zeigt nur ${Kind.entries[index - 1].label} in der Favoritenliste."
+                            if (index == 0) "Hebt den Filter auf und zeigt alle Titel der $listLabel."
+                            else "Zeigt nur ${Kind.entries[index - 1].label} aus deiner $listLabel."
                         }
                     )
                 }
@@ -216,10 +218,10 @@ fun LibraryScreen(
                         EmptyNote(
                             when {
                                 watchlist.isEmpty() ->
-                                    "Noch nichts in der Favoritenliste. Nutze den Favoriten-Knopf auf einer Detailseite."
+                                    "Noch nichts in der $listLabel. Nutze den ${savedList.button}-Knopf auf einer Detailseite."
                                 pickedLetter != null ->
-                                    "Unter „${Letters.label(pickedLetter)}“ ist nichts in der Favoritenliste."
-                                else -> "In dieser Kategorie ist nichts in der Favoritenliste."
+                                    "Unter „${Letters.label(pickedLetter)}“ ist nichts in der $listLabel."
+                                else -> "In dieser Kategorie ist nichts in der $listLabel."
                             }
                         )
                     }
@@ -259,7 +261,7 @@ fun LibraryScreen(
                         selected = continueFilter,
                         onSelect = { continueFilter = it },
                         hint = { index, _ ->
-                            if (index == 0) "Zeigt alle angefangenen Titel."
+                            if (index == 0) "Hebt den Filter auf und zeigt alle angefangenen Titel."
                             else "Zeigt nur ${Kind.entries[index - 1].label} in Weiterschauen."
                         }
                     )
@@ -336,9 +338,9 @@ private fun LetterRow(selected: String?, onSelect: (String?) -> Unit) {
         onSelect = { index -> onSelect(if (index == 0) null else Letters.all[index - 1]) },
         hint = { index, label ->
             when {
-                index == 0 -> "Zeigt alle Titel unabhängig vom Anfangsbuchstaben."
-                label == "#" -> "Zeigt nur Titel, die mit einer Zahl oder einem Symbol beginnen."
-                else -> "Zeigt nur Titel, die mit „$label“ beginnen."
+                index == 0 -> "Hebt den Buchstabenfilter auf und zeigt alle Titel."
+                label == "#" -> "Filtert die Liste auf Titel, die mit einer Zahl oder einem Symbol beginnen."
+                else -> "Filtert die Liste auf Titel, die mit „$label“ beginnen."
             }
         },
         markSelected = true
@@ -485,7 +487,7 @@ private fun ContinueRow(
                 .focusProperties { left = rowFocus }
                 .buttonHint(
                     "Aus Weiterschauen entfernen",
-                    "Entfernt den Titel mit allen Folgen aus Weiterschauen."
+                    "Nimmt den Titel aus Weiterschauen. Gesehene Folgen bleiben als Verlauf erhalten."
                 )
         ) {
             Icon(
@@ -509,6 +511,7 @@ private fun WatchRow(
     onClick: () -> Unit,
     onRemove: () -> Unit
 ) {
+    val listLabel = LocalAppSettings.current.savedList.label
     val rowFocus = remember { FocusRequester() }
     val binFocus = remember { FocusRequester() }
     LaunchedEffect(restoreFocus) {
@@ -562,13 +565,13 @@ private fun WatchRow(
                 .focusRequester(binFocus)
                 .focusProperties { left = rowFocus }
                 .buttonHint(
-                    "Aus der Favoritenliste entfernen",
-                    "Entfernt den Titel aus deiner Favoritenliste."
+                    "Aus der $listLabel entfernen",
+                    "Nimmt den Titel aus deiner $listLabel. Der Fortschritt bleibt erhalten."
                 )
         ) {
             Icon(
                 Icons.Default.Delete,
-                contentDescription = "Aus der Favoritenliste entfernen",
+                contentDescription = "Aus der $listLabel entfernen",
                 tint = MaterialTheme.colorScheme.error,
                 modifier = Modifier.size(28.dp)
             )

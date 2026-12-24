@@ -293,7 +293,7 @@ fun TrackingBindDialog(
                                         .focusRing(CircleShape)
                                         .buttonHint(
                                             serviceName(candidate),
-                                            "Wählt diesen Dienst für die Zuordnung aus."
+                                            "Legt fest, bei welchem Dienst die Suche und Zuordnung läuft."
                                         )
                                 )
                             }
@@ -328,7 +328,7 @@ fun TrackingBindDialog(
                             modifier = Modifier
                                 .heightIn(min = 44.dp)
                                 .focusRing(RoundedCornerShape(24.dp))
-                                .buttonHint("Suchen", "Sucht den Titel beim gewählten Dienst.")
+                                .buttonHint("Suchen", "Startet die Suche nach dem eingegebenen Titel beim gewählten Dienst.")
                         ) {
                             Text(if (loading) "Suche …" else "Suchen")
                         }

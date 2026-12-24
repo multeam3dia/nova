@@ -14,5 +14,5 @@ suspend fun applyBackupToProfile(
     val applied = backup.settings?.let { store.applyBackup(it) } ?: 0
     val settingsNote = if (applied > 0) " $applied Einstellungen übernommen." else ""
     return "Übernommen: $progress Fortschritte und $watchlist Titel in der " +
-        "Favoritenliste (neuere Stände).$settingsNote"
+        "Liste (neuere Stände).$settingsNote"
 }

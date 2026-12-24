@@ -382,7 +382,11 @@ fun ErrorBox(message: String, onRetry: (() -> Unit)? = null) {
                     onClick = onRetry,
                     modifier = Modifier
                         .focusRequester(retryFocus)
-                        .buttonHint("Nochmal versuchen", "Lädt die Inhalte noch einmal.")
+                        .buttonHint(
+                            "Nochmal versuchen",
+                            "Fragt die Inhalte erneut ab. Die Fehlermeldung wird ersetzt, " +
+                                "sobald Daten ankommen."
+                        )
                 ) { Text("Nochmal versuchen") }
             }
         }
@@ -553,8 +557,8 @@ private fun ToggleChip(label: String, expanded: Boolean, onClick: () -> Unit) {
             .focusRing(CircleShape)
             .buttonHint(
                 label,
-                if (expanded) "Klappt die Liste wieder auf wenige Zeilen zusammen."
-                else "Klappt alle Einträge der Liste aus."
+                if (expanded) "Blendet die übrigen Einträge wieder aus, so bleibt die Liste kurz."
+                else "Zeigt alle Einträge der Liste, auch die ausgeblendeten."
             )
     )
 }
@@ -580,7 +584,7 @@ fun FilterToggleChip(active: Boolean, onClick: () -> Unit) {
         colors = orangeChipColors(),
         modifier = Modifier
             .focusRing(CircleShape)
-            .buttonHint("Filter", "Öffnet oder schließt das Filterfeld für diese Liste.")
+            .buttonHint("Filter", "Mit dem Suchfeld filterst du nur die Titel dieser Liste. Ein Druck öffnet oder schließt es.")
     )
 }
 
@@ -676,7 +680,7 @@ fun LoadMoreButton(text: String, onClick: () -> Unit) {
             .fillMaxWidth()
             .padding(8.dp)
             .focusRing(RoundedCornerShape(24.dp))
-            .buttonHint("Mehr laden", "Lädt weitere Titel für diese Liste.")
+            .buttonHint("Mehr laden", "Hängt die nächsten Titel an das Ende dieser Liste an.")
     ) {
         Text(text)
     }

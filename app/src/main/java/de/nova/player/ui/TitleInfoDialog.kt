@@ -255,7 +255,7 @@ fun TitleInfoDialog(
                             onClick = onDismiss,
                             modifier = Modifier
                                 .focusRing(RoundedCornerShape(24.dp))
-                                .buttonHint("Schließen", "Schließt die Schnellinfo.")
+                                .buttonHint("Schließen", "Kehrt zur Liste zurück, ohne den Titel zu öffnen.")
                         ) {
                             Text("Schließen")
                         }

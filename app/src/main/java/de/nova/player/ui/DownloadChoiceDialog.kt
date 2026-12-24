@@ -73,19 +73,19 @@ fun DownloadChoiceDialog(
                 )
                 DownloadChoiceButton(
                     label = "Nur diese Folge ($singleCount)",
-                    hint = "Lädt nur die geöffnete Folge herunter.",
+                    hint = "Speichert nur die geöffnete Folge. Weitere Folgen werden nicht geladen.",
                     onClick = { onPick(DownloadChoice.SINGLE) }
                 )
                 Spacer(Modifier.height(8.dp))
                 DownloadChoiceButton(
                     label = "Restliche Folgen der Staffel ($restCount)",
-                    hint = "Lädt die geöffnete Folge und alle folgenden Folgen dieser Staffel herunter.",
+                    hint = "Speichert die geöffnete Folge und alle späteren Folgen dieser Staffel.",
                     onClick = { onPick(DownloadChoice.REST_OF_SEASON) }
                 )
                 Spacer(Modifier.height(8.dp))
                 DownloadChoiceButton(
                     label = "Ganze $seasonLabel ($seasonCount)",
-                    hint = "Lädt alle Folgen der ganzen Staffel herunter.",
+                    hint = "Speichert alle Folgen der Staffel, auch die vor der geöffneten Folge.",
                     onClick = { onPick(DownloadChoice.WHOLE_SEASON) }
                 )
             }

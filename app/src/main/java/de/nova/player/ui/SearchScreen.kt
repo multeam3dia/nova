@@ -178,7 +178,7 @@ fun SearchSection(
                     },
                     modifier = Modifier.buttonHint(
                         "Suchen",
-                        "Sucht nach dem eingegebenen Titel oder der Person."
+                        "Startet die Suche und blendet passende Titel und Personen ein."
                     )
                 ) {
                     Icon(Icons.Default.Search, contentDescription = "Suchen")

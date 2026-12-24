@@ -67,6 +67,8 @@ data class Settings(
     val quickInfoAreas: Set<String> = QuickInfoLogic.defaultAreas,
     /** Areas where buttons show a short description. */
     val buttonHelpAreas: Set<String> = ButtonHelpLogic.defaultAreas,
+    /** Stored name of the saved-title list: Merkliste or Favoritenliste. */
+    val savedListName: String = WatchlistLabel.DEFAULT.name,
     val tmdbToken: String = "",
     val mdbListKey: String = "",
     val mdbListAccessToken: String = "",
@@ -122,6 +124,10 @@ data class Settings(
         parallelTargets = parseTrackingParallelTargets(trackingParallelTargets)
     )
 
+    /** Current name of the saved-title list. */
+    val savedList: WatchlistLabel
+        get() = WatchlistLabel.parse(savedListName)
+
     /** Metadata lookups run only when chosen directly or needed by enabled skip services or tracking. */
     val metadataServicesEnabled: Boolean
         get() = externalMetadataEnabled || skipServicesEnabled ||
@@ -171,6 +177,7 @@ class SettingsStore(private val context: Context) {
     private val keyQuickInfoAreas = stringPreferencesKey("quick_info_areas")
     private val keyButtonHelp = booleanPreferencesKey("button_help")
     private val keyButtonHelpAreas = stringPreferencesKey("button_help_areas")
+    private val keySavedListName = stringPreferencesKey("saved_list_name")
     private val keyGenreUsage = stringPreferencesKey("genre_usage")
     private val keyTmdbToken = stringPreferencesKey("tmdb_token")
     private val keyMdbListKey = stringPreferencesKey("mdblist_key")
@@ -266,6 +273,7 @@ class SettingsStore(private val context: Context) {
             } else {
                 ButtonHelpLogic.parseLegacy(prefs[keyButtonHelp])
             },
+            savedListName = WatchlistLabel.parse(prefs[keySavedListName]).name,
             tmdbToken = prefs[keyTmdbToken].orEmpty(),
             mdbListKey = prefs[keyMdbListKey].orEmpty(),
             mdbListAccessToken = prefs[keyMdbListAccess].orEmpty(),
@@ -441,6 +449,12 @@ class SettingsStore(private val context: Context) {
                     prefs[keyButtonHelpAreas] = ButtonHelpLogic.encodeAreas(
                         ButtonHelpLogic.parseLegacy(it)
                     )
+                    applied++
+                }
+            }
+            backup.savedListName?.let { raw ->
+                WatchlistLabel.valid(raw)?.let {
+                    prefs[keySavedListName] = it.name
                     applied++
                 }
             }
@@ -641,6 +655,10 @@ class SettingsStore(private val context: Context) {
             it[keyButtonHelpAreas] = ButtonHelpLogic.encodeAreas(areas)
             it.remove(keyButtonHelp)
         }
+    }
+
+    suspend fun setSavedListName(value: String) {
+        context.dataStore.edit { it[keySavedListName] = WatchlistLabel.parse(value).name }
     }
 
     suspend fun setTmdbToken(value: String) {

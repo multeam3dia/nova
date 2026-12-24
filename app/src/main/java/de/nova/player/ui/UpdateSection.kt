@@ -249,6 +249,16 @@ fun UpdateSection(
             }
         }
     }
+    val greyHint = when (state) {
+        UpdateUi.Idle -> "Sucht ein Update, lädt es herunter und startet die Installation."
+        UpdateUi.Checking -> "Die Suche nach einem Update läuft noch."
+        is UpdateUi.Available -> "Lädt das gefundene Update herunter und startet die Installation."
+        is UpdateUi.Downloading -> "Das Update wird gerade heruntergeladen."
+        is UpdateUi.Blocked -> "Startet die Installation, sobald Android es erlaubt."
+        is UpdateUi.Ready -> "Übergibt die Datei an den Installer von Android."
+        UpdateUi.UpToDate -> "Es gibt keine neuere Version. Der Knopf tut nichts."
+        is UpdateUi.Failed -> "Wiederholt den Schritt, der fehlgeschlagen ist."
+    }
 
     // Three buttons do not fit in one row on a phone, so FlowRow wraps them.
     // A single button is capped at the row width, so its text is cut with "…"
@@ -292,10 +302,7 @@ fun UpdateSection(
                     .focusRequester(greyFocus)
                     .onFocusChanged { noteFocus(1, it.isFocused || it.hasFocus) }
                     .focusRing(RoundedCornerShape(24.dp))
-                    .buttonHint(
-                        grey.first,
-                        "Sucht, lädt oder installiert ein Update. Ist die App aktuell, passiert nichts."
-                    )
+                    .buttonHint(grey.first, greyHint)
             ) {
                 Text(grey.first, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
@@ -676,7 +683,10 @@ fun UpdateDialog(
                                     modifier = Modifier
                                         .widthIn(max = maxButtonWidth)
                                         .focusRing(RoundedCornerShape(24.dp))
-                                        .buttonHint("Später", "Erinnert später an das Update.")
+                                        .buttonHint(
+                                        "Später",
+                                        "Blendet den Hinweis aus. In 24 Stunden fragt Nova wieder nach dem Update."
+                                    )
                                 ) {
                                     Text(
                                         "Später",
@@ -727,7 +737,10 @@ fun UpdateDialog(
                                     modifier = Modifier
                                         .widthIn(max = maxButtonWidth)
                                         .focusRing(RoundedCornerShape(24.dp))
-                                        .buttonHint("Später", "Erinnert später an das Update.")
+                                        .buttonHint(
+                                        "Später",
+                                        "Blendet den Hinweis aus. In 24 Stunden fragt Nova wieder nach dem Update."
+                                    )
                                 ) {
                                     Text(
                                         "Später",
@@ -812,7 +825,10 @@ fun UpdateDialog(
                                     modifier = Modifier
                                         .widthIn(max = maxButtonWidth)
                                         .focusRing(RoundedCornerShape(24.dp))
-                                        .buttonHint("Später", "Erinnert später an das Update.")
+                                        .buttonHint(
+                                        "Später",
+                                        "Blendet den Hinweis aus. In 24 Stunden fragt Nova wieder nach dem Update."
+                                    )
                                 ) {
                                     Text(
                                         "Später",
@@ -829,6 +845,10 @@ fun UpdateDialog(
                                         .widthIn(max = maxButtonWidth)
                                         .focusRequester(primaryFocus)
                                         .focusRing(RoundedCornerShape(24.dp))
+                                        .buttonHint(
+                                            "Schließen",
+                                            "Schließt den Dialog. Der Installer führt die Installation weiter."
+                                        )
                                 ) {
                                     Text(
                                         "Schließen",
@@ -852,6 +872,11 @@ fun UpdateDialog(
                                         .widthIn(max = maxButtonWidth)
                                         .focusRequester(primaryFocus)
                                         .focusRing(RoundedCornerShape(24.dp))
+                                        .buttonHint(
+                                            if (canRetry) "Erneut versuchen" else "Schließen",
+                                            if (canRetry) "Wiederholt den Schritt, der fehlgeschlagen ist."
+                                            else "Schließt den Dialog. Das Update wird nicht installiert."
+                                        )
                                 ) {
                                     Text(
                                         if (canRetry) "Erneut versuchen" else "Schließen",
@@ -866,6 +891,10 @@ fun UpdateDialog(
                                         modifier = Modifier
                                             .widthIn(max = maxButtonWidth)
                                             .focusRing(RoundedCornerShape(24.dp))
+                                            .buttonHint(
+                                                "Später",
+                                                "Blendet den Hinweis aus. In 24 Stunden fragt Nova wieder nach dem Update."
+                                            )
                                     ) {
                                         Text(
                                             "Später",

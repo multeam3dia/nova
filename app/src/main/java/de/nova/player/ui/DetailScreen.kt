@@ -395,7 +395,7 @@ fun DetailScreen(
         ) {
             IconButton(
                 onClick = onBack,
-                modifier = Modifier.buttonHint("Zurück", "Geht zur vorherigen Ansicht zurück.")
+                modifier = Modifier.buttonHint("Zurück", "Schließt diese Ansicht und kehrt zur vorherigen zurück.")
             ) {
                 Icon(Icons.Default.ArrowBack, contentDescription = "Zurück")
             }
@@ -523,7 +523,7 @@ fun DetailScreen(
                                         }
                                     },
                                     hint = { _, label ->
-                                        "Zeigt die Folgen von $label."
+                                        "Wechselt zu $label und lädt deren Folgen."
                                     },
                                     focusSelected = isTv,
                                     focusTrigger = seasonFocus
@@ -691,7 +691,7 @@ fun DetailScreen(
                                                 restoreEpisode = null
                                             },
                                             hint = { _, label ->
-                                                "Zeigt nur die Folgen im Abschnitt „$label“."
+                                                "Blendet die übrigen Folgen aus und zeigt nur den Abschnitt „$label“."
                                             },
                                             markSelected = true
                                         )
@@ -883,6 +883,7 @@ private fun Header(
     // The watchlist is a flow, so the button changes colour right away.
     val watchlist by library.watchlist.collectAsState()
     val saved = watchlist.containsKey(d.url)
+    val listName = LocalAppSettings.current.savedList
     val detailPoster = d.poster?.takeIf { it.isNotBlank() }
     val fallback = posterFallback?.takeIf { it.isNotBlank() }
     var broken by remember(detailPoster) { mutableStateOf(false) }
@@ -948,7 +949,7 @@ private fun Header(
                                 .focusRing(RoundedCornerShape(24.dp))
                                 .buttonHint(
                                     resumeLabel(d, resume),
-                                    "Setzt die Wiedergabe an der letzten Stelle fort."
+                                    "Öffnet den Player und setzt die Wiedergabe an der letzten Stelle fort."
                                 ),
                             onClick = {
                                 onPlay(
@@ -980,7 +981,7 @@ private fun Header(
                         FilledTonalButton(
                             modifier = Modifier
                                 .focusRing(RoundedCornerShape(24.dp))
-                                .buttonHint("Ansehen", "Startet den Film."),
+                                .buttonHint("Ansehen", "Öffnet den Player und startet den Film."),
                             onClick = { onPlay(d, Episode(d.title, d.url, 1, 0, true)) }
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null)
@@ -1019,9 +1020,11 @@ private fun Header(
                         modifier = Modifier
                             .focusRing(shape)
                             .buttonHint(
-                                if (saved) "In Favoriten" else "Favoriten",
-                                if (saved) "Entfernt den Titel aus deiner Favoritenliste."
-                                else "Merkt den Titel in deiner Favoritenliste."
+                                if (saved) listName.savedButton else listName.button,
+                                if (saved) "Entfernt den Titel aus deiner ${listName.label}. " +
+                                    "Der Fortschritt bleibt erhalten."
+                                else "Merkt den Titel in deiner ${listName.label}. " +
+                                    "Er erscheint dann in „Meine Liste“."
                             )
                     ) {
                         Icon(
@@ -1030,7 +1033,7 @@ private fun Header(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            if (saved) "In Favoriten" else "Favoriten",
+                            if (saved) listName.savedButton else listName.button,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -1209,10 +1212,11 @@ private fun EpisodeControls(
                 label = { Text("Gesehene ausblenden") },
                 modifier = Modifier
                     .focusRing(CircleShape)
-                    .buttonHint(
-                        "Gesehene ausblenden",
-                        "Blendet bereits gesehene Folgen aus der Liste aus."
-                    )
+                                            .buttonHint(
+                            "Gesehene ausblenden",
+                            if (hideWatched) "Zeigt gesehene Folgen wieder in der Liste an."
+                            else "Blendet gesehene Folgen aus der Liste aus. Der Fortschritt bleibt."
+                        )
             )
         }
         if (next != null) {
@@ -1223,7 +1227,7 @@ private fun EpisodeControls(
                     onClick = { onPlay(next) },
                     modifier = Modifier
                         .focusRing(RoundedCornerShape(24.dp))
-                        .buttonHint(label, "Startet die nächste ungesehene Folge.")
+                        .buttonHint(label, "Öffnet den Player und startet die nächste ungesehene Folge.")
                 ) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
@@ -1241,8 +1245,8 @@ private fun EpisodeControls(
                     .focusRing(RoundedCornerShape(24.dp))
                     .buttonHint(
                         seasonLabel,
-                        if (allWatched) "Markiert alle Folgen dieser Staffel wieder als ungesehen."
-                        else "Markiert alle Folgen dieser Staffel als gesehen."
+                        if (allWatched) "Setzt alle Folgen dieser Staffel wieder auf ungesehen."
+                        else "Setzt alle Folgen dieser Staffel auf gesehen."
                     )
             ) {
                 Icon(
@@ -1330,7 +1334,7 @@ private fun EpisodeRow(
                     .buttonHint(
                         if (watched) "Als ungesehen markieren" else "Als gesehen markieren",
                         if (watched) "Nimmt die Folge aus dem Gesehen-Stand zurück."
-                        else "Merkt die Folge als gesehen."
+                        else "Setzt die Folge auf gesehen. Sie zählt dann zum Fortschritt."
                     )
             ) {
                 Icon(
@@ -1354,7 +1358,7 @@ private fun EpisodeRow(
                         }
                         .buttonHint(
                             "Bis hierher gesehen",
-                            "Markiert diese und alle früheren Folgen als gesehen."
+                            "Setzt diese und alle früheren Folgen auf gesehen."
                         )
                 ) {
                     Icon(
@@ -1390,7 +1394,7 @@ private fun EpisodeRow(
                             paused -> "Setzt den pausierten Download fort."
                             running -> "Der Download läuft gerade."
                             failed -> "Startet den Download der Folge noch einmal."
-                            else -> "Lädt die Folge auf dieses Gerät herunter."
+                            else -> "Speichert die Folge auf diesem Gerät. Danach läuft sie auch ohne Internet."
                         }
                     )
             ) {

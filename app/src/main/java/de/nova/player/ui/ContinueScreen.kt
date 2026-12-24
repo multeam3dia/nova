@@ -96,7 +96,7 @@ fun ContinueScreen(
         ) {
             IconButton(
                 onClick = onBack,
-                modifier = Modifier.buttonHint("Zurück", "Geht zur vorherigen Ansicht zurück.")
+                modifier = Modifier.buttonHint("Zurück", "Schließt diese Ansicht und kehrt zur vorherigen zurück.")
             ) {
                 Icon(Icons.Default.ArrowBack, contentDescription = "Zurück")
             }

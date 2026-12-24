@@ -232,7 +232,7 @@ private fun TrackingSettingsOn(
             .focusRing(RoundedCornerShape(24.dp))
             .buttonHint(
                 "Jetzt abgleichen",
-                "Gleicht Favoritenliste und Fortschritt sofort mit den verbundenen Diensten ab."
+                "Gleicht ${settings.savedList.label} und Fortschritt sofort mit den verbundenen Diensten ab."
             )
     ) { Text("Jetzt abgleichen", maxLines = 1, softWrap = false) }
     if (syncing) TrackingHint("Abgleich läuft …")

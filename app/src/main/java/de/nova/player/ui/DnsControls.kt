@@ -81,7 +81,7 @@ fun DnsControls(
             hint = { index, _ ->
                 val choice = providers.getOrNull(index)
                 when {
-                    choice == null -> "Wählt diesen DNS-Server."
+                    choice == null -> "Nutzt diesen DNS-Server für alle Quellen der App."
                     choice.id == DnsProviders.SYSTEM -> "Nutzt den DNS-Server dieses Geräts."
                     else -> "Nutzt ${choice.label} über DNS über HTTPS. Das kann DNS-Sperren umgehen."
                 }

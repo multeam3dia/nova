@@ -57,6 +57,7 @@ import de.nova.player.data.SettingsChoices
 import de.nova.player.data.SettingsStore
 import de.nova.player.data.StorageInfo
 import de.nova.player.data.SubtitleOptions
+import de.nova.player.data.WatchlistLabel
 import de.nova.player.data.applyBackupToProfile
 import de.nova.player.metadata.EmbeddedSecrets
 import de.nova.player.metadata.MdbListOAuth
@@ -293,7 +294,7 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
 
     SectionTitle("Neue Folgen")
     Text(
-        text = "Prüft die Favoritenliste auf neue Folgen. Beim App-Start wird immer " +
+        text = "Prüft die ${settings.savedList.label} auf neue Folgen. Beim App-Start wird immer " +
             "einmal geprüft, unabhängig von dieser Einstellung.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -321,7 +322,7 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
         Text(
             text = "Im Hintergrund prüft die App regelmäßig mit " +
                 "Internetverbindung. Das kann auf dem Handy etwas Akku kosten. " +
-                "Mehr Titel in der Favoritenliste brauchen mehr Daten. " +
+                "Mehr Titel in der ${settings.savedList.label} brauchen mehr Daten. " +
                 "Ein größerer Abstand spart Akku und Daten.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -348,7 +349,7 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
             },
             modifier = Modifier
                 .focusRing(RoundedCornerShape(24.dp))
-                .buttonHint("Weniger Stunden", "Verkürzt den Abstand zwischen zwei Prüfungen.")
+                .buttonHint("Weniger Stunden", "Prüft öfter. Das kostet mehr Akku und Daten.")
         ) {
             Text("−", maxLines = 1, softWrap = false)
         }
@@ -365,7 +366,7 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
             },
             modifier = Modifier
                 .focusRing(RoundedCornerShape(24.dp))
-                .buttonHint("Mehr Stunden", "Verlängert den Abstand zwischen zwei Prüfungen.")
+                .buttonHint("Mehr Stunden", "Prüft seltener. Das spart Akku und Daten.")
         ) {
             Text("+", maxLines = 1, softWrap = false)
         }
@@ -397,6 +398,32 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
                 else -> "Nutzt das Handy-Layout mit Fingertipp ohne Fokusrahmen."
             }
         }
+    )
+
+    Text(
+        text = "Name der gespeicherten Titel: „Merkliste“ oder „Favoritenliste“. " +
+            "Die Wahl gilt sofort in der ganzen App, auch für Knöpfe und Hinweise.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    val listNames = WatchlistLabel.entries
+    ChipRow(
+        labels = listNames.map { it.label },
+        selected = listNames.indexOf(settings.savedList).coerceAtLeast(0),
+        onSelect = { index ->
+            val name = listNames.getOrNull(index) ?: return@ChipRow
+            scope.launch { store.setSavedListName(name.name) }
+        },
+        hint = { index, _ ->
+            when (listNames.getOrNull(index)) {
+                WatchlistLabel.MERKLISTE ->
+                    "Nennt die Liste überall „Merkliste“ und den Knopf „Merken“."
+                else ->
+                    "Nennt die Liste überall „Favoritenliste“ und den Knopf „Favoriten“."
+            }
+        },
+        markSelected = true
     )
 
     SettingsDivider()
@@ -485,8 +512,8 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
                     .focusRing(CircleShape)
                     .buttonHint(
                         area.label,
-                        if (chosen) "Nimmt den Bereich aus der Schnellinfo per Wartezeit heraus."
-                        else "Nimmt den Bereich in die Schnellinfo per Wartezeit auf."
+                        if (chosen) "Hier gilt die Wartezeit nicht mehr. Langer Druck und Menü-Taste gehen weiter."
+                        else "Die Schnellinfo erscheint hier nach der Wartezeit."
                     )
             )
         }
@@ -520,8 +547,8 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
                     .focusRing(CircleShape)
                     .buttonHint(
                         area.label,
-                        if (chosen) "Nimmt den Bereich aus den Knopfbeschreibungen heraus."
-                        else "Nimmt den Bereich in die Knopfbeschreibungen auf."
+                        if (chosen) "In „${area.label}“ erscheinen keine Knopfbeschreibungen mehr."
+                        else "In „${area.label}“ erscheinen Knopfbeschreibungen mit der Wartezeit der Schnellinfo."
                     )
             )
         }
@@ -555,7 +582,7 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
 
     SectionTitle("Profile")
     Text(
-        text = "Jedes Profil hat eine eigene Favoritenliste und einen eigenen Fortschritt. " +
+        text = "Jedes Profil hat eine eigene ${settings.savedList.label} und einen eigenen Fortschritt. " +
             "Der Umschalter gilt sofort für die ganze App.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -571,8 +598,8 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
             scope.launch { store.setProfile(id) }
         },
         hint = { _, label ->
-            "Wechselt zum Profil „$label“. Favoritenliste und Fortschritt gelten dann " +
-                "für dieses Profil."
+            "Wechselt zum Profil „$label“. ${settings.savedList.label} und Fortschritt " +
+                "gelten dann für dieses Profil."
         },
         markSelected = true
     )
@@ -662,7 +689,7 @@ private fun OrderEditor(
                     modifier = Modifier
                         .padding(end = 6.dp)
                         .focusRing(RoundedCornerShape(24.dp))
-                        .buttonHint("Hoch", "Verschiebt diesen Eintrag eine Stelle nach vorn.")
+                        .buttonHint("Hoch", "Tauscht diesen Eintrag mit dem darüber. Die Startseite folgt sofort.")
                 ) {
                     Text("Hoch", maxLines = 1, softWrap = false)
                 }
@@ -673,7 +700,7 @@ private fun OrderEditor(
                     },
                     modifier = Modifier
                         .focusRing(RoundedCornerShape(24.dp))
-                        .buttonHint("Runter", "Verschiebt diesen Eintrag eine Stelle nach hinten.")
+                        .buttonHint("Runter", "Tauscht diesen Eintrag mit dem darunter. Die Startseite folgt sofort.")
                 ) {
                     Text("Runter", maxLines = 1, softWrap = false)
                 }
@@ -1161,7 +1188,7 @@ private fun DataSettings(store: SettingsStore, settings: Settings, library: Libr
 
     SectionTitle("Sicherung")
     Text(
-        text = "Erstellt eine Datei mit Favoritenliste und Fortschritt des Profils " +
+        text = "Erstellt eine Datei mit ${settings.savedList.label} und Fortschritt des Profils " +
             "„${Profiles.label(settings.profile)}“ sowie den Einstellungen. Beim " +
             "Einlesen werden die Einträge zusammengeführt: neuere Stände gewinnen, " +
             "ältere bleiben draußen. Einstellungen aus der Datei ersetzen die " +
@@ -1236,7 +1263,7 @@ private fun DataSettings(store: SettingsStore, settings: Settings, library: Libr
                 .focusRing(RoundedCornerShape(24.dp))
                 .buttonHint(
                     "Sicherung erstellen",
-                    "Speichert Favoritenliste, Fortschritt und Einstellungen in einer Datei."
+                    "Speichert ${settings.savedList.label}, Fortschritt und Einstellungen in einer Datei."
                 )
         ) {
             Text("Sicherung erstellen", maxLines = 1, softWrap = false)
@@ -1278,6 +1305,7 @@ private fun DataSettings(store: SettingsStore, settings: Settings, library: Libr
 
 @Composable
 private fun InfoSettings(metadata: MetadataStore) {
+    val listLabel = LocalAppSettings.current.savedList.label
     StorageSection()
 
     SettingsDivider()
@@ -1290,7 +1318,7 @@ private fun InfoSettings(metadata: MetadataStore) {
     Text(
         text = "Nova zeigt drei Kataloge: Filme, Serien und Anime. " +
             "Alle Angaben kommen aus öffentlich abrufbaren Seiten. " +
-            "Die App speichert nur Fortschritt und Favoritenliste auf diesem Gerät.",
+            "Die App speichert nur Fortschritt und $listLabel auf diesem Gerät.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier
@@ -1313,6 +1341,7 @@ private fun SettingsDivider() {
 private fun StorageSection() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val listLabel = LocalAppSettings.current.savedList.label
     var version by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
@@ -1335,7 +1364,7 @@ private fun StorageSection() {
     )
     Text(
         text = "Cache leeren entfernt geladene Cover und alte Update-Dateien. " +
-            "Favoriten, Fortschritt und Einstellungen bleiben.",
+            "$listLabel, Fortschritt und Einstellungen bleiben.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
@@ -1361,7 +1390,7 @@ private fun StorageSection() {
             .focusRing(RoundedCornerShape(24.dp))
             .buttonHint(
                 "Cache leeren",
-                "Entfernt geladene Cover und alte Update-Dateien. Favoriten und Fortschritt bleiben."
+                "Entfernt geladene Cover und alte Update-Dateien. $listLabel und Fortschritt bleiben."
             )
     ) { Text("Cache leeren", maxLines = 1, softWrap = false) }
     note?.let { text ->

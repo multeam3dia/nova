@@ -1200,7 +1200,7 @@ fun PlayerScreen(
                             modifier = Modifier.buttonHint(
                                 if (now.offlineUri != null) "Erneut versuchen"
                                 else "Andere Quelle versuchen",
-                                "Startet die Wiedergabe noch einmal und versucht notfalls eine andere Quelle."
+                                "Startet die Wiedergabe erneut. Klappt es nicht, probiert Nova eine andere Quelle."
                             )
                         ) {
                             Text(
@@ -1267,7 +1267,7 @@ fun PlayerScreen(
                     },
                     modifier = Modifier.buttonHint(
                         "Steuerung entsperren",
-                        "Hebt die Sperre der Player-Steuerung auf."
+                        "Macht die Player-Steuerung wieder sichtbar und bedienbar."
                     )
                 ) {
                     Icon(
@@ -1556,7 +1556,7 @@ private fun NextEpisodePanel(
                     .focusRequester(startFocus)
                     .focusProperties { this.canFocus = canFocus }
                     .focusRing(RoundedCornerShape(24.dp))
-                    .buttonHint("Jetzt starten", "Startet sofort die nächste Folge.")
+                    .buttonHint("Jetzt starten", "Beendet die aktuelle Folge und startet sofort die nächste.")
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
