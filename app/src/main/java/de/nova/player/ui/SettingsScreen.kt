@@ -767,7 +767,17 @@ private fun SkipSettingsSection(store: SettingsStore, settings: Settings) {
         Switch(
             checked = settings.skipServicesEnabled,
             onCheckedChange = { scope.launch { store.setSkipServicesEnabled(it) } },
-            modifier = Modifier.focusRing(CircleShape)
+            modifier = Modifier
+                .focusRing(CircleShape)
+                .buttonHint(
+                    "Skip-Dienste verwenden",
+                    if (settings.skipServicesEnabled) {
+                        "Schaltet die externen Skip-Dienste aus. Danach gilt wieder nur der lokale Knopf."
+                    } else {
+                        "Holt Skip-Zeiten von AniSkip, TheIntroDB, IntroDB und optional AnimeSkip. " +
+                            "Dafür werden Metadaten-Abfragen ausgeführt."
+                    }
+                )
         )
     }
     if (settings.skipServicesEnabled) {
@@ -793,7 +803,17 @@ private fun SkipSettingsSection(store: SettingsStore, settings: Settings) {
             Switch(
                 checked = settings.skipAutoEnabled,
                 onCheckedChange = { scope.launch { store.setSkipAutoEnabled(it) } },
-                modifier = Modifier.focusRing(CircleShape)
+                modifier = Modifier
+                    .focusRing(CircleShape)
+                    .buttonHint(
+                        "Automatisch überspringen",
+                        if (settings.skipAutoEnabled) {
+                            "Schaltet das automatische Überspringen aus. Der Skip-Knopf bleibt."
+                        } else {
+                            "Überspringt erkannte Abschnitte nach dem Countdown von selbst. " +
+                                "Der generische Knopf wird nie automatisch übersprungen."
+                        }
+                    )
             )
         }
         Text(
@@ -855,7 +875,16 @@ private fun SkipSettingsSection(store: SettingsStore, settings: Settings) {
                         scope.launch { store.setSkipAutoTypes(next) }
                     },
                     label = { Text(label) },
-                    modifier = Modifier.focusRing(CircleShape)
+                    modifier = Modifier
+                        .focusRing(CircleShape)
+                        .buttonHint(
+                            label,
+                            if (chosen) {
+                                "Dieser Typ wird nicht mehr automatisch übersprungen. Der Skip-Knopf bleibt."
+                            } else {
+                                "Erlaubt das automatische Überspringen dieses Typs, wenn ein Countdown läuft."
+                            }
+                        )
                 )
             }
         }
@@ -966,7 +995,19 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
             checked = settings.metadataServicesEnabled,
             onCheckedChange = { scope.launch { store.setExternalMetadataEnabled(it) } },
             enabled = !settings.skipServicesEnabled,
-            modifier = Modifier.focusRing(CircleShape)
+            modifier = Modifier
+                .focusRing(CircleShape)
+                .buttonHint(
+                    "Externe Metadaten verwenden",
+                    when {
+                        settings.skipServicesEnabled ->
+                            "Ist grau, weil Skip-Dienste an sind. Die Metadaten-Abfrage läuft dann automatisch mit."
+                        settings.metadataServicesEnabled ->
+                            "Schaltet die externen Abfragen ab. Danach gelten nur die Angaben der Quelle."
+                        else ->
+                            "Fragt Kennungen und Metadaten bei TMDB, MDBList und IMDb ab. Das passiert beim Abspielen."
+                    }
+                )
         )
     }
     if (settings.metadataServicesEnabled) {

@@ -62,6 +62,11 @@ fun TrackingSettings(
     TrackingSwitchRow(
         label = "Tracking",
         checked = settings.trackingEnabled,
+        hint = if (settings.trackingEnabled) {
+            "Schaltet das Tracking aus. Offene Meldungen bleiben auf dem Gerät."
+        } else {
+            "Schaltet das Tracking ein. Erst verbundene Dienste bekommen danach Daten."
+        },
         onChange = { scope.launch { store.setTrackingEnabled(it) } }
     )
     if (!settings.trackingEnabled) {
@@ -112,6 +117,14 @@ private fun TrackingSettingsOn(
             TrackingChipRow(
                 labels = importChoices.map { serviceLabel(it) },
                 selected = { index -> importChoices.getOrNull(index) == effectiveImport },
+                hint = { index, label ->
+                    val service = importChoices.getOrNull(index)
+                    if (service == effectiveImport) {
+                        "Dieser Dienst liefert Einträge und Fortschritt für den Abgleich."
+                    } else {
+                        "Legt fest, dass $label die Importquelle wird. Einträge und Fortschritt kommen dann von dort."
+                    }
+                },
                 onSelect = { index ->
                     val service = importChoices.getOrNull(index) ?: return@TrackingChipRow
                     if (importChoices.size > 1) {
@@ -136,6 +149,18 @@ private fun TrackingSettingsOn(
             else animeMode == AnimeTrackingMode.SIMKL_MDBLIST
         },
         enabled = { index -> index != 0 || malConnected },
+        hint = { index, _ ->
+            when {
+                index == 0 && !malConnected ->
+                    "Braucht ein verbundenes MAL-Konto. Erst dann lassen sich Anime über MAL zählen."
+                index == 0 ->
+                    "Zählt Anime über MAL. Andere Dienste bekommen Anime-Fortschritte nur, " +
+                        "wenn paralleles Senden an ist."
+                else ->
+                    "Zählt Anime über Simkl und MDBList. MAL bekommt Anime-Fortschritte nur, " +
+                        "wenn paralleles Senden an ist."
+            }
+        },
         onSelect = { index ->
             scope.launch {
                 store.setTrackingAnimeMode(
@@ -150,6 +175,11 @@ private fun TrackingSettingsOn(
     TrackingSwitchRow(
         label = "Parallel an weitere Dienste senden",
         checked = settings.trackingParallelEnabled,
+        hint = if (settings.trackingParallelEnabled) {
+            "Schaltet das zusätzliche Senden an weitere Dienste aus."
+        } else {
+            "Sendet Fortschritt zusätzlich an weitere verbundene Dienste, nicht nur an den Importdienst."
+        },
         onChange = { scope.launch { store.setTrackingParallelEnabled(it) } }
     )
     if (settings.trackingParallelEnabled) {
@@ -167,6 +197,14 @@ private fun TrackingSettingsOn(
                     if (it == TrackingService.MAL) "MAL (nur Anime)" else serviceLabel(it)
                 },
                 selected = { index -> targetServices.getOrNull(index) in selectedTargets },
+                hint = { index, label ->
+                    val service = targetServices.getOrNull(index)
+                    if (service in selectedTargets) {
+                        "Nimmt $label aus den zusätzlichen Zielen. Fortschritt geht nicht mehr dorthin."
+                    } else {
+                        "Sendet Fortschritt zusätzlich an $label."
+                    }
+                },
                 onSelect = { index ->
                     val service = targetServices.getOrNull(index) ?: return@TrackingChipRow
                     val next = if (service in selectedTargets) {
@@ -184,11 +222,21 @@ private fun TrackingSettingsOn(
     TrackingSwitchRow(
         label = "Automatisch abgleichen",
         checked = settings.trackingAutoSync,
+        hint = if (settings.trackingAutoSync) {
+            "Gleicht nicht mehr von selbst ab. Nur „Jetzt abgleichen“ sendet dann Änderungen."
+        } else {
+            "Gleicht Änderungen von selbst mit den verbundenen Diensten ab, sobald sie entstehen."
+        },
         onChange = { scope.launch { store.setTrackingAutoSync(it) } }
     )
     TrackingSwitchRow(
         label = "Pausenstände übertragen",
         checked = settings.trackingPlaybackProgress,
+        hint = if (settings.trackingPlaybackProgress) {
+            "Überträgt keinen Wiedergabestand mehr. Nur gesehene Folgen zählen dann."
+        } else {
+            "Überträgt den Wiedergabestand beim Pausieren an die Dienste. MAL speichert keinen Pausenstand."
+        },
         onChange = { scope.launch { store.setTrackingPlaybackProgress(it) } }
     )
     TrackingHint("MAL hat keinen Pausenstand.")
@@ -482,6 +530,10 @@ private fun MalAccountCard(
             modifier = Modifier
                 .padding(horizontal = 14.dp, vertical = 4.dp)
                 .focusRing(RoundedCornerShape(24.dp))
+                .buttonHint(
+                    "MAL abmelden",
+                    "Trennt MAL von diesem Profil. Es werden keine Daten mehr an MAL gesendet."
+                )
         ) { Text("Abmelden", maxLines = 1, softWrap = false) }
     }
     note?.let { TrackingHint(it) }
@@ -708,6 +760,7 @@ private fun ConflictRow(conflict: TrackingConflict, onResolve: (Boolean) -> Unit
 private fun TrackingSwitchRow(
     label: String,
     checked: Boolean,
+    hint: String,
     onChange: (Boolean) -> Unit
 ) {
     Row(
@@ -724,7 +777,9 @@ private fun TrackingSwitchRow(
         Switch(
             checked = checked,
             onCheckedChange = onChange,
-            modifier = Modifier.focusRing(CircleShape)
+            modifier = Modifier
+                .focusRing(CircleShape)
+                .buttonHint(label, hint)
         )
     }
 }
@@ -734,6 +789,7 @@ private fun TrackingChipRow(
     labels: List<String>,
     selected: (Int) -> Boolean,
     enabled: (Int) -> Boolean = { true },
+    hint: (Int, String) -> String,
     onSelect: (Int) -> Unit
 ) {
     Row(
@@ -749,7 +805,9 @@ private fun TrackingChipRow(
                 onClick = { onSelect(index) },
                 enabled = enabled(index),
                 label = { Text(label) },
-                modifier = Modifier.focusRing(CircleShape)
+                modifier = Modifier
+                    .focusRing(CircleShape)
+                    .buttonHint(label, hint(index, label))
             )
         }
     }

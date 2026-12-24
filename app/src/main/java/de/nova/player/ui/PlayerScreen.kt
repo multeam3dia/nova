@@ -1451,6 +1451,11 @@ private fun TrackUnavailableDialog(
                                 .widthIn(max = maxButtonWidth)
                                 .focusRequester(primaryFocus)
                                 .focusRing(RoundedCornerShape(24.dp))
+                                .buttonHint(
+                                    "Trotzdem abspielen",
+                                    "Startet mit einer anderen verfügbaren Tonspur. " +
+                                        "Die Wahl gilt bis zum Ende der Wiedergabe."
+                                )
                         ) {
                             Text(
                                 "Trotzdem abspielen",

@@ -420,7 +420,12 @@ private fun HistoryRow(
                 selected = false,
                 onClick = { onSelect(text) },
                 label = { Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                modifier = Modifier.focusRing(CircleShape)
+                modifier = Modifier
+                    .focusRing(CircleShape)
+                    .buttonHint(
+                        "Frühere Suche: $text",
+                        "Trägt diesen Suchbegriff wieder ins Suchfeld ein und sucht danach."
+                    )
             )
         }
         item(key = "clear") {

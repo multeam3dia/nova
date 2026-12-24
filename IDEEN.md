@@ -971,6 +971,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.97 (24.12.2026)
+
+- Knopfbeschreibungen: Jetzt haben auch die Knöpfe eine Beschreibung, die bisher ganz ohne waren. Die Schalter in den Einstellungen erklären, was sie ein- und ausschalten: Tracking, paralleles Senden, automatischer Abgleich, Pausenstände, Skip-Dienste, automatisches Überspringen und externe Metadaten. Die Chips für Skip-Typen, Importquelle, Anime-Zuordnung und parallele Ziele sagen, was die Auswahl bewirkt. „Trotzdem abspielen“ im Player erklärt, dass eine andere Tonspur gilt, und die Chips der früheren Suchen sagen, dass der Begriff wieder ins Suchfeld kommt. Der Knopf „Abmelden“ bei MAL trennt das Konto mit Hinweis auf die Folge.
+- Hinweis: Sichtprüfung und Gerätetests stehen aus.
+
 ## Stand 0.9.96 (24.12.2026)
 
 - Knopfbeschreibungen: Texte, die nur die Aktion wiederholt haben, erklären jetzt den Zusammenhang oder die Folge. „Zurück“ sagt, dass die Ansicht geschlossen wird, „Merken“ sagt, dass der Titel in „Meine Liste“ erscheint, und „Gesehene ausblenden“ sagt, dass der Fortschritt bleibt. Auch die übrigen Texte auf Titelseiten, in Listen, im Player und in den Einstellungen sind klarer. Fehlende Beschreibungen im Update-Dialog sind ergänzt.
