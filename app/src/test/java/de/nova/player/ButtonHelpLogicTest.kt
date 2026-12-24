@@ -10,14 +10,14 @@ import org.junit.Test
 class ButtonHelpLogicTest {
 
     @Test
-    fun startAndSettingsAreOffWithoutAStoredValue() {
+    fun startAndSettingsAreOffForTheWaitWithoutAStoredValue() {
         val areas = ButtonHelpLogic.parseAreas(null)
         assertEquals(ButtonHelpLogic.defaultAreas, areas)
-        assertFalse(ButtonHelpLogic.enabled(areas, ButtonHelpArea.HOME))
-        assertFalse(ButtonHelpLogic.enabled(areas, ButtonHelpArea.SETTINGS))
+        assertFalse(ButtonHelpLogic.timeEnabled(areas, ButtonHelpArea.HOME))
+        assertFalse(ButtonHelpLogic.timeEnabled(areas, ButtonHelpArea.SETTINGS))
         for (area in ButtonHelpArea.entries) {
             if (area != ButtonHelpArea.HOME && area != ButtonHelpArea.SETTINGS) {
-                assertTrue(ButtonHelpLogic.enabled(areas, area))
+                assertTrue(ButtonHelpLogic.timeEnabled(areas, area))
             }
         }
     }
@@ -26,8 +26,8 @@ class ButtonHelpLogicTest {
     fun storedAreasAreFilteredAndEmptyListIsValid() {
         val parsed = ButtonHelpLogic.parseAreas("LIBRARY, DETAIL, UNKNOWN")
         assertEquals(setOf("LIBRARY", "DETAIL"), parsed)
-        assertTrue(ButtonHelpLogic.enabled(parsed, ButtonHelpArea.LIBRARY))
-        assertFalse(ButtonHelpLogic.enabled(parsed, ButtonHelpArea.HOME))
+        assertTrue(ButtonHelpLogic.timeEnabled(parsed, ButtonHelpArea.LIBRARY))
+        assertFalse(ButtonHelpLogic.timeEnabled(parsed, ButtonHelpArea.HOME))
         assertEquals(emptySet<String>(), ButtonHelpLogic.parseAreas(""))
     }
 

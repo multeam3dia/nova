@@ -35,8 +35,11 @@ object ButtonHelpLogic {
     fun encodeAreas(areas: Set<String>): String =
         ButtonHelpArea.entries.filter { it.name in areas }.joinToString(",") { it.name }
 
-    /** True when buttons in [area] show a description. */
-    fun enabled(areas: Set<String>, area: ButtonHelpArea): Boolean = area.name in areas
+    /**
+     * True when buttons in [area] show the description by themselves after the
+     * wait. A long press, the menu key and the held select key work everywhere.
+     */
+    fun timeEnabled(areas: Set<String>, area: ButtonHelpArea): Boolean = area.name in areas
 
     /** Reads the old on/off switch: off stays off everywhere, otherwise the default areas. */
     fun parseLegacy(enabled: Boolean?): Set<String> =

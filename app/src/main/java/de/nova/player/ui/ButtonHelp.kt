@@ -86,7 +86,8 @@ internal val LocalButtonHelpArea = compositionLocalOf { ButtonHelpArea.HOME }
 /**
  * Shows a short description for this button. It opens with the same triggers
  * as the quick info of a title: a focus wait, a long press and the menu key.
- * When the area is off the modifier does nothing.
+ * The area setting only controls the focus wait. A long press, the menu key
+ * and the held select key always open the description.
  */
 @Composable
 fun Modifier.buttonHint(title: String, description: String): Modifier {
@@ -94,12 +95,14 @@ fun Modifier.buttonHint(title: String, description: String): Modifier {
     // Reading the settings makes the button follow the areas and the wait.
     val settings = LocalAppSettings.current
     val area = LocalButtonHelpArea.current
-    if (!ButtonHelpLogic.enabled(settings.buttonHelpAreas, area)) return this
     val currentTitle = rememberUpdatedState(title)
     val currentDescription = rememberUpdatedState(description)
     val currentArea = rememberUpdatedState(area)
     val currentWaitMs = rememberUpdatedState(
         QuickInfoLogic.delayMs(settings.quickInfoDelaySeconds)
+    )
+    val currentTimeEnabled = rememberUpdatedState(
+        ButtonHelpLogic.timeEnabled(settings.buttonHelpAreas, area)
     )
     return composed {
         val title = currentTitle.value
@@ -126,7 +129,7 @@ fun Modifier.buttonHint(title: String, description: String): Modifier {
         this
             .onFocusChanged { state ->
                 if (state.isFocused) {
-                    if (!shown.value && help.hint == null) {
+                    if (currentTimeEnabled.value && !shown.value && help.hint == null) {
                         cancelTimers()
                         focusJob.value = scope.launch {
                             delay(waitMs)

@@ -487,7 +487,7 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
         markSelected = true
     )
     Text(
-        text = "Bereiche, in denen die Schnellinfo nach der Wartezeit erscheint. " +
+        text = "Bereiche, in denen die Schnellinfo nach der Wartezeit von selbst erscheint. " +
             "Langer Druck und Menü-Taste gehen überall.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -514,16 +514,16 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
                     .focusRing(CircleShape)
                     .buttonHint(
                         area.label,
-                        if (chosen) "Hier gilt die Wartezeit nicht mehr. Langer Druck und Menü-Taste gehen weiter."
-                        else "Die Schnellinfo erscheint hier nach der Wartezeit."
+                        if (chosen) "Hier erscheint die Schnellinfo nicht mehr von selbst nach der Wartezeit. Langer Druck und Menü-Taste gehen weiter."
+                        else "Die Schnellinfo erscheint hier nach der Wartezeit von selbst. Langer Druck und Menü-Taste gehen überall."
                     )
             )
         }
     }
     Text(
-        text = "Knopfbeschreibungen: Bereiche, in denen Knöpfe eine kurze Beschreibung " +
-            "zeigen. Sie erscheint mit derselben Wartezeit wie die Schnellinfo, beim " +
-            "langen Drücken und mit der Menü-Taste. In anderen Bereichen bleibt sie weg.",
+        text = "Knopfbeschreibungen: Bereiche, in denen Knöpfe die kurze Beschreibung " +
+            "nach der Wartezeit der Schnellinfo von selbst zeigen. Beim langen Drücken " +
+            "und mit der Menü-Taste erscheint sie überall.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 2.dp)
@@ -549,8 +549,8 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
                     .focusRing(CircleShape)
                     .buttonHint(
                         area.label,
-                        if (chosen) "In „${area.label}“ erscheinen keine Knopfbeschreibungen mehr."
-                        else "In „${area.label}“ erscheinen Knopfbeschreibungen mit der Wartezeit der Schnellinfo."
+                        if (chosen) "In „${area.label}“ erscheint die Beschreibung nicht mehr von selbst nach der Wartezeit. Langer Druck und Menü-Taste gehen weiter."
+                        else "In „${area.label}“ erscheint die Beschreibung nach der Wartezeit der Schnellinfo von selbst. Langer Druck und Menü-Taste gehen überall."
                     )
             )
         }

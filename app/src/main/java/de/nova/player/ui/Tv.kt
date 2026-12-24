@@ -42,7 +42,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.nova.player.NovaApp
-import de.nova.player.data.ButtonHelpLogic
 import de.nova.player.data.LayoutMode
 import de.nova.player.data.Settings
 import de.nova.player.data.isTelevision
@@ -62,12 +61,6 @@ fun ProvideTvFlag(content: @Composable () -> Unit) {
     val tv = LayoutMode.usesTv(settings.layout, detected)
     // Button descriptions use the same trigger time as the quick info.
     val buttonHelp = remember { ButtonHelpState() }
-    LaunchedEffect(settings.buttonHelpAreas) {
-        val hint = buttonHelp.hint
-        if (hint != null && !ButtonHelpLogic.enabled(settings.buttonHelpAreas, hint.area)) {
-            buttonHelp.dismiss()
-        }
-    }
     CompositionLocalProvider(
         LocalIsTv provides tv,
         LocalAppSettings provides settings,

@@ -971,6 +971,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.99 (24.12.2026)
+
+- Schnellinfo und Knopfbeschreibungen: Die Bereichsauswahl in den Einstellungen gilt jetzt nur noch für das automatische Anzeigen nach der Wartezeit. Langer Druck, die Menü-Taste und die gehaltene Auswahltaste funktionieren in allen Bereichen, auch bei ausgeschalteter Wartezeit. Die Hinweise in den Einstellungen sagen das jetzt deutlich.
+- Hinweis: Sichtprüfung und Gerätetests stehen aus.
+
 ## Stand 0.9.98 (24.12.2026)
 
 - Einstellungen: Die Reihenfolge der Hauptkategorien und Bereiche auf der Startseite bestimmt jetzt auch, was zuerst geöffnet wird. Steht z. B. „Anime“ oder „Suche“ an erster Stelle, öffnet die Startseite damit. Beim Wechsel der Kategorie öffnet sich der erste Bereich in der gewählten Reihenfolge.
