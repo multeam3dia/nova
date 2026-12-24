@@ -344,7 +344,10 @@ internal fun HomeScreen(
             ChipRow(
                 labels = categoryLabels,
                 selected = categoryIndex,
-                onSelect = { index -> pickKind(index) }
+                onSelect = { index -> pickKind(index) },
+                hint = { _, label ->
+                    "Wechselt zu $label und springt zurück zu den beliebten Titeln."
+                }
             )
         } else {
             TabRow(
@@ -371,6 +374,14 @@ internal fun HomeScreen(
                 if (next != section) {
                     feed.clear()
                     section = next
+                }
+            },
+            hint = { index, _ ->
+                when (sectionOrder.getOrNull(index)) {
+                    POPULAR -> "Zeigt die beliebtesten Titel und oben die Weiterschauen-Reihe."
+                    ALPHABET -> "Zeigt alle Titel alphabetisch nach Anfangsbuchstaben."
+                    GENRE -> "Zeigt die Titel nach Genres sortiert."
+                    else -> "Öffnet die Suche für diese Kategorie."
                 }
             }
         )
@@ -656,6 +667,9 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSta
                             },
                             expanded = groupsExpanded,
                             onToggle = { groupsExpanded = !groupsExpanded },
+                            hint = { _, label ->
+                                "Wechselt zur Gruppe „$label“ und zeigt deren Titel."
+                            },
                             maxRows = 1,
                             skipTooWide = true
                         )
@@ -978,6 +992,10 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSt
             },
             expanded = lettersExpanded,
             onToggle = { lettersExpanded = !lettersExpanded },
+            hint = { _, label ->
+                if (label == "#") "Zeigt nur Titel, die mit einer Zahl oder einem Symbol beginnen."
+                else "Zeigt nur Titel, die mit „$label“ beginnen."
+            },
             trailing = {
                 FilterToggleChip(active = filterOpen) {
                     if (filterOpen) {
@@ -1234,7 +1252,10 @@ private fun GenreSection(
                             }
                         },
                         expanded = expanded,
-                        onToggle = { expanded = !expanded }
+                        onToggle = { expanded = !expanded },
+                        hint = { _, label ->
+                            "Zeigt die Titel des Genres „$label“."
+                        }
                     )
                     when (val c = cards) {
                         Load.Idle -> EmptyBox("Wähle ein Genre.")

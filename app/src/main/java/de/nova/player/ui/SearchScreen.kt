@@ -33,6 +33,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +53,7 @@ import de.nova.player.core.Card
 import de.nova.player.core.Kind
 import de.nova.player.core.PersonHit
 import de.nova.player.core.SearchHits
+import de.nova.player.data.ButtonHelpArea
 import de.nova.player.data.QuickInfoArea
 import kotlinx.coroutines.delay
 
@@ -111,6 +113,7 @@ fun SearchSection(
         historyUi = SearchHistoryLogic.close(historyUi)
     }
 
+    CompositionLocalProvider(LocalButtonHelpArea provides ButtonHelpArea.SEARCH) {
     Column(Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -191,6 +194,14 @@ fun SearchSection(
             onSelect = {
                 voice.cancel()
                 onToggleAll()
+            },
+            hint = { _, _ ->
+                if (allCategories) {
+                    "Schaltet die gemeinsame Suche aus. Es wird wieder nur in der " +
+                        "gewählten Kategorie gesucht."
+                } else {
+                    "Sucht gleichzeitig in Filmen, Serien und Anime."
+                }
             },
             markSelected = true
         )
@@ -273,6 +284,7 @@ fun SearchSection(
                 }
             }
         }
+    }
     }
 }
 

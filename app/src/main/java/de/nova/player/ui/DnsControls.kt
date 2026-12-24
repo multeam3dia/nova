@@ -78,6 +78,14 @@ fun DnsControls(
                 clearTest()
                 onProviderSelected(next.id)
             },
+            hint = { index, _ ->
+                val choice = providers.getOrNull(index)
+                when {
+                    choice == null -> "Wählt diesen DNS-Server."
+                    choice.id == DnsProviders.SYSTEM -> "Nutzt den DNS-Server dieses Geräts."
+                    else -> "Nutzt ${choice.label} über DNS über HTTPS. Das kann DNS-Sperren umgehen."
+                }
+            },
             focusSelected = focusSelected,
             markSelected = true
         )

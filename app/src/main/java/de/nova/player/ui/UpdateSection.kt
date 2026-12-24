@@ -341,6 +341,10 @@ fun UpdateSection(
         selected = if (settings.autoUpdateCheck) 0 else 1,
         onSelect = { index ->
             scope.launch { store.setAutoUpdateCheck(index == 0) }
+        },
+        hint = { index, _ ->
+            if (index == 0) "Prüft beim Start, bei Rückkehr in die App und regelmäßig auf neue Versionen."
+            else "Prüft nicht von selbst. Der Knopf zum Prüfen der Updates funktioniert weiter."
         }
     )
     Text(
@@ -367,6 +371,11 @@ fun UpdateSection(
         selected = if (settings.updatePreload) 0 else 1,
         onSelect = { index ->
             scope.launch { store.setUpdatePreload(index == 0) }
+        },
+        hint = { index, _ ->
+            if (index == 0) "Lädt eine neue Version still im Hintergrund, solange die App offen " +
+                "ist und eine Verbindung ohne Datenlimit anliegt."
+            else "Lädt Updates nicht im Voraus. Der Update-Dialog lädt sie erst auf Wunsch."
         }
     )
     Text(

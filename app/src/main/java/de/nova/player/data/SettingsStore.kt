@@ -65,8 +65,8 @@ data class Settings(
     val quickInfoDelaySeconds: Int = QuickInfoLogic.DEFAULT_DELAY_SECONDS,
     /** Areas where the quick info opens after the wait. */
     val quickInfoAreas: Set<String> = QuickInfoLogic.defaultAreas,
-    /** Shows a short description for the focused button. */
-    val buttonHelp: Boolean = true,
+    /** Areas where buttons show a short description. */
+    val buttonHelpAreas: Set<String> = ButtonHelpLogic.defaultAreas,
     val tmdbToken: String = "",
     val mdbListKey: String = "",
     val mdbListAccessToken: String = "",
@@ -170,6 +170,7 @@ class SettingsStore(private val context: Context) {
     private val keyQuickInfoDelay = intPreferencesKey("quick_info_delay_seconds")
     private val keyQuickInfoAreas = stringPreferencesKey("quick_info_areas")
     private val keyButtonHelp = booleanPreferencesKey("button_help")
+    private val keyButtonHelpAreas = stringPreferencesKey("button_help_areas")
     private val keyGenreUsage = stringPreferencesKey("genre_usage")
     private val keyTmdbToken = stringPreferencesKey("tmdb_token")
     private val keyMdbListKey = stringPreferencesKey("mdblist_key")
@@ -260,7 +261,11 @@ class SettingsStore(private val context: Context) {
             ),
             quickInfoDelaySeconds = QuickInfoLogic.parseDelay(prefs[keyQuickInfoDelay]),
             quickInfoAreas = QuickInfoLogic.parseAreas(prefs[keyQuickInfoAreas]),
-            buttonHelp = prefs[keyButtonHelp] ?: true,
+            buttonHelpAreas = if (prefs[keyButtonHelpAreas] != null) {
+                ButtonHelpLogic.parseAreas(prefs[keyButtonHelpAreas])
+            } else {
+                ButtonHelpLogic.parseLegacy(prefs[keyButtonHelp])
+            },
             tmdbToken = prefs[keyTmdbToken].orEmpty(),
             mdbListKey = prefs[keyMdbListKey].orEmpty(),
             mdbListAccessToken = prefs[keyMdbListAccess].orEmpty(),
@@ -425,9 +430,19 @@ class SettingsStore(private val context: Context) {
                 )
                 applied++
             }
-            backup.buttonHelp?.let {
-                prefs[keyButtonHelp] = it
+            backup.buttonHelpAreas?.let {
+                prefs[keyButtonHelpAreas] = ButtonHelpLogic.encodeAreas(
+                    ButtonHelpLogic.parseAreas(it)
+                )
                 applied++
+            }
+            if (backup.buttonHelpAreas == null) {
+                backup.buttonHelp?.let {
+                    prefs[keyButtonHelpAreas] = ButtonHelpLogic.encodeAreas(
+                        ButtonHelpLogic.parseLegacy(it)
+                    )
+                    applied++
+                }
             }
             backup.skipServicesEnabled?.let {
                 prefs[keySkipServices] = it
@@ -621,8 +636,11 @@ class SettingsStore(private val context: Context) {
         }
     }
 
-    suspend fun setButtonHelp(value: Boolean) {
-        context.dataStore.edit { it[keyButtonHelp] = value }
+    suspend fun setButtonHelpAreas(areas: Set<String>) {
+        context.dataStore.edit {
+            it[keyButtonHelpAreas] = ButtonHelpLogic.encodeAreas(areas)
+            it.remove(keyButtonHelp)
+        }
     }
 
     suspend fun setTmdbToken(value: String) {

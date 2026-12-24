@@ -12,6 +12,8 @@ class QuickInfoLogicTest {
     @Test
     fun delayChoicesStayInTheAllowedRange() {
         assertTrue(QuickInfoLogic.delayChoices.all { it in 1..15 })
+        assertTrue(QuickInfoLogic.DEFAULT_DELAY_SECONDS in QuickInfoLogic.delayChoices)
+        assertEquals(6, QuickInfoLogic.DEFAULT_DELAY_SECONDS)
         assertEquals(QuickInfoLogic.DEFAULT_DELAY_SECONDS, QuickInfoLogic.parseDelay(null))
         assertEquals(1, QuickInfoLogic.parseDelay(0))
         assertEquals(15, QuickInfoLogic.parseDelay(99))

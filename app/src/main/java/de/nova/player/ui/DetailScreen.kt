@@ -522,6 +522,9 @@ fun DetailScreen(
                                             episodeAttempt = 0
                                         }
                                     },
+                                    hint = { _, label ->
+                                        "Zeigt die Folgen von $label."
+                                    },
                                     focusSelected = isTv,
                                     focusTrigger = seasonFocus
                                 )
@@ -686,6 +689,9 @@ fun DetailScreen(
                                             onSelect = {
                                                 pickedBlock = it
                                                 restoreEpisode = null
+                                            },
+                                            hint = { _, label ->
+                                                "Zeigt nur die Folgen im Abschnitt „$label“."
                                             },
                                             markSelected = true
                                         )

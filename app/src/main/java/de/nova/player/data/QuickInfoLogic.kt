@@ -11,7 +11,7 @@ enum class QuickInfoArea(val label: String) {
 
 /** Choices for the quick info trigger time and the areas that use it. */
 object QuickInfoLogic {
-    const val DEFAULT_DELAY_SECONDS = 4
+    const val DEFAULT_DELAY_SECONDS = 6
 
     /** Trigger times in seconds that the settings offer. */
     val delayChoices: List<Int> = listOf(2, 4, 6, 8)

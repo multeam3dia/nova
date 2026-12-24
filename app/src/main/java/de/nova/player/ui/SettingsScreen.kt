@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import de.nova.player.BuildConfig
 import de.nova.player.NovaApp
 import de.nova.player.data.BackupLogic
+import de.nova.player.data.ButtonHelpArea
 import de.nova.player.data.CheckInterval
 import de.nova.player.data.CheckMode
 import de.nova.player.data.Diagnose
@@ -98,6 +99,18 @@ fun SettingsScreen(
             labels = SettingsCategory.entries.map { it.label },
             selected = chosen.ordinal,
             onSelect = { category = it },
+            hint = { index, _ ->
+                when (SettingsCategory.entries.getOrNull(index)) {
+                    SettingsCategory.PLAYBACK ->
+                        "Tonspur, Anbieter, Autoplay, Nachtmodus und Untertitel."
+                    SettingsCategory.GENERAL ->
+                        "Neue Folgen, Darstellung, Startseite, Schnellinfo, Downloads, " +
+                            "Profile, Skip und Metadaten."
+                    SettingsCategory.TRACKING -> "Simkl, MDBList und MAL verbinden und abgleichen."
+                    SettingsCategory.DATA -> "Sicherung, Übertragung im WLAN und Updates."
+                    else -> "Speicher, Fehlerprotokoll und Angaben zur App."
+                }
+            },
             markSelected = true
         )
         Column(
@@ -133,6 +146,9 @@ private fun PlaybackSettings(store: SettingsStore, settings: Settings) {
     val trackIndex = tracks.indexOfFirst { it.equals(settings.track, true) }.coerceAtLeast(0)
     ChipRow(tracks, trackIndex, onSelect = {
         scope.launch { store.setTrack(tracks[it]) }
+    }, hint = { _, label ->
+        "Bevorzugt die Tonspur „$label“. Fehlt sie bei einem Anbieter, " +
+            "prüft die App andere Anbieter."
     })
 
     SettingsDivider()
@@ -149,6 +165,9 @@ private fun PlaybackSettings(store: SettingsStore, settings: Settings) {
     val hosterIndex = hosters.indexOfFirst { it.equals(settings.hoster, true) }.coerceAtLeast(0)
     ChipRow(hosters, hosterIndex, onSelect = {
         scope.launch { store.setHoster(hosters[it]) }
+    }, hint = { _, label ->
+        "Bevorzugt $label, wenn mehrere Anbieter die gewählte Tonspur haben. " +
+            "Fehlt die Spur dort, prüft die App andere Anbieter."
     })
 
     SettingsDivider()
@@ -163,6 +182,9 @@ private fun PlaybackSettings(store: SettingsStore, settings: Settings) {
     val autoplay = listOf("An", "Aus")
     ChipRow(autoplay, if (settings.autoplayNext) 0 else 1, onSelect = {
         scope.launch { store.setAutoplayNext(it == 0) }
+    }, hint = { index, _ ->
+        if (index == 0) "Startet nach dem Ende einer Folge die nächste Folge der gleichen Staffel."
+        else "Stoppt am Ende der Folge. Die nächste Folge startet nicht von selbst."
     })
 
     Text(
@@ -174,6 +196,9 @@ private fun PlaybackSettings(store: SettingsStore, settings: Settings) {
     )
     ChipRow(autoplay, if (settings.autoplayNextSeason) 0 else 1, onSelect = {
         scope.launch { store.setAutoplayNextSeason(it == 0) }
+    }, hint = { index, _ ->
+        if (index == 0) "Startet am Ende der letzten Folge einer Staffel die nächste Staffel."
+        else "Stoppt am Ende der letzten Folge einer Staffel. Die nächste Staffel startet nicht von selbst."
     })
 
     SettingsDivider()
@@ -188,6 +213,10 @@ private fun PlaybackSettings(store: SettingsStore, settings: Settings) {
     )
     ChipRow(autoplay, if (settings.nightAudio) 0 else 1, onSelect = {
         scope.launch { store.setNightAudio(it == 0) }
+    }, hint = { index, _ ->
+        if (index == 0) "Hebt leise Stimmen an und senkt laute Actionszenen ab. " +
+            "Gilt ab der nächsten Wiedergabe."
+        else "Spielt den Ton ohne Anpassung ab."
     })
 
     SettingsDivider()
@@ -205,6 +234,8 @@ private fun PlaybackSettings(store: SettingsStore, settings: Settings) {
         .coerceAtLeast(0)
     ChipRow(SubtitleOptions.sizes, sizeIndex, onSelect = {
         scope.launch { store.setSubtitleSize(SubtitleOptions.sizes[it]) }
+    }, hint = { _, label ->
+        "Setzt die Schriftgröße der Untertitel im Player auf „$label“."
     })
     Text(
         text = "Hintergrund: Ein dunkler Kasten hinter dem Text macht ihn besser lesbar.",
@@ -215,7 +246,12 @@ private fun PlaybackSettings(store: SettingsStore, settings: Settings) {
     ChipRow(
         SubtitleOptions.backgrounds,
         if (settings.subtitleBackground) 0 else 1,
-        onSelect = { scope.launch { store.setSubtitleBackground(it == 0) } }
+        onSelect = { scope.launch { store.setSubtitleBackground(it == 0) } },
+        hint = { index, _ ->
+            if (index == 0) "Zeigt einen dunklen Kasten hinter dem Untertiteltext. " +
+                "Das macht ihn besser lesbar."
+            else "Lässt den Kasten hinter dem Untertiteltext weg."
+        }
     )
     Text(
         text = "Kontur: Eine dunkle Linie um die Buchstaben hält sie auf hellen Szenen lesbar.",
@@ -226,7 +262,12 @@ private fun PlaybackSettings(store: SettingsStore, settings: Settings) {
     ChipRow(
         SubtitleOptions.outlines,
         if (settings.subtitleOutline) 0 else 1,
-        onSelect = { scope.launch { store.setSubtitleOutline(it == 0) } }
+        onSelect = { scope.launch { store.setSubtitleOutline(it == 0) } },
+        hint = { index, _ ->
+            if (index == 0) "Zeichnet eine dunkle Linie um die Buchstaben, damit sie auf " +
+                "hellen Szenen lesbar bleiben."
+            else "Lässt die dunkle Linie um die Buchstaben weg."
+        }
     )
     Text(
         text = "Position: Unten wie gewohnt oder höher in der Mitte des Bildes.",
@@ -239,6 +280,9 @@ private fun PlaybackSettings(store: SettingsStore, settings: Settings) {
         .coerceAtLeast(0)
     ChipRow(SubtitleOptions.positions, positionIndex, onSelect = {
         scope.launch { store.setSubtitlePosition(SubtitleOptions.positions[it]) }
+    }, hint = { index, _ ->
+        if (index == 0) "Zeigt die Untertitel unten am Bildrand."
+        else "Hebt die Untertitel höher in die Mitte des Bildes."
     })
 }
 
@@ -263,6 +307,14 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
         onSelect = { index ->
             val mode = checkModes.getOrNull(index) ?: return@ChipRow
             scope.launch { store.setNewEpisodesCheck(mode.name) }
+        },
+        hint = { index, _ ->
+            when (checkModes.getOrNull(index)) {
+                CheckMode.BACKGROUND ->
+                    "Prüft im Hintergrund regelmäßig, auch wenn die App geschlossen ist."
+                CheckMode.FOREGROUND -> "Prüft nur, solange die App offen ist."
+                else -> "Prüft nicht von selbst. Beim App-Start wird trotzdem einmal geprüft."
+            }
         }
     )
     if (!LocalIsTv.current) {
@@ -337,6 +389,13 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
         onSelect = { index ->
             val layout = layouts.getOrNull(index) ?: return@ChipRow
             scope.launch { store.setLayout(layout.name) }
+        },
+        hint = { index, _ ->
+            when (layouts.getOrNull(index)) {
+                LayoutMode.AUTO -> "Erkennt selbst, ob dieses Gerät ein TV oder Handy ist."
+                LayoutMode.TV -> "Nutzt das TV-Layout mit Fokusrahmen für die Fernbedienung."
+                else -> "Nutzt das Handy-Layout mit Fingertipp ohne Fokusrahmen."
+            }
         }
     )
 
@@ -392,6 +451,10 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
             val seconds = delayChoices.getOrNull(index) ?: return@ChipRow
             scope.launch { store.setQuickInfoDelaySeconds(seconds) }
         },
+        hint = { _, label ->
+            "Legt fest, wie lange ein Titel oder Knopf den Fokus haben muss, " +
+                "bis die Schnellinfo nach $label erscheint."
+        },
         markSelected = true
     )
     Text(
@@ -428,37 +491,41 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
             )
         }
     }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = "Knopfbeschreibungen anzeigen",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f)
-        )
-        Switch(
-            checked = settings.buttonHelp,
-            onCheckedChange = { scope.launch { store.setButtonHelp(it) } },
-            modifier = Modifier
-                .focusRing(CircleShape)
-                .buttonHint(
-                    "Knopfbeschreibungen",
-                    if (settings.buttonHelp) "Schaltet die Beschreibungen für Knöpfe aus."
-                    else "Schaltet die Beschreibungen für Knöpfe ein."
-                )
-        )
-    }
     Text(
-        text = "Zeigt bei Knöpfen eine kurze Beschreibung, was der Knopf tut. Sie " +
-            "erscheint mit derselben Wartezeit wie die Schnellinfo, beim langen Drücken " +
-            "und mit der Menü-Taste. Ist sie aus, bleibt sie überall weg.",
+        text = "Knopfbeschreibungen: Bereiche, in denen Knöpfe eine kurze Beschreibung " +
+            "zeigen. Sie erscheint mit derselben Wartezeit wie die Schnellinfo, beim " +
+            "langen Drücken und mit der Menü-Taste. In anderen Bereichen bleibt sie weg.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 2.dp)
     )
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        for (area in ButtonHelpArea.entries) {
+            val chosen = area.name in settings.buttonHelpAreas
+            FilterChip(
+                selected = chosen,
+                onClick = {
+                    val next = if (chosen) settings.buttonHelpAreas - area.name
+                    else settings.buttonHelpAreas + area.name
+                    scope.launch { store.setButtonHelpAreas(next) }
+                },
+                label = { Text(area.label) },
+                modifier = Modifier
+                    .focusRing(CircleShape)
+                    .buttonHint(
+                        area.label,
+                        if (chosen) "Nimmt den Bereich aus den Knopfbeschreibungen heraus."
+                        else "Nimmt den Bereich in die Knopfbeschreibungen auf."
+                    )
+            )
+        }
+    }
 
     SettingsDivider()
 
@@ -474,6 +541,10 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
     val directChoices = listOf("An", "Aus")
     ChipRow(directChoices, if (settings.directDownload) 0 else 1, onSelect = {
         scope.launch { store.setDirectDownload(it == 0) }
+    }, hint = { index, _ ->
+        if (index == 0) "Lädt HLS-Streams bevorzugt als direkte MP4-Datei. Die Auflösung kann " +
+            "schlechter sein, die Datei ist oft kleiner."
+        else "Lädt wie bisher. Es wird kein direkter MP4-Download versucht."
     })
 
     SettingsDivider()
@@ -498,6 +569,10 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
         onSelect = { index ->
             val id = profileIds.getOrNull(index) ?: return@ChipRow
             scope.launch { store.setProfile(id) }
+        },
+        hint = { _, label ->
+            "Wechselt zum Profil „$label“. Favoritenliste und Fortschritt gelten dann " +
+                "für dieses Profil."
         },
         markSelected = true
     )

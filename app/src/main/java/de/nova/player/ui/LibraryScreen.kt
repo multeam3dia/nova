@@ -131,6 +131,14 @@ fun LibraryScreen(
                 ),
                 selected = tab,
                 onSelect = { tab = it },
+                hint = { index, _ ->
+                    when (index) {
+                        0 -> "Öffnet Weiterschauen: angefangene Titel, die du fortsetzen kannst."
+                        1 -> "Öffnet deine Favoritenliste mit allen gemerkten Titeln."
+                        2 -> "Öffnet die Titel, bei denen es neue Folgen gibt."
+                        else -> "Öffnet heruntergeladene Filme und Folgen für die Offline-Wiedergabe."
+                    }
+                },
                 markSelected = true
             )
         }
@@ -176,7 +184,11 @@ fun LibraryScreen(
                         labels = listOf("Alle") +
                             Kind.entries.map { entry -> "${entry.label} (${counts[entry] ?: 0})" },
                         selected = filter,
-                        onSelect = { filter = it }
+                        onSelect = { filter = it },
+                        hint = { index, _ ->
+                            if (index == 0) "Zeigt alle Titel der Favoritenliste."
+                            else "Zeigt nur ${Kind.entries[index - 1].label} in der Favoritenliste."
+                        }
                     )
                 }
                 item(key = "watch-letters") {
@@ -190,6 +202,10 @@ fun LibraryScreen(
                                 labels = listOf("Zuletzt hinzugefügt", "Titel A–Z"),
                                 selected = if (byTitle) 1 else 0,
                                 onSelect = { byTitle = it == 1 },
+                                hint = { index, _ ->
+                                    if (index == 0) "Sortiert nach dem Zeitpunkt, an dem du den Titel gemerkt hast."
+                                    else "Sortiert die Titel alphabetisch von A bis Z."
+                                },
                                 markSelected = true
                             )
                         }
@@ -241,7 +257,11 @@ fun LibraryScreen(
                                 "${entry.label} (${continueCounts[entry] ?: 0})"
                             },
                         selected = continueFilter,
-                        onSelect = { continueFilter = it }
+                        onSelect = { continueFilter = it },
+                        hint = { index, _ ->
+                            if (index == 0) "Zeigt alle angefangenen Titel."
+                            else "Zeigt nur ${Kind.entries[index - 1].label} in Weiterschauen."
+                        }
                     )
                 }
                 item(key = "continue-letters") {
@@ -255,6 +275,10 @@ fun LibraryScreen(
                                 labels = listOf("Zuletzt gesehen", "Titel A–Z"),
                                 selected = if (continueByTitle) 1 else 0,
                                 onSelect = { continueByTitle = it == 1 },
+                                hint = { index, _ ->
+                                    if (index == 0) "Sortiert nach dem letzten Ansehen."
+                                    else "Sortiert die Titel alphabetisch von A bis Z."
+                                },
                                 markSelected = true
                             )
                         }
@@ -310,6 +334,13 @@ private fun LetterRow(selected: String?, onSelect: (String?) -> Unit) {
         labels = listOf("Alle") + Letters.all.map { Letters.label(it) },
         selected = if (selected == null) 0 else 1 + Letters.all.indexOf(selected),
         onSelect = { index -> onSelect(if (index == 0) null else Letters.all[index - 1]) },
+        hint = { index, label ->
+            when {
+                index == 0 -> "Zeigt alle Titel unabhängig vom Anfangsbuchstaben."
+                label == "#" -> "Zeigt nur Titel, die mit einer Zahl oder einem Symbol beginnen."
+                else -> "Zeigt nur Titel, die mit „$label“ beginnen."
+            }
+        },
         markSelected = true
     )
 }

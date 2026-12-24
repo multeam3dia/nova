@@ -971,6 +971,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.95 (24.12.2026)
+
+- Schnellinfo: Die Wartezeit bis zur Schnellinfo steht jetzt standardmäßig auf 6 Sekunden. Wer schon eine andere Zeit gewählt hat, behält sie.
+- Knopfbeschreibungen: Die Beschreibungen der Auswahl-Knöpfe sagen jetzt, was die Wahl bewirkt, statt nur den Namen zu wiederholen (z. B. „Beliebt“ zeigt die beliebtesten Titel und die Weiterschauen-Reihe). Auch die übrigen Auswahl-Knöpfe auf Start, in Meiner Liste, auf der Titelseite, in der Suche und in den Einstellungen haben eigene Texte.
+- Einstellungen: Unter „Allgemein → Schnellinfo“ lässt sich jetzt je Bereich einstellen, wo Knopfbeschreibungen erscheinen: Start, Suche, Personen, Meine Liste, Weiterschauen, Titelseite, Player und Einstellungen. Standardmäßig sind Start und Einstellungen aus. Der alte Ein/Aus-Schalter entfällt; alte Einstellungen und Sicherungen werden übernommen.
+- Hinweis: Echte Gerätetests für Fokus, Fernbedienung und Sichtprüfung stehen aus.
+
 ## Stand 0.9.94 (24.12.2026)
 
 - Tracking: Beim Senden an Simkl und MDBList wird jetzt die Antwort geprüft. Meldet der Dienst einen Eintrag unter `not_found`, gilt er nicht mehr als übertragen: Die Zeile bleibt offen, steht nicht mehr auf „Gesendet“ und der Fehler erscheint im Abgleichbericht. Bei Simkl gehen für Filme, Serien und Anime zusätzlich `title` und `year` mit, damit der Dienst auch ohne passende ID zuordnen kann.

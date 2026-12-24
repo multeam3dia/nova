@@ -408,6 +408,7 @@ private fun ChoiceChip(
     chosen: Boolean,
     onClick: () -> Unit,
     markSelected: Boolean,
+    hint: String,
     modifier: Modifier = Modifier
 ) {
     FilterChip(
@@ -422,7 +423,7 @@ private fun ChoiceChip(
         },
         modifier = Modifier
             .focusRing(CircleShape)
-            .buttonHint(label, "Wählt „$label“ aus.")
+            .buttonHint(label, hint)
             .then(modifier)
     )
 }
@@ -432,6 +433,8 @@ fun ChipRow(
     labels: List<String>,
     selected: Int,
     onSelect: (Int) -> Unit,
+    /** Description of each chip, with its index and label. */
+    hint: (Int, String) -> String,
     modifier: Modifier = Modifier,
     /** With a remote the chosen chip takes the focus right away. */
     focusSelected: Boolean = false,
@@ -462,6 +465,7 @@ fun ChipRow(
                 chosen = index == selected,
                 onClick = { onSelect(index) },
                 markSelected = markSelected,
+                hint = hint(index, label),
                 modifier = if (focusSelected && index == selected) {
                     Modifier.focusRequester(requester)
                 } else Modifier
@@ -477,6 +481,8 @@ fun ChipFlow(
     labels: List<String>,
     selected: Int,
     onSelect: (Int) -> Unit,
+    /** Description of each chip, with its index and label. */
+    hint: (Int, String) -> String,
     modifier: Modifier = Modifier,
     /** With a remote the chosen chip takes the focus right away. */
     focusSelected: Boolean = false,
@@ -505,6 +511,7 @@ fun ChipFlow(
                 chosen = index == selected,
                 onClick = { onSelect(index) },
                 markSelected = markSelected,
+                hint = hint(index, label),
                 modifier = if (focusSelected && index == selected) {
                     Modifier.focusRequester(requester)
                 } else Modifier
@@ -591,6 +598,8 @@ fun CollapsibleChipFlow(
     onSelect: (Int) -> Unit,
     expanded: Boolean,
     onToggle: () -> Unit,
+    /** Description of each chip, with its index and label. */
+    hint: (Int, String) -> String,
     modifier: Modifier = Modifier,
     maxRows: Int = 2,
     trailing: (@Composable () -> Unit)? = null,
@@ -608,7 +617,8 @@ fun CollapsibleChipFlow(
                     label = label,
                     chosen = index == selected,
                     onClick = { onSelect(index) },
-                    markSelected = false
+                    markSelected = false,
+                    hint = hint(index, label)
                 )
             }
             trailing?.invoke()

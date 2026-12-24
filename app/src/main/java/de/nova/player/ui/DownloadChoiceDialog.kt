@@ -57,6 +57,11 @@ fun DownloadChoiceDialog(
                     labels = listOf("An", "Aus"),
                     selected = if (directDownload) 0 else 1,
                     onSelect = { onDirectDownloadChange(it == 0) },
+                    hint = { index, _ ->
+                        if (index == 0) "Lädt HLS-Streams bevorzugt als direkte MP4-Datei. " +
+                            "Die Auflösung kann schlechter sein, die Datei ist oft kleiner."
+                        else "Lädt wie bisher. Es wird kein direkter MP4-Download versucht."
+                    },
                     markSelected = true
                 )
                 Text(

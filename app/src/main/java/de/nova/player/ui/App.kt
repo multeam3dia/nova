@@ -21,6 +21,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -44,6 +45,7 @@ import de.nova.player.core.Details
 import de.nova.player.core.DnsIssue
 import de.nova.player.core.Episode
 import de.nova.player.core.PersonHit
+import de.nova.player.data.ButtonHelpArea
 import de.nova.player.data.CheckInterval
 import de.nova.player.data.CheckMode
 import de.nova.player.data.DownloadEntry
@@ -117,6 +119,7 @@ fun NovaRoot() {
     val isTv = LocalIsTv.current
     val onMain = route in mainRoutes
     val inPlayer = route?.startsWith("player") == true
+    val buttonArea = buttonHelpAreaFor(route)
     val pendingUpdate by app.pendingUpdate.collectAsState()
 
     // "Neue Folgen": the check at app start runs always once. While the app
@@ -165,6 +168,7 @@ fun NovaRoot() {
         }
     }
 
+    CompositionLocalProvider(LocalButtonHelpArea provides buttonArea) {
     if (isTv) {
         // A TV has no bottom bar. A rail on the left keeps the focus order simple.
         // The Surface sets the light text color, like the Scaffold on a phone.
@@ -254,6 +258,18 @@ fun NovaRoot() {
             onClose = { DnsIssue.dismiss() }
         )
     }
+    }
+}
+
+private fun buttonHelpAreaFor(route: String?): ButtonHelpArea = when {
+    route == null || route == HOME -> ButtonHelpArea.HOME
+    route == LIBRARY -> ButtonHelpArea.LIBRARY
+    route == SETTINGS -> ButtonHelpArea.SETTINGS
+    route.startsWith("detail") -> ButtonHelpArea.DETAIL
+    route.startsWith("resume") -> ButtonHelpArea.CONTINUE
+    route.startsWith("person") -> ButtonHelpArea.PERSON
+    route.startsWith("player") || route.startsWith("offline") -> ButtonHelpArea.PLAYER
+    else -> ButtonHelpArea.HOME
 }
 
 @Composable

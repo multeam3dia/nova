@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -46,6 +47,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import de.nova.player.data.ButtonHelpArea
+import de.nova.player.data.ButtonHelpLogic
 import de.nova.player.data.QuickInfoLogic
 import de.nova.player.data.TitleInfoLogic
 import kotlinx.coroutines.Job
@@ -53,7 +56,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Short description of the focused button. */
-internal data class ButtonHint(val title: String, val description: String)
+internal data class ButtonHint(
+    val title: String,
+    val description: String,
+    val area: ButtonHelpArea
+)
 
 /** Shared state for the button descriptions, so one dialog serves all buttons. */
 @Stable
@@ -61,9 +68,9 @@ internal class ButtonHelpState {
     var hint by mutableStateOf<ButtonHint?>(null)
         private set
 
-    fun show(title: String, description: String) {
+    fun show(title: String, description: String, area: ButtonHelpArea) {
         if (title.isBlank() && description.isBlank()) return
-        hint = ButtonHint(title.ifBlank { "Knopf" }, description.ifBlank { title })
+        hint = ButtonHint(title.ifBlank { "Knopf" }, description.ifBlank { title }, area)
     }
 
     fun dismiss() {
@@ -73,19 +80,32 @@ internal class ButtonHelpState {
 
 internal val LocalButtonHelp = compositionLocalOf<ButtonHelpState?> { null }
 
+/** The screen or section that owns the current buttons. */
+internal val LocalButtonHelpArea = compositionLocalOf { ButtonHelpArea.HOME }
+
 /**
  * Shows a short description for this button. It opens with the same triggers
  * as the quick info of a title: a focus wait, a long press and the menu key.
- * When the setting is off the modifier does nothing.
+ * When the area is off the modifier does nothing.
  */
 @Composable
 fun Modifier.buttonHint(title: String, description: String): Modifier {
     val help = LocalButtonHelp.current ?: return this
-    // Reading the settings makes the button follow the switch and the wait.
+    // Reading the settings makes the button follow the areas and the wait.
     val settings = LocalAppSettings.current
-    if (!settings.buttonHelp) return this
-    val waitMs = QuickInfoLogic.delayMs(settings.quickInfoDelaySeconds)
+    val area = LocalButtonHelpArea.current
+    if (!ButtonHelpLogic.enabled(settings.buttonHelpAreas, area)) return this
+    val currentTitle = rememberUpdatedState(title)
+    val currentDescription = rememberUpdatedState(description)
+    val currentArea = rememberUpdatedState(area)
+    val currentWaitMs = rememberUpdatedState(
+        QuickInfoLogic.delayMs(settings.quickInfoDelaySeconds)
+    )
     return composed {
+        val title = currentTitle.value
+        val description = currentDescription.value
+        val area = currentArea.value
+        val waitMs = currentWaitMs.value
         val scope = rememberCoroutineScope()
         val focusJob = remember { mutableStateOf<Job?>(null) }
         val holdJob = remember { mutableStateOf<Job?>(null) }
@@ -100,7 +120,7 @@ fun Modifier.buttonHint(title: String, description: String): Modifier {
 
         fun showHint() {
             shown.value = true
-            help.show(title, description)
+            help.show(title, description, area)
         }
 
         this
