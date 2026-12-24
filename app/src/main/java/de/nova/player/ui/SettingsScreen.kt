@@ -4,6 +4,8 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -47,6 +49,8 @@ import de.nova.player.data.HomeOrder
 import de.nova.player.data.LayoutMode
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.Profiles
+import de.nova.player.data.QuickInfoArea
+import de.nova.player.data.QuickInfoLogic
 import de.nova.player.data.Settings
 import de.nova.player.data.SettingsChoices
 import de.nova.player.data.SettingsStore
@@ -238,6 +242,7 @@ private fun PlaybackSettings(store: SettingsStore, settings: Settings) {
     })
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GeneralSettings(store: SettingsStore, settings: Settings) {
     val scope = rememberCoroutineScope()
@@ -278,7 +283,9 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
         modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp)
     )
     Row(
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         FilledTonalButton(
@@ -287,7 +294,9 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
                     store.setNewEpisodesHours(settings.newEpisodesHours - 1)
                 }
             },
-            modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+            modifier = Modifier
+                .focusRing(RoundedCornerShape(24.dp))
+                .buttonHint("Weniger Stunden", "Verkürzt den Abstand zwischen zwei Prüfungen.")
         ) {
             Text("−", maxLines = 1, softWrap = false)
         }
@@ -302,7 +311,9 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
                     store.setNewEpisodesHours(settings.newEpisodesHours + 1)
                 }
             },
-            modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+            modifier = Modifier
+                .focusRing(RoundedCornerShape(24.dp))
+                .buttonHint("Mehr Stunden", "Verlängert den Abstand zwischen zwei Prüfungen.")
         ) {
             Text("+", maxLines = 1, softWrap = false)
         }
@@ -354,6 +365,103 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
 
     SettingsDivider()
 
+    SectionTitle("Schnellinfo")
+    Text(
+        text = "In Titellisten öffnet sich die Schnellinfo mit vollem Titel, Beschreibung " +
+            "und Besetzung. Sie erscheint von selbst, wenn ein Titel lange den Fokus hat, " +
+            "beim langen Drücken und mit der Menü-Taste der Fernbedienung.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    Text(
+        text = "Wartezeit bis zur Schnellinfo: " +
+            QuickInfoLogic.delayLabel(settings.quickInfoDelaySeconds),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp)
+    )
+    val delayChoices = QuickInfoLogic.delayChoices
+    val delayIndex = delayChoices.indexOf(settings.quickInfoDelaySeconds)
+        .let { if (it < 0) delayChoices.indexOf(QuickInfoLogic.DEFAULT_DELAY_SECONDS) else it }
+        .coerceAtLeast(0)
+    ChipRow(
+        labels = delayChoices.map { QuickInfoLogic.delayLabel(it) },
+        selected = delayIndex,
+        onSelect = { index ->
+            val seconds = delayChoices.getOrNull(index) ?: return@ChipRow
+            scope.launch { store.setQuickInfoDelaySeconds(seconds) }
+        },
+        markSelected = true
+    )
+    Text(
+        text = "Bereiche, in denen die Schnellinfo nach der Wartezeit erscheint. " +
+            "Langer Druck und Menü-Taste gehen überall.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 2.dp)
+    )
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        for (area in QuickInfoArea.entries) {
+            val chosen = area.name in settings.quickInfoAreas
+            FilterChip(
+                selected = chosen,
+                onClick = {
+                    val next = if (chosen) settings.quickInfoAreas - area.name
+                    else settings.quickInfoAreas + area.name
+                    scope.launch { store.setQuickInfoAreas(next) }
+                },
+                label = { Text(area.label) },
+                modifier = Modifier
+                    .focusRing(CircleShape)
+                    .buttonHint(
+                        area.label,
+                        if (chosen) "Nimmt den Bereich aus der Schnellinfo per Wartezeit heraus."
+                        else "Nimmt den Bereich in die Schnellinfo per Wartezeit auf."
+                    )
+            )
+        }
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Knopfbeschreibungen anzeigen",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = settings.buttonHelp,
+            onCheckedChange = { scope.launch { store.setButtonHelp(it) } },
+            modifier = Modifier
+                .focusRing(CircleShape)
+                .buttonHint(
+                    "Knopfbeschreibungen",
+                    if (settings.buttonHelp) "Schaltet die Beschreibungen für Knöpfe aus."
+                    else "Schaltet die Beschreibungen für Knöpfe ein."
+                )
+        )
+    }
+    Text(
+        text = "Zeigt bei Knöpfen eine kurze Beschreibung, was der Knopf tut. Sie " +
+            "erscheint mit derselben Wartezeit wie die Schnellinfo, beim langen Drücken " +
+            "und mit der Menü-Taste. Ist sie aus, bleibt sie überall weg.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+
+    SettingsDivider()
+
     SectionTitle("Downloads")
     Text(
         text = "Direkt-Download (MP4): Lädt HLS-Streams bevorzugt als direkte MP4-Datei. " +
@@ -395,37 +503,36 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
     )
     var newProfile by rememberSaveable { mutableStateOf("") }
     var profileNote by remember { mutableStateOf<String?>(null) }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        TvTextField(
-            value = newProfile,
-            onValueChange = { newProfile = it },
-            label = "Neues Profil (Name)",
-            modifier = Modifier.weight(1f)
-        )
-        FilledTonalButton(
-            onClick = {
-                scope.launch {
-                    val ok = store.addProfile(newProfile)
-                    if (ok) {
-                        newProfile = ""
-                        profileNote = null
-                    } else {
-                        profileNote = "Name fehlt, ist zu lang, schon vergeben oder die Liste ist voll."
+    FieldWithButton(
+        field = {
+            TvTextField(
+                value = newProfile,
+                onValueChange = { newProfile = it },
+                label = "Neues Profil (Name)",
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        button = {
+            FilledTonalButton(
+                onClick = {
+                    scope.launch {
+                        val ok = store.addProfile(newProfile)
+                        if (ok) {
+                            newProfile = ""
+                            profileNote = null
+                        } else {
+                            profileNote = "Name fehlt, ist zu lang, schon vergeben oder die Liste ist voll."
+                        }
                     }
-                }
-            },
-            modifier = Modifier
-                .padding(start = 10.dp)
-                .focusRing(RoundedCornerShape(24.dp))
-        ) {
-            Text("Anlegen", maxLines = 1, softWrap = false)
+                },
+                modifier = Modifier
+                    .focusRing(RoundedCornerShape(24.dp))
+                    .buttonHint("Anlegen", "Erstellt ein neues Profil und wechselt direkt dahin.")
+            ) {
+                Text("Anlegen", maxLines = 1, softWrap = false)
+            }
         }
-    }
+    )
     profileNote?.let { note ->
         Text(
             text = note,
@@ -480,6 +587,7 @@ private fun OrderEditor(
                     modifier = Modifier
                         .padding(end = 6.dp)
                         .focusRing(RoundedCornerShape(24.dp))
+                        .buttonHint("Hoch", "Verschiebt diesen Eintrag eine Stelle nach vorn.")
                 ) {
                     Text("Hoch", maxLines = 1, softWrap = false)
                 }
@@ -488,7 +596,9 @@ private fun OrderEditor(
                         val next = HomeOrder.move(order, index, 1)
                         if (next != order) onMove(next)
                     },
-                    modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                    modifier = Modifier
+                        .focusRing(RoundedCornerShape(24.dp))
+                        .buttonHint("Runter", "Verschiebt diesen Eintrag eine Stelle nach hinten.")
                 ) {
                     Text("Runter", maxLines = 1, softWrap = false)
                 }
@@ -593,31 +703,33 @@ private fun SkipSettingsSection(store: SettingsStore, settings: Settings) {
         var countdownText by remember(settings.skipAutoCountdownSeconds) {
             mutableStateOf(settings.skipAutoCountdownSeconds.toString())
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TvTextField(
-                value = countdownText,
-                onValueChange = { text -> countdownText = text.filter { it.isDigit() }.take(2) },
-                label = "Countdown (Sekunden)",
-                modifier = Modifier.weight(1f)
-            )
-            FilledTonalButton(
-                onClick = {
-                    scope.launch {
-                        store.setSkipAutoCountdownSeconds(countdownText.toIntOrNull() ?: 5)
-                    }
-                },
-                modifier = Modifier
-                    .padding(start = 10.dp)
-                    .focusRing(RoundedCornerShape(24.dp))
-            ) {
-                Text("Speichern", maxLines = 1, softWrap = false)
+        FieldWithButton(
+            field = {
+                TvTextField(
+                    value = countdownText,
+                    onValueChange = { text -> countdownText = text.filter { it.isDigit() }.take(2) },
+                    label = "Countdown (Sekunden)",
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            button = {
+                FilledTonalButton(
+                    onClick = {
+                        scope.launch {
+                            store.setSkipAutoCountdownSeconds(countdownText.toIntOrNull() ?: 5)
+                        }
+                    },
+                    modifier = Modifier
+                        .focusRing(RoundedCornerShape(24.dp))
+                        .buttonHint(
+                            "Countdown speichern",
+                            "Übernimmt die Sekunden bis zum automatischen Überspringen."
+                        )
+                ) {
+                    Text("Speichern", maxLines = 1, softWrap = false)
+                }
             }
-        }
+        )
         Text(
             text = "Typen, die automatisch übersprungen werden dürfen",
             style = MaterialTheme.typography.bodySmall,
@@ -667,33 +779,35 @@ private fun SkipSettingsSection(store: SettingsStore, settings: Settings) {
             mutableStateOf(settings.animeSkipClientId)
         }
         var clientNote by remember { mutableStateOf<String?>(null) }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TvTextField(
-                value = clientText,
-                onValueChange = { clientText = it },
-                label = "AnimeSkip Client-ID (optional)",
-                secret = true,
-                modifier = Modifier.weight(1f)
-            )
-            FilledTonalButton(
-                onClick = {
-                    scope.launch {
-                        store.setAnimeSkipClientId(clientText)
-                        clientNote = if (clientText.isBlank()) "AnimeSkip aus." else "Gespeichert."
-                    }
-                },
-                modifier = Modifier
-                    .padding(start = 10.dp)
-                    .focusRing(RoundedCornerShape(24.dp))
-            ) {
-                Text("Speichern", maxLines = 1, softWrap = false)
+        FieldWithButton(
+            field = {
+                TvTextField(
+                    value = clientText,
+                    onValueChange = { clientText = it },
+                    label = "AnimeSkip Client-ID (optional)",
+                    secret = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            button = {
+                FilledTonalButton(
+                    onClick = {
+                        scope.launch {
+                            store.setAnimeSkipClientId(clientText)
+                            clientNote = if (clientText.isBlank()) "AnimeSkip aus." else "Gespeichert."
+                        }
+                    },
+                    modifier = Modifier
+                        .focusRing(RoundedCornerShape(24.dp))
+                        .buttonHint(
+                            "AnimeSkip speichern",
+                            "Speichert die Client-ID für AnimeSkip. Leer schaltet AnimeSkip aus."
+                        )
+                ) {
+                    Text("Speichern", maxLines = 1, softWrap = false)
+                }
             }
-        }
+        )
         clientNote?.let { note ->
             Text(
                 text = note,
@@ -713,6 +827,7 @@ private fun SkipSettingsSection(store: SettingsStore, settings: Settings) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MetadataSettings(store: SettingsStore, settings: Settings) {
     val scope = rememberCoroutineScope()
@@ -760,28 +875,30 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
     )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        TvTextField(
-            value = tmdbText,
-            onValueChange = { tmdbText = it },
-            label = "Eigener TMDB API Read Access Token (optional)",
-            secret = true,
-            modifier = Modifier.weight(1f)
-        )
-        FilledTonalButton(
-            onClick = { scope.launch { store.setTmdbToken(tmdbText) } },
-            modifier = Modifier
-                .padding(start = 10.dp)
-                .focusRing(RoundedCornerShape(24.dp))
-        ) {
-            Text("Speichern", maxLines = 1, softWrap = false)
+    FieldWithButton(
+        field = {
+            TvTextField(
+                value = tmdbText,
+                onValueChange = { tmdbText = it },
+                label = "Eigener TMDB API Read Access Token (optional)",
+                secret = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        button = {
+            FilledTonalButton(
+                onClick = { scope.launch { store.setTmdbToken(tmdbText) } },
+                modifier = Modifier
+                    .focusRing(RoundedCornerShape(24.dp))
+                    .buttonHint(
+                        "TMDB-Token speichern",
+                        "Speichert deinen eigenen TMDB-Token. Leer nutzt den eingebauten Token."
+                    )
+            ) {
+                Text("Speichern", maxLines = 1, softWrap = false)
+            }
         }
-    }
+    )
 
     SettingsDivider()
 
@@ -806,9 +923,12 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
         )
     }
     if (BuildConfig.MDBLIST_CLIENT_ID.isNotBlank() || settings.mdbListAccessToken.isNotBlank()) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (BuildConfig.MDBLIST_CLIENT_ID.isNotBlank()) {
             FilledTonalButton(
@@ -862,7 +982,12 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
                     }
                 },
                 enabled = !oauthBusy,
-                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                modifier = Modifier
+                    .focusRing(RoundedCornerShape(24.dp))
+                    .buttonHint(
+                        "Mit MDBList anmelden",
+                        "Öffnet die Anmeldung bei MDBList. Der Code erscheint darunter."
+                    )
             ) {
                 Text("Mit MDBList anmelden", maxLines = 1, softWrap = false)
             }
@@ -885,8 +1010,8 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
                         }
                     },
                     modifier = Modifier
-                        .padding(start = 10.dp)
                         .focusRing(RoundedCornerShape(24.dp))
+                        .buttonHint("Abmelden", "Entfernt die MDBList-Anmeldung von diesem Gerät.")
                 ) {
                     Text("Abmelden", maxLines = 1, softWrap = false)
                 }
@@ -913,33 +1038,35 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
     )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        TvTextField(
-            value = keyText,
-            onValueChange = { keyText = it },
-            label = "Eigener MDBList API-Schlüssel (optional)",
-            secret = true,
-            modifier = Modifier.weight(1f)
-        )
-        FilledTonalButton(
-            onClick = {
-                scope.launch {
-                    store.setMdbListKey(keyText)
-                    keyNote = if (keyText.isBlank()) "Schlüssel entfernt." else "Gespeichert."
-                }
-            },
-            modifier = Modifier
-                .padding(start = 10.dp)
-                .focusRing(RoundedCornerShape(24.dp))
-        ) {
-            Text("Speichern", maxLines = 1, softWrap = false)
+    FieldWithButton(
+        field = {
+            TvTextField(
+                value = keyText,
+                onValueChange = { keyText = it },
+                label = "Eigener MDBList API-Schlüssel (optional)",
+                secret = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        button = {
+            FilledTonalButton(
+                onClick = {
+                    scope.launch {
+                        store.setMdbListKey(keyText)
+                        keyNote = if (keyText.isBlank()) "Schlüssel entfernt." else "Gespeichert."
+                    }
+                },
+                modifier = Modifier
+                    .focusRing(RoundedCornerShape(24.dp))
+                    .buttonHint(
+                        "MDBList-Schlüssel speichern",
+                        "Speichert deinen eigenen MDBList-Schlüssel. Leer entfernt ihn."
+                    )
+            ) {
+                Text("Speichern", maxLines = 1, softWrap = false)
+            }
         }
-    }
+    )
     keyNote?.let { note ->
         Text(
             text = note,
@@ -1014,7 +1141,9 @@ private fun DataSettings(store: SettingsStore, settings: Settings, library: Libr
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp)
     ) {
         FilledTonalButton(
             onClick = {
@@ -1028,7 +1157,12 @@ private fun DataSettings(store: SettingsStore, settings: Settings, library: Libr
                         backupNote = "Dieses Gerät hat keine Dateiauswahl."
                     }
             },
-            modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+            modifier = Modifier
+                .focusRing(RoundedCornerShape(24.dp))
+                .buttonHint(
+                    "Sicherung erstellen",
+                    "Speichert Favoritenliste, Fortschritt und Einstellungen in einer Datei."
+                )
         ) {
             Text("Sicherung erstellen", maxLines = 1, softWrap = false)
         }
@@ -1038,7 +1172,12 @@ private fun DataSettings(store: SettingsStore, settings: Settings, library: Libr
                 runCatching { importLauncher.launch(arrayOf("*/*")) }
                     .onFailure { backupNote = "Dieses Gerät hat keine Dateiauswahl." }
             },
-            modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+            modifier = Modifier
+                .focusRing(RoundedCornerShape(24.dp))
+                .buttonHint(
+                    "Sicherung einlesen",
+                    "Führt eine Sicherungsdatei mit den vorhandenen Daten zusammen."
+                )
         ) {
             Text("Sicherung einlesen", maxLines = 1, softWrap = false)
         }
@@ -1145,6 +1284,10 @@ private fun StorageSection() {
         modifier = Modifier
             .padding(horizontal = 14.dp, vertical = 6.dp)
             .focusRing(RoundedCornerShape(24.dp))
+            .buttonHint(
+                "Cache leeren",
+                "Entfernt geladene Cover und alte Update-Dateien. Favoriten und Fortschritt bleiben."
+            )
     ) { Text("Cache leeren", maxLines = 1, softWrap = false) }
     note?.let { text ->
         Text(
@@ -1153,6 +1296,35 @@ private fun StorageSection() {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
         )
+    }
+}
+
+/**
+ * Shows a text field and its save button side by side when there is room.
+ * On a narrow phone in portrait the field keeps the full width and the
+ * button moves below it, like the other rows in the settings.
+ */
+@Composable
+private fun FieldWithButton(
+    field: @Composable () -> Unit,
+    button: @Composable () -> Unit
+) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+    ) {
+        if (maxWidth < 420.dp) {
+            Column(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth()) { field() }
+                Box(Modifier.padding(top = 8.dp)) { button() }
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { field() }
+                Box(Modifier.padding(start = 10.dp)) { button() }
+            }
+        }
     }
 }
 
@@ -1179,7 +1351,9 @@ private fun DiagnoseSection(metadata: MetadataStore) {
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp)
     ) {
         FilledTonalButton(
             onClick = {
@@ -1196,7 +1370,12 @@ private fun DiagnoseSection(metadata: MetadataStore) {
                     onFailure = { "Teilen geht auf diesem Gerät nicht." }
                 )
             },
-            modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+            modifier = Modifier
+                .focusRing(RoundedCornerShape(24.dp))
+                .buttonHint(
+                    "Protokoll teilen",
+                    "Öffnet das Fehlerprotokoll zum Teilen. Links und Zugangsdaten sind ausgeblendet."
+                )
         ) { Text("Protokoll teilen", maxLines = 1, softWrap = false) }
         FilledTonalButton(
             onClick = {
@@ -1204,7 +1383,9 @@ private fun DiagnoseSection(metadata: MetadataStore) {
                 version += 1
                 note = "Protokoll geleert."
             },
-            modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+            modifier = Modifier
+                .focusRing(RoundedCornerShape(24.dp))
+                .buttonHint("Protokoll leeren", "Löscht das Fehlerprotokoll auf diesem Gerät.")
         ) { Text("Protokoll leeren", maxLines = 1, softWrap = false) }
         if (metadata.reports().isNotEmpty()) {
             FilledTonalButton(
@@ -1221,7 +1402,12 @@ private fun DiagnoseSection(metadata: MetadataStore) {
                         onFailure = { "Teilen geht auf diesem Gerät nicht." }
                     )
                 },
-                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                modifier = Modifier
+                    .focusRing(RoundedCornerShape(24.dp))
+                    .buttonHint(
+                        "Metadaten-Bericht teilen",
+                        "Öffnet den Bericht zur Zuordnung der Metadaten zum Teilen."
+                    )
             ) { Text("Metadaten-Bericht teilen", maxLines = 1, softWrap = false) }
         }
     }

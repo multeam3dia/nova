@@ -971,6 +971,15 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.93 (23.12.2026)
+
+- Schnellinfo: Unter „Allgemein → Schnellinfo“ ist die Wartezeit wählbar (2, 4, 6 oder 8 Sekunden). Langer Druck und die Menü-Taste öffnen sie weiter sofort. Außerdem lässt sich je Bereich einstellen, wo sie nach der Wartezeit erscheint: Startseite, Suche, Personen, Meine Liste und Weiterschauen-Kacheln.
+- Schnellinfo: Sie erscheint jetzt auch in „Meine Liste“ bei Weiterschauen, Favoritenliste und Neuen Folgen sowie bei den Weiterschauen-Kacheln auf der Startseite. Wartezeit, langer Druck, Menü-Taste und Schließen sind wie im Poster-Raster; die Daten kommen aus demselben Cache wie die Titelseite.
+- Downloads: Beim Löschen entfernt Nova jetzt auch zurückgebliebene leere Ordner unter „Filme/Nova“, auch wenn Android die Datei über die Medienbibliothek gelöscht hat.
+- Handy: Auf schmalen Bildschirmen bricht die Knopfreihe auf der Titelseite um, damit der Favoriten-Knopf nicht abgeschnitten wird. In den Einstellungen nutzen alle Zeilen die volle Breite, und lange Knopfreihen umbrechen.
+- Knopfbeschreibungen: Knöpfe zeigen eine kurze Beschreibung mit derselben Wartezeit wie die Schnellinfo, beim langen Drücken und mit der Menü-Taste. Ein Schalter in den Einstellungen schaltet sie an und aus.
+- Hinweis: Echte Gerätetests für Fingertipp, langen Druck, Fernbedienung, Sichtprüfung und Ordner-Löschen auf dem Gerät stehen aus.
+
 ## Stand 0.9.92 (23.12.2026)
 
 - Titellisten: Hat ein Titel den Fokus, öffnet sich nach 4 Sekunden eine Schnellinfo mit vollem Namen, Beschreibung und Besetzung. Dasselbe passiert beim langen Drücken der Auswahltaste am TV, per Menü-Taste der Fernbedienung und per langem Antippen am Handy. Zurück, OK oder die Menü-Taste schließen sie wieder.

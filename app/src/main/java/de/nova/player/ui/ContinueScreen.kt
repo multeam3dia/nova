@@ -94,7 +94,10 @@ fun ContinueScreen(
                 .padding(start = 4.dp, top = 4.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.buttonHint("Zurück", "Geht zur vorherigen Ansicht zurück.")
+            ) {
                 Icon(Icons.Default.ArrowBack, contentDescription = "Zurück")
             }
         }

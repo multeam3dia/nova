@@ -466,10 +466,14 @@ object PublicStorage {
         val resolver = context.contentResolver
         val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         val uris = ArrayList<Uri>()
+        val folders = HashSet<String>()
         runCatching {
             resolver.query(
                 collection,
-                arrayOf(MediaStore.MediaColumns._ID),
+                arrayOf(
+                    MediaStore.MediaColumns._ID,
+                    MediaStore.MediaColumns.RELATIVE_PATH
+                ),
                 "${MediaStore.MediaColumns.IS_PENDING} = 1 AND " +
                     "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND " +
                     "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?",
@@ -479,11 +483,15 @@ object PublicStorage {
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(0)
                     val uri = ContentUris.withAppendedId(collection, id)
-                    if (uri.toString() !in keep) uris.add(uri)
+                    if (uri.toString() !in keep) {
+                        uris.add(uri)
+                        cursor.getString(1)?.takeIf { it.isNotBlank() }?.let { folders.add(it) }
+                    }
                 }
             }
         }
         uris.forEach { uri -> runCatching { resolver.delete(uri, null, null) } }
+        folders.forEach { folder -> pruneEmptyFolders(context, folder) }
     }
 
     /** Removes incomplete .part files from older Android versions after a crash. */
@@ -503,17 +511,32 @@ object PublicStorage {
         }
     }
 
-    /** Deletes one unfinished destination. */
+    /** Deletes one unfinished destination and its empty folders. */
     fun deletePartial(context: Context, uriString: String) {
         val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return
         if (uri.scheme == "content") {
+            val folder = relativeFolderOf(context, uri)
             runCatching { context.contentResolver.delete(uri, null, null) }
+            folder?.let { pruneEmptyFolders(context, it) }
         } else if (uri.scheme == "file") {
             val file = uri.path?.let { File(it) } ?: return
             runCatching { file.delete() }
             pruneEmptyFolders(file.parentFile)
         }
     }
+
+    /** Folder below Movies, e.g. "Movies/Nova/Serie/Staffel 1", of a saved file. */
+    private fun relativeFolderOf(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(MediaStore.MediaColumns.RELATIVE_PATH),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0)?.takeIf { it.isNotBlank() } else null
+        }
+    }.getOrNull()
 
     private fun existingNames(resolver: ContentResolver, relativeDir: String): Set<String> {
         val names = HashSet<String>()
@@ -539,8 +562,11 @@ object PublicStorage {
         val uri = runCatching { Uri.parse(published.localUri) }.getOrNull() ?: return
         if (uri.scheme == "content") {
             runCatching { context.contentResolver.delete(uri, null, null) }
+            pruneEmptyFolders(context, published.relativePath)
         } else {
-            uri.path?.let { runCatching { File(it).delete() } }
+            val file = uri.path?.let { File(it) }
+            file?.let { runCatching { it.delete() } }
+            pruneEmptyFolders(file?.parentFile)
         }
     }
 
@@ -569,7 +595,10 @@ object PublicStorage {
         if (uri.scheme == "content") {
             val deleted = runCatching { context.contentResolver.delete(uri, null, null) > 0 }
                 .getOrDefault(false)
-            return deleted || !exists(context, entry)
+            if (!deleted && exists(context, entry)) return false
+            // MediaStore removes the file, but leaves empty folders behind.
+            pruneEmptyFolders(context, entry.relativePath)
+            return true
         }
         val file = uri.path?.let { File(it) } ?: return false
         val ok = runCatching { !file.exists() || file.delete() }.getOrDefault(false)
@@ -577,17 +606,47 @@ object PublicStorage {
         return ok
     }
 
-    private fun pruneEmptyFolders(start: File?) {
+    /**
+     * Removes empty folders below Movies/Nova, starting at [relativePath]. This
+     * also cleans up folders whose files MediaStore deleted, e.g. Films or
+     * Staffel folders. MediaStore is asked first, so a folder with a saved
+     * file is never removed.
+     */
+    fun pruneEmptyFolders(context: Context?, relativePath: String?) {
+        val raw = relativePath?.trim()?.trim('/')?.takeIf { it.isNotEmpty() } ?: return
         val movies = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
         val root = File(movies, OFFLINE_FOLDER)
-        var dir = start
-        while (dir != null &&
-            dir.absolutePath.startsWith(root.absolutePath) &&
-            dir.absolutePath != root.absolutePath &&
-            dir.list()?.isEmpty() == true
-        ) {
-            if (!dir.delete()) break
-            dir = dir.parentFile
+        val relative = raw.removePrefix("${Environment.DIRECTORY_MOVIES}/")
+        val used = context?.let { mediaStoreFoldersWithFiles(it) }
+        FolderCleanup.pruneEmpty(File(movies, relative), root) { rel ->
+            val folder = "$OFFLINE_FOLDER/$rel"
+            used?.any { it == folder || it.startsWith("$folder/") } == true
         }
     }
+
+    private fun pruneEmptyFolders(start: File?) {
+        val movies = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
+        FolderCleanup.pruneEmpty(start, File(movies, OFFLINE_FOLDER))
+    }
+
+    /** Folders below Movies/Nova that still hold a MediaStore file, below Movies. */
+    private fun mediaStoreFoldersWithFiles(context: Context): Set<String>? = runCatching {
+        val result = HashSet<String>()
+        val prefix = "${Environment.DIRECTORY_MOVIES}/"
+        val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?"
+        val args = arrayOf("$prefix$OFFLINE_FOLDER/%")
+        context.contentResolver.query(
+            MediaStore.Files.getContentUri("external"),
+            arrayOf(MediaStore.MediaColumns.RELATIVE_PATH),
+            selection,
+            args,
+            null
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val path = cursor.getString(0).orEmpty().trimEnd('/')
+                if (path.isNotEmpty()) result.add(path.removePrefix(prefix))
+            }
+        }
+        result
+    }.getOrNull()
 }

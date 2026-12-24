@@ -103,6 +103,7 @@ fun TrackingChipRow(
                 modifier = Modifier
                     .heightIn(min = 44.dp)
                     .focusRing(CircleShape)
+                    .buttonHint("Zuordnen", "Öffnet die Zuordnung des Titels zu diesem Dienst.")
             )
         }
         if (showUnbound && unbound.isNotEmpty()) {
@@ -111,6 +112,7 @@ fun TrackingChipRow(
                 modifier = Modifier
                     .heightIn(min = 44.dp)
                     .focusRing(RoundedCornerShape(24.dp))
+                    .buttonHint("Zuordnen", "Ordnet den Titel beim ersten offenen Dienst zu.")
             ) {
                 Text("Zuordnen")
             }
@@ -289,6 +291,10 @@ fun TrackingBindDialog(
                                     modifier = Modifier
                                         .heightIn(min = 44.dp)
                                         .focusRing(CircleShape)
+                                        .buttonHint(
+                                            serviceName(candidate),
+                                            "Wählt diesen Dienst für die Zuordnung aus."
+                                        )
                                 )
                             }
                         }
@@ -322,6 +328,7 @@ fun TrackingBindDialog(
                             modifier = Modifier
                                 .heightIn(min = 44.dp)
                                 .focusRing(RoundedCornerShape(24.dp))
+                                .buttonHint("Suchen", "Sucht den Titel beim gewählten Dienst.")
                         ) {
                             Text(if (loading) "Suche …" else "Suchen")
                         }
@@ -330,6 +337,7 @@ fun TrackingBindDialog(
                             modifier = Modifier
                                 .heightIn(min = 44.dp)
                                 .focusRing(RoundedCornerShape(24.dp))
+                                .buttonHint("Abbrechen", "Schließt den Dialog, ohne zu speichern.")
                         ) {
                             Text("Abbrechen")
                         }

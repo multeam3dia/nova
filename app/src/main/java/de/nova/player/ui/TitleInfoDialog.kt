@@ -253,7 +253,9 @@ fun TitleInfoDialog(
                     ) {
                         FilledTonalButton(
                             onClick = onDismiss,
-                            modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                            modifier = Modifier
+                                .focusRing(RoundedCornerShape(24.dp))
+                                .buttonHint("Schließen", "Schließt die Schnellinfo.")
                         ) {
                             Text("Schließen")
                         }

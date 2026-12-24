@@ -1195,7 +1195,14 @@ fun PlayerScreen(
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(top = 8.dp)
                         )
-                        TextButton(onClick = { attempt++ }) {
+                        TextButton(
+                            onClick = { attempt++ },
+                            modifier = Modifier.buttonHint(
+                                if (now.offlineUri != null) "Erneut versuchen"
+                                else "Andere Quelle versuchen",
+                                "Startet die Wiedergabe noch einmal und versucht notfalls eine andere Quelle."
+                            )
+                        ) {
                             Text(
                                 if (now.offlineUri != null) "Erneut versuchen"
                                 else "Andere Quelle versuchen"
@@ -1257,7 +1264,11 @@ fun PlayerScreen(
                     onClick = {
                         controlsLocked = false
                         chrome = true
-                    }
+                    },
+                    modifier = Modifier.buttonHint(
+                        "Steuerung entsperren",
+                        "Hebt die Sperre der Player-Steuerung auf."
+                    )
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_lock_open),
@@ -1309,7 +1320,13 @@ fun PlayerScreen(
                                     modifier = Modifier.padding(12.dp)
                                 )
                             } else {
-                                IconButton(onClick = onBack) {
+                                IconButton(
+                                    onClick = onBack,
+                                    modifier = Modifier.buttonHint(
+                                        "Zurück",
+                                        "Beendet die Wiedergabe und geht zurück."
+                                    )
+                                ) {
                                     Icon(
                                         Icons.Default.ArrowBack,
                                         contentDescription = "Zurück",
@@ -1350,7 +1367,12 @@ fun PlayerScreen(
                         .coerceAtLeast(120f).dp
                     FilledTonalButton(
                         onClick = { performSkip(skipController.onSkipPressed(), "Knopf") },
-                        modifier = Modifier.widthIn(max = maxSkipWidth)
+                        modifier = Modifier
+                            .widthIn(max = maxSkipWidth)
+                            .buttonHint(
+                                skipUi.label,
+                                "Springt zum nächsten Abschnitt oder startet die nächste Folge."
+                            )
                     ) {
                         Text(
                             text = skipUi.label +
@@ -1442,6 +1464,10 @@ private fun TrackUnavailableDialog(
                             modifier = Modifier
                                 .widthIn(max = maxButtonWidth)
                                 .focusRing(RoundedCornerShape(24.dp))
+                                .buttonHint(
+                                    "Abbrechen",
+                                    "Bricht die Wiedergabe ab und geht zurück."
+                                )
                         ) {
                             Text(
                                 "Abbrechen",
@@ -1530,6 +1556,7 @@ private fun NextEpisodePanel(
                     .focusRequester(startFocus)
                     .focusProperties { this.canFocus = canFocus }
                     .focusRing(RoundedCornerShape(24.dp))
+                    .buttonHint("Jetzt starten", "Startet sofort die nächste Folge.")
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
@@ -1541,6 +1568,7 @@ private fun NextEpisodePanel(
                 modifier = Modifier
                     .focusProperties { this.canFocus = canFocus }
                     .focusRing(RoundedCornerShape(24.dp))
+                    .buttonHint("Abbrechen", "Blendet den Hinweis auf die nächste Folge aus.")
             ) {
                 Text("Abbrechen")
             }

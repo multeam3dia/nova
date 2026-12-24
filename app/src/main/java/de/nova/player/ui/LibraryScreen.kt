@@ -1,7 +1,8 @@
 package de.nova.player.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,6 +37,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,6 +54,7 @@ import de.nova.player.data.NewEpisodeInfo
 import de.nova.player.data.NewEpisodesLogic
 import de.nova.player.data.OfflineDownloads
 import de.nova.player.data.ProgressEntry
+import de.nova.player.data.QuickInfoArea
 import de.nova.player.data.WatchEntry
 import de.nova.player.source.Letters
 
@@ -67,6 +71,9 @@ fun LibraryScreen(
     val watchlist by library.watchlist.collectAsState()
     val savedDownloads by downloads.entries.collectAsState()
     val downloadTasks by downloads.tasks.collectAsState()
+    // The rows of Weiterschauen, Favoritenliste and Neue Folgen show the same
+    // quick info as the poster grid.
+    val quickInfo = rememberQuickInfo(QuickInfoArea.LIBRARY)
 
     // 0 "Weiterschauen", 1 "Favoritenliste", 2 "Neue Folgen", 3 "Offline".
     var tab by rememberSaveable { mutableStateOf(0) }
@@ -105,7 +112,11 @@ fun LibraryScreen(
     var restoreKey by remember { mutableStateOf<String?>(null) }
     var restoreOfflineKey by remember { mutableStateOf<String?>(null) }
 
-    LazyColumn(Modifier.fillMaxSize()) {
+    LazyColumn(
+        Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { event -> quickInfo.onKeyEvent(event) }
+    ) {
         item(key = "tabs") {
             ChipRow(
                 labels = listOf(
@@ -142,9 +153,12 @@ fun LibraryScreen(
                     }
                 } else {
                     itemsIndexed(newRows, key = { _, entry -> "new-${entry.url}" }) { _, entry ->
+                        val card = entry.toQuickInfoCard()
                         NewEpisodeRow(
                             entry = entry,
                             info = newEntries[entry.url],
+                            onFocusState = { focused -> quickInfo.cardFocus(card, focused) },
+                            onLongPress = { quickInfo.longPress(card) },
                             onClick = {
                                 onOpenTitle(
                                     entry.url,
@@ -195,9 +209,12 @@ fun LibraryScreen(
                     }
                 } else {
                     itemsIndexed(list, key = { _, entry -> entry.url }) { index, entry ->
+                        val card = entry.toQuickInfoCard()
                         WatchRow(
                             entry = entry,
                             restoreFocus = restoreKey == entry.url,
+                            onFocusState = { focused -> quickInfo.cardFocus(card, focused) },
+                            onLongPress = { quickInfo.longPress(card) },
                             onRestored = { restoreKey = null },
                             onClick = {
                                 val entryKind = LibraryStore.kindOf(entry.kind)
@@ -258,9 +275,12 @@ fun LibraryScreen(
                     }
                 } else {
                     itemsIndexed(continueList, key = { _, entry -> entry.key }) { index, entry ->
+                        val card = entry.toQuickInfoCard()
                         ContinueRow(
                             entry = entry,
                             restoreFocus = restoreKey == entry.key,
+                            onFocusState = { focused -> quickInfo.cardFocus(card, focused) },
+                            onLongPress = { quickInfo.longPress(card) },
                             onRestored = { restoreKey = null },
                             onClick = { onPlayEpisode(entry) },
                             onRemove = {
@@ -280,6 +300,7 @@ fun LibraryScreen(
             }
         }
     }
+    QuickInfoHost(quickInfo)
 }
 
 /** The A–Z bar: "Alle" first, then "#" for digits and symbols, then A to Z. */
@@ -314,17 +335,21 @@ internal fun EmptyNote(text: String) {
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun NewEpisodeRow(
     entry: WatchEntry,
     info: NewEpisodeInfo?,
+    onFocusState: (Boolean) -> Unit,
+    onLongPress: () -> Unit,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .focusRing(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
+            .onFocusChanged { onFocusState(it.isFocused) }
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -351,11 +376,14 @@ private fun NewEpisodeRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ContinueRow(
     entry: ProgressEntry,
     restoreFocus: Boolean = false,
     onRestored: () -> Unit = {},
+    onFocusState: (Boolean) -> Unit = {},
+    onLongPress: () -> Unit = {},
     onClick: () -> Unit,
     onRemove: () -> Unit
 ) {
@@ -382,7 +410,8 @@ private fun ContinueRow(
                 .focusRing(RoundedCornerShape(8.dp))
                 .focusRequester(rowFocus)
                 .focusProperties { right = binFocus }
-                .clickable(onClick = onClick)
+                .onFocusChanged { onFocusState(it.isFocused) }
+                .combinedClickable(onClick = onClick, onLongClick = onLongPress)
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -423,6 +452,10 @@ private fun ContinueRow(
                 .focusRing(CircleShape)
                 .focusRequester(binFocus)
                 .focusProperties { left = rowFocus }
+                .buttonHint(
+                    "Aus Weiterschauen entfernen",
+                    "Entfernt den Titel mit allen Folgen aus Weiterschauen."
+                )
         ) {
             Icon(
                 Icons.Default.Delete,
@@ -434,11 +467,14 @@ private fun ContinueRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WatchRow(
     entry: WatchEntry,
     restoreFocus: Boolean = false,
     onRestored: () -> Unit = {},
+    onFocusState: (Boolean) -> Unit = {},
+    onLongPress: () -> Unit = {},
     onClick: () -> Unit,
     onRemove: () -> Unit
 ) {
@@ -463,7 +499,8 @@ private fun WatchRow(
                 .focusRing(RoundedCornerShape(8.dp))
                 .focusRequester(rowFocus)
                 .focusProperties { right = binFocus }
-                .clickable(onClick = onClick)
+                .onFocusChanged { onFocusState(it.isFocused) }
+                .combinedClickable(onClick = onClick, onLongClick = onLongPress)
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -493,6 +530,10 @@ private fun WatchRow(
                 .focusRing(CircleShape)
                 .focusRequester(binFocus)
                 .focusProperties { left = rowFocus }
+                .buttonHint(
+                    "Aus der Favoritenliste entfernen",
+                    "Entfernt den Titel aus deiner Favoritenliste."
+                )
         ) {
             Icon(
                 Icons.Default.Delete,

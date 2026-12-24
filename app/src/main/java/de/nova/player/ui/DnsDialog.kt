@@ -108,6 +108,10 @@ fun DnsDialog(
                                     modifier = Modifier
                                         .widthIn(max = maxButtonWidth)
                                         .focusRing(RoundedCornerShape(24.dp))
+                                        .buttonHint(
+                                            "Übernehmen",
+                                            "Speichert den gewählten DNS-Server und schließt den Dialog."
+                                        )
                                 ) {
                                     Text(
                                         "Übernehmen",
@@ -123,6 +127,7 @@ fun DnsDialog(
                                     modifier = Modifier
                                         .widthIn(max = maxButtonWidth)
                                         .focusRing(RoundedCornerShape(24.dp))
+                                        .buttonHint("Später", "Schließt den Dialog, ohne den DNS-Server zu ändern.")
                                 ) {
                                     Text(
                                         "Später",

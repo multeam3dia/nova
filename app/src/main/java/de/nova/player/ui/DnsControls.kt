@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalButton
@@ -90,12 +91,19 @@ fun DnsControls(
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(contentPadding)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(contentPadding)
         ) {
             leadingActions?.invoke()
             FilledTonalButton(
                 onClick = { testDns() },
-                modifier = testButtonModifier.focusRing(RoundedCornerShape(24.dp))
+                modifier = testButtonModifier
+                    .focusRing(RoundedCornerShape(24.dp))
+                    .buttonHint(
+                        "DNS testen",
+                        "Prüft, ob der gewählte DNS-Server für die Quellen brauchbare Antworten liefert."
+                    )
             ) {
                 Text(
                     if (testing) "Test läuft …" else "DNS testen",

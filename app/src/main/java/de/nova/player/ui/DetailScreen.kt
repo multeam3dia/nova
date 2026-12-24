@@ -4,8 +4,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -390,7 +393,10 @@ fun DetailScreen(
                 .padding(start = 4.dp, top = 4.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.buttonHint("Zurück", "Geht zur vorherigen Ansicht zurück.")
+            ) {
                 Icon(Icons.Default.ArrowBack, contentDescription = "Zurück")
             }
             Text(
@@ -538,7 +544,12 @@ fun DetailScreen(
                                 Row(modifier = Modifier.padding(top = 6.dp)) {
                                     FilledTonalButton(
                                         onClick = { episodeAttempt++ },
-                                        modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                                        modifier = Modifier
+                                            .focusRing(RoundedCornerShape(24.dp))
+                                            .buttonHint(
+                                                "Nochmal versuchen",
+                                                "Lädt die Folgenliste der Staffel noch einmal."
+                                            )
                                     ) { Text("Nochmal versuchen") }
                                 }
                             }
@@ -847,6 +858,7 @@ fun DetailScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Header(
     d: Details,
@@ -926,7 +938,12 @@ private fun Header(
                 if (resume != null) {
                     Row(modifier = Modifier.padding(top = 10.dp)) {
                         FilledTonalButton(
-                            modifier = Modifier.focusRing(RoundedCornerShape(24.dp)),
+                            modifier = Modifier
+                                .focusRing(RoundedCornerShape(24.dp))
+                                .buttonHint(
+                                    resumeLabel(d, resume),
+                                    "Setzt die Wiedergabe an der letzten Stelle fort."
+                                ),
                             onClick = {
                                 onPlay(
                                     d,
@@ -942,22 +959,27 @@ private fun Header(
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
-                            Text(resumeLabel(d, resume))
+                            Text(resumeLabel(d, resume), maxLines = 1, softWrap = false)
                         }
                     }
                 }
-                Row(
+                // A narrow phone cannot fit both buttons side by side. The row
+                // wraps, so no button text is cut off.
+                FlowRow(
                     modifier = Modifier.padding(top = if (resume != null) 8.dp else 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (d.single) {
                         FilledTonalButton(
-                            modifier = Modifier.focusRing(RoundedCornerShape(24.dp)),
+                            modifier = Modifier
+                                .focusRing(RoundedCornerShape(24.dp))
+                                .buttonHint("Ansehen", "Startet den Film."),
                             onClick = { onPlay(d, Episode(d.title, d.url, 1, 0, true)) }
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
-                            Text("Ansehen")
+                            Text("Ansehen", maxLines = 1, softWrap = false)
                         }
                     }
                     // A plain icon button is hard to hit with a remote, so this is a
@@ -989,15 +1011,23 @@ private fun Header(
                             )
                         } else ButtonDefaults.filledTonalButtonColors(),
                         modifier = Modifier
-                            .padding(start = 12.dp)
                             .focusRing(shape)
+                            .buttonHint(
+                                if (saved) "In Favoriten" else "Favoriten",
+                                if (saved) "Entfernt den Titel aus deiner Favoritenliste."
+                                else "Merkt den Titel in deiner Favoritenliste."
+                            )
                     ) {
                         Icon(
                             if (saved) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                             contentDescription = null
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text(if (saved) "In Favoriten" else "Favoriten")
+                        Text(
+                            if (saved) "In Favoriten" else "Favoriten",
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
                 if (d.single) {
@@ -1017,7 +1047,14 @@ private fun Header(
                                         else -> onDownload()
                                     }
                                 },
-                                modifier = Modifier.focusRing(shape)
+                                modifier = Modifier
+                                    .focusRing(shape)
+                                    .buttonHint(
+                                        if (downloadEntry != null) "Offline abspielen"
+                                        else "Herunterladen",
+                                        if (downloadEntry != null) "Spielt die gespeicherte Datei ohne Internet ab."
+                                        else "Lädt den Film auf dieses Gerät. Fertige Dateien lassen sich offline abspielen."
+                                    )
                             ) {
                                 Icon(
                                     if (downloadEntry != null) Icons.Default.PlayArrow
@@ -1031,7 +1068,9 @@ private fun Header(
                                         downloadTask != null ->
                                             DownloadLogic.progressText(downloadTask.state)
                                         else -> "Herunterladen"
-                                    }
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -1162,7 +1201,12 @@ private fun EpisodeControls(
                 selected = hideWatched,
                 onClick = onToggleHide,
                 label = { Text("Gesehene ausblenden") },
-                modifier = Modifier.focusRing(CircleShape)
+                modifier = Modifier
+                    .focusRing(CircleShape)
+                    .buttonHint(
+                        "Gesehene ausblenden",
+                        "Blendet bereits gesehene Folgen aus der Liste aus."
+                    )
             )
         }
         if (next != null) {
@@ -1171,27 +1215,36 @@ private fun EpisodeControls(
             Row(modifier = Modifier.padding(top = 6.dp)) {
                 FilledTonalButton(
                     onClick = { onPlay(next) },
-                    modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                    modifier = Modifier
+                        .focusRing(RoundedCornerShape(24.dp))
+                        .buttonHint(label, "Startet die nächste ungesehene Folge.")
                 ) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text(label)
+                    Text(label, maxLines = 1, softWrap = false)
                 }
             }
         }
         Row(modifier = Modifier.padding(top = 6.dp)) {
+            val seasonLabel = if (allWatched) "Staffel als ungesehen"
+            else "Staffel als gesehen"
             FilledTonalButton(
                 onClick = onToggleSeason,
                 modifier = Modifier
                     .focusRequester(buttonFocus)
                     .focusRing(RoundedCornerShape(24.dp))
+                    .buttonHint(
+                        seasonLabel,
+                        if (allWatched) "Markiert alle Folgen dieser Staffel wieder als ungesehen."
+                        else "Markiert alle Folgen dieser Staffel als gesehen."
+                    )
             ) {
                 Icon(
                     if (allWatched) Icons.Filled.CheckCircle else Icons.Filled.DoneAll,
                     contentDescription = null
                 )
                 Spacer(Modifier.width(6.dp))
-                Text(if (allWatched) "Staffel als ungesehen" else "Staffel als gesehen")
+                Text(seasonLabel)
             }
         }
     }
@@ -1268,6 +1321,11 @@ private fun EpisodeRow(
                         left = rowFocus
                         right = if (showUpTo) upToFocus else downloadFocus
                     }
+                    .buttonHint(
+                        if (watched) "Als ungesehen markieren" else "Als gesehen markieren",
+                        if (watched) "Nimmt die Folge aus dem Gesehen-Stand zurück."
+                        else "Merkt die Folge als gesehen."
+                    )
             ) {
                 Icon(
                     if (watched) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
@@ -1288,6 +1346,10 @@ private fun EpisodeRow(
                             left = watchFocus
                             right = downloadFocus
                         }
+                        .buttonHint(
+                            "Bis hierher gesehen",
+                            "Markiert diese und alle früheren Folgen als gesehen."
+                        )
                 ) {
                     Icon(
                         Icons.Filled.DoneAll,
@@ -1309,6 +1371,22 @@ private fun EpisodeRow(
                     .focusProperties {
                         left = if (showUpTo) upToFocus else watchFocus
                     }
+                    .buttonHint(
+                        when {
+                            downloaded -> "Offline gespeichert"
+                            paused -> "Download pausiert"
+                            running -> "Download läuft"
+                            failed -> "Download fehlgeschlagen"
+                            else -> "Folge herunterladen"
+                        },
+                        when {
+                            downloaded -> "Spielt die gespeicherte Folge offline ab."
+                            paused -> "Setzt den pausierten Download fort."
+                            running -> "Der Download läuft gerade."
+                            failed -> "Startet den Download der Folge noch einmal."
+                            else -> "Lädt die Folge auf dieses Gerät herunter."
+                        }
+                    )
             ) {
                 Icon(
                     if (downloaded) Icons.Filled.DownloadDone else Icons.Filled.Download,

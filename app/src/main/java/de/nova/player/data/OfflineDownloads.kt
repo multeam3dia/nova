@@ -115,6 +115,7 @@ class OfflineDownloads(
                 val entry = row.toDomain()
                 if (!PublicStorage.exists(context, entry)) {
                     runCatching { dao.delete(row.key) }
+                    PublicStorage.pruneEmptyFolders(context, entry.relativePath)
                     removed = true
                     Diagnose.log("Download", "Datei fehlt und wurde entfernt: Art=${entry.kind.name}")
                 }

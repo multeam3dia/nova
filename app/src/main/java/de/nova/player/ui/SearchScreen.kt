@@ -52,6 +52,7 @@ import de.nova.player.core.Card
 import de.nova.player.core.Kind
 import de.nova.player.core.PersonHit
 import de.nova.player.core.SearchHits
+import de.nova.player.data.QuickInfoArea
 import kotlinx.coroutines.delay
 
 /**
@@ -145,7 +146,11 @@ fun SearchSection(
             if (voice.available) {
                 IconButton(
                     onClick = voice.toggle,
-                    modifier = if (isTv) Modifier.focusRing(CircleShape) else Modifier
+                    modifier = (if (isTv) Modifier.focusRing(CircleShape) else Modifier)
+                        .buttonHint(
+                            if (voice.listening) "Sprachsuche beenden" else "Sprachsuche",
+                            "Spricht den Suchbegriff ein, statt ihn zu tippen."
+                        )
                 ) {
                     Icon(
                         if (voice.listening) Icons.Default.Stop else Icons.Default.Mic,
@@ -167,7 +172,11 @@ fun SearchSection(
                     onClick = {
                         voice.cancel()
                         onSearch(query)
-                    }
+                    },
+                    modifier = Modifier.buttonHint(
+                        "Suchen",
+                        "Sucht nach dem eingegebenen Titel oder der Person."
+                    )
                 ) {
                     Icon(Icons.Default.Search, contentDescription = "Suchen")
                 }
@@ -254,7 +263,8 @@ fun SearchSection(
                                         },
                                         focusFirst = isTv,
                                         showKind = allCategories,
-                                        onItemFocus = { closeHistory() }
+                                        onItemFocus = { closeHistory() },
+                                        quickInfoArea = QuickInfoArea.SEARCH
                                     )
                                 }
                             }
@@ -404,7 +414,9 @@ private fun HistoryRow(
         item(key = "clear") {
             IconButton(
                 onClick = onClear,
-                modifier = Modifier.focusRing(CircleShape)
+                modifier = Modifier
+                    .focusRing(CircleShape)
+                    .buttonHint("Verlauf löschen", "Entfernt alle früheren Suchbegriffe.")
             ) {
                 Icon(
                     Icons.Default.Delete,

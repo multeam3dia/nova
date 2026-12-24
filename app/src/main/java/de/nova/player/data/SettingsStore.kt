@@ -61,6 +61,12 @@ data class Settings(
     val sectionOrder: List<String> = HomeOrder.sectionKeys,
     val newEpisodesCheck: String = CheckMode.BACKGROUND.name,
     val newEpisodesHours: Int = CheckInterval.DEFAULT_HOURS,
+    /** Wait in seconds before the quick info opens on a focused title. */
+    val quickInfoDelaySeconds: Int = QuickInfoLogic.DEFAULT_DELAY_SECONDS,
+    /** Areas where the quick info opens after the wait. */
+    val quickInfoAreas: Set<String> = QuickInfoLogic.defaultAreas,
+    /** Shows a short description for the focused button. */
+    val buttonHelp: Boolean = true,
     val tmdbToken: String = "",
     val mdbListKey: String = "",
     val mdbListAccessToken: String = "",
@@ -161,6 +167,9 @@ class SettingsStore(private val context: Context) {
     private val keySectionOrder = stringPreferencesKey("home_section_order")
     private val keyCheck = stringPreferencesKey("new_episodes_check")
     private val keyCheckHours = intPreferencesKey("new_episodes_hours")
+    private val keyQuickInfoDelay = intPreferencesKey("quick_info_delay_seconds")
+    private val keyQuickInfoAreas = stringPreferencesKey("quick_info_areas")
+    private val keyButtonHelp = booleanPreferencesKey("button_help")
     private val keyGenreUsage = stringPreferencesKey("genre_usage")
     private val keyTmdbToken = stringPreferencesKey("tmdb_token")
     private val keyMdbListKey = stringPreferencesKey("mdblist_key")
@@ -249,6 +258,9 @@ class SettingsStore(private val context: Context) {
             newEpisodesHours = CheckInterval.clamp(
                 prefs[keyCheckHours] ?: CheckInterval.DEFAULT_HOURS
             ),
+            quickInfoDelaySeconds = QuickInfoLogic.parseDelay(prefs[keyQuickInfoDelay]),
+            quickInfoAreas = QuickInfoLogic.parseAreas(prefs[keyQuickInfoAreas]),
+            buttonHelp = prefs[keyButtonHelp] ?: true,
             tmdbToken = prefs[keyTmdbToken].orEmpty(),
             mdbListKey = prefs[keyMdbListKey].orEmpty(),
             mdbListAccessToken = prefs[keyMdbListAccess].orEmpty(),
@@ -401,6 +413,20 @@ class SettingsStore(private val context: Context) {
             }
             backup.newEpisodesHours?.let {
                 prefs[keyCheckHours] = CheckInterval.clamp(it)
+                applied++
+            }
+            backup.quickInfoDelaySeconds?.let {
+                prefs[keyQuickInfoDelay] = QuickInfoLogic.parseDelay(it)
+                applied++
+            }
+            backup.quickInfoAreas?.let {
+                prefs[keyQuickInfoAreas] = QuickInfoLogic.encodeAreas(
+                    QuickInfoLogic.parseAreas(if (it.isBlank()) "" else it)
+                )
+                applied++
+            }
+            backup.buttonHelp?.let {
+                prefs[keyButtonHelp] = it
                 applied++
             }
             backup.skipServicesEnabled?.let {
@@ -583,6 +609,20 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setNewEpisodesHours(value: Int) {
         context.dataStore.edit { it[keyCheckHours] = CheckInterval.clamp(value) }
+    }
+
+    suspend fun setQuickInfoDelaySeconds(value: Int) {
+        context.dataStore.edit { it[keyQuickInfoDelay] = QuickInfoLogic.parseDelay(value) }
+    }
+
+    suspend fun setQuickInfoAreas(areas: Set<String>) {
+        context.dataStore.edit {
+            it[keyQuickInfoAreas] = QuickInfoLogic.encodeAreas(areas)
+        }
+    }
+
+    suspend fun setButtonHelp(value: Boolean) {
+        context.dataStore.edit { it[keyButtonHelp] = value }
     }
 
     suspend fun setTmdbToken(value: String) {

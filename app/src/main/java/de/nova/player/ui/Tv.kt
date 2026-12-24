@@ -49,6 +49,9 @@ import de.nova.player.data.isTelevision
 /** True on Android TV and Fire TV. */
 val LocalIsTv = staticCompositionLocalOf { false }
 
+/** The current settings, already collected once at the app root. */
+val LocalAppSettings = staticCompositionLocalOf { Settings() }
+
 @Composable
 fun ProvideTvFlag(content: @Composable () -> Unit) {
     val context = LocalContext.current
@@ -56,7 +59,20 @@ fun ProvideTvFlag(content: @Composable () -> Unit) {
     val settings by app.settings.flow.collectAsState(initial = Settings())
     val detected = remember(context) { context.isTelevision() }
     val tv = LayoutMode.usesTv(settings.layout, detected)
-    CompositionLocalProvider(LocalIsTv provides tv, content = content)
+    // Button descriptions use the same trigger time as the quick info.
+    val buttonHelp = remember { ButtonHelpState() }
+    LaunchedEffect(settings.buttonHelp) {
+        if (!settings.buttonHelp) buttonHelp.dismiss()
+    }
+    CompositionLocalProvider(
+        LocalIsTv provides tv,
+        LocalAppSettings provides settings,
+        LocalButtonHelp provides buttonHelp,
+        content = content
+    )
+    buttonHelp.hint?.let { hint ->
+        ButtonHintDialog(hint = hint, onDismiss = { buttonHelp.dismiss() })
+    }
 }
 
 /**

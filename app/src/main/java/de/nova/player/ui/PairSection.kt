@@ -3,6 +3,7 @@ package de.nova.player.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalButton
@@ -91,7 +92,9 @@ fun PairSection(store: SettingsStore, settings: Settings, library: LibraryStore)
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp)
     ) {
         if (isTv) {
             FilledTonalButton(
@@ -133,7 +136,12 @@ fun PairSection(store: SettingsStore, settings: Settings, library: LibraryStore)
                         }
                     }
                 },
-                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                modifier = Modifier
+                    .focusRing(RoundedCornerShape(24.dp))
+                    .buttonHint(
+                        "Vom Handy empfangen",
+                        "Zeigt einen Code an und wartet auf Favoritenliste, Fortschritt und Einstellungen vom Handy."
+                    )
             ) {
                 Text(if (busy) "Warte auf Handy …" else "Vom Handy empfangen", maxLines = 1, softWrap = false)
             }
@@ -173,7 +181,12 @@ fun PairSection(store: SettingsStore, settings: Settings, library: LibraryStore)
                         )
                     }
                 },
-                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                modifier = Modifier
+                    .focusRing(RoundedCornerShape(24.dp))
+                    .buttonHint(
+                        "Ans TV senden",
+                        "Sucht den TV im gleichen WLAN und sendet Favoritenliste, Fortschritt und Einstellungen."
+                    )
             ) {
                 Text(if (busy) "Suche TV …" else "Ans TV senden", maxLines = 1, softWrap = false)
             }
@@ -189,7 +202,9 @@ fun PairSection(store: SettingsStore, settings: Settings, library: LibraryStore)
                     busy = false
                     status = "Abgebrochen."
                 },
-                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                modifier = Modifier
+                    .focusRing(RoundedCornerShape(24.dp))
+                    .buttonHint("Abbrechen", "Beendet die Übertragung und schließt den Code.")
             ) {
                 Text("Abbrechen", maxLines = 1, softWrap = false)
             }

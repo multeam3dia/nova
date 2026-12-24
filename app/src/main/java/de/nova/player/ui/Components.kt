@@ -78,8 +78,8 @@ import de.nova.player.NovaApp
 import de.nova.player.core.Card
 import de.nova.player.core.Details
 import de.nova.player.core.Errors
+import de.nova.player.data.QuickInfoArea
 import de.nova.player.data.TitleInfoLogic
-import de.nova.player.source.Sources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -204,7 +204,9 @@ fun PosterGrid(
     /** Shows the kind (Film, Serie, Anime) on every cover. */
     showKind: Boolean = false,
     /** Called when a cover takes the focus. */
-    onItemFocus: (() -> Unit)? = null
+    onItemFocus: (() -> Unit)? = null,
+    /** Area this grid belongs to, for the quick info trigger setting. */
+    quickInfoArea: QuickInfoArea = QuickInfoArea.HOME
 ) {
     val isTv = LocalIsTv.current
     val textDensity = LocalDensity.current
@@ -249,128 +251,14 @@ fun PosterGrid(
 
     // The quick info over a title uses the same details and cache as the title
     // page. It opens after a wait on focus, on a long press and on the menu key.
-    val context = LocalContext.current
-    val app = context.applicationContext as? NovaApp
-    val infoScope = rememberCoroutineScope()
-    var focusedCard by remember { mutableStateOf<Card?>(null) }
-    var infoShownForFocus by remember { mutableStateOf(false) }
-    var infoCard by remember { mutableStateOf<Card?>(null) }
-    var infoState by remember { mutableStateOf<Load<Details>>(Load.Idle) }
-    var infoJob by remember { mutableStateOf<Job?>(null) }
-    var infoSeq by remember { mutableStateOf(0) }
-    var holdJob by remember { mutableStateOf<Job?>(null) }
-
-    fun closeInfo() {
-        infoSeq += 1
-        infoJob?.cancel()
-        infoJob = null
-        infoCard = null
-        infoState = Load.Idle
-    }
-
-    fun openInfo(card: Card) {
-        holdJob?.cancel()
-        holdJob = null
-        focusedCard = card
-        infoShownForFocus = true
-        val seq = ++infoSeq
-        infoJob?.cancel()
-        infoJob = null
-        infoCard = card
-        val cached = app?.cache?.details(card.url)
-        if (cached != null) {
-            infoState = Load.Ok(cached)
-            return
-        }
-        if (app == null) {
-            infoState = Load.Fail("Details sind nicht verfügbar.")
-            return
-        }
-        infoState = Load.Loading
-        infoJob = infoScope.launch {
-            try {
-                val fetched = Sources.byId(card.source).details(card.url)
-                val normalized = if (fetched.kind == card.kind) fetched
-                else fetched.copy(kind = card.kind)
-                app.cache.putDetails(card.url, normalized)
-                if (seq == infoSeq) infoState = Load.Ok(normalized)
-            } catch (c: CancellationException) {
-                throw c
-            } catch (t: Throwable) {
-                if (seq == infoSeq) infoState = Load.Fail(Errors.message(t))
-            }
-        }
-    }
-
-    fun cardFocus(card: Card, focused: Boolean) {
-        if (focused) {
-            if (focusedCard?.url != card.url) {
-                holdJob?.cancel()
-                holdJob = null
-                focusedCard = card
-                infoShownForFocus = false
-            }
-        } else if (infoCard == null && focusedCard?.url == card.url) {
-            // A dialog can take the window focus. That is no focus move.
-            holdJob?.cancel()
-            holdJob = null
-            focusedCard = null
-            infoShownForFocus = false
-        }
-    }
-
-    // A title that keeps the focus shows its info after a short wait. Once
-    // closed, it waits for the next focus change instead of opening again.
-    LaunchedEffect(focusedCard?.url, infoShownForFocus, infoCard == null) {
-        val card = focusedCard ?: return@LaunchedEffect
-        if (infoShownForFocus || infoCard != null) return@LaunchedEffect
-        if (items.none { it.url == card.url }) return@LaunchedEffect
-        delay(TitleInfoLogic.FOCUS_DELAY_MS)
-        if (infoCard == null && focusedCard?.url == card.url) openInfo(card)
-    }
+    val quickInfo = rememberQuickInfo(quickInfoArea)
 
     // The grid does the focus scroll itself. An own scroll loop ran against it
     // for 18 frames and made the covers wobble while moving the focus.
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .onPreviewKeyEvent { event ->
-                val native = event.nativeKeyEvent
-                val code = native.keyCode
-                val select = code == KeyEvent.KEYCODE_DPAD_CENTER ||
-                    code == KeyEvent.KEYCODE_ENTER ||
-                    code == KeyEvent.KEYCODE_NUMPAD_ENTER
-                if (code == KeyEvent.KEYCODE_MENU) {
-                    // The menu key of a remote opens the info right away.
-                    if (event.type == KeyEventType.KeyDown && native.repeatCount == 0) {
-                        focusedCard?.let { openInfo(it) }
-                    }
-                    true
-                } else if (select) {
-                    if (event.type == KeyEventType.KeyDown) {
-                        if (native.repeatCount == 0) {
-                            val card = focusedCard
-                            if (card != null) {
-                                holdJob?.cancel()
-                                holdJob = infoScope.launch {
-                                    delay(TitleInfoLogic.TV_HOLD_MS)
-                                    val current = focusedCard
-                                    if (current != null && current.url == card.url &&
-                                        infoCard == null
-                                    ) {
-                                        openInfo(current)
-                                    }
-                                }
-                            }
-                        }
-                        false
-                    } else {
-                        holdJob?.cancel()
-                        holdJob = null
-                        false
-                    }
-                } else false
-            }
+            .onPreviewKeyEvent { event -> quickInfo.onKeyEvent(event) }
     ) {
         // A card must fit the window together with its title. On a TV the grid
         // gets shorter when the "Weiterschauen" row is above it. The columns
@@ -416,8 +304,8 @@ fun PosterGrid(
                         focusRequester = if (focusFirst && index == 0) firstFocus
                         else cardRequester,
                         onFocus = onItemFocus,
-                        onFocusState = { focused -> cardFocus(card, focused) },
-                        onLongPress = { openInfo(card) },
+                        onFocusState = { focused -> quickInfo.cardFocus(card, focused) },
+                        onLongPress = { quickInfo.longPress(card) },
                         modifier = if (fitWidth != null) Modifier.widthIn(max = fitWidth) else Modifier
                     )
                 }
@@ -430,13 +318,7 @@ fun PosterGrid(
         }
     }
 
-    infoCard?.let { card ->
-        TitleInfoDialog(
-            card = card,
-            state = infoState,
-            onDismiss = { closeInfo() }
-        )
-    }
+    QuickInfoHost(quickInfo)
 }
 
 @Composable
@@ -498,7 +380,9 @@ fun ErrorBox(message: String, onRetry: (() -> Unit)? = null) {
                 }
                 TextButton(
                     onClick = onRetry,
-                    modifier = Modifier.focusRequester(retryFocus)
+                    modifier = Modifier
+                        .focusRequester(retryFocus)
+                        .buttonHint("Nochmal versuchen", "Lädt die Inhalte noch einmal.")
                 ) { Text("Nochmal versuchen") }
             }
         }
@@ -538,6 +422,7 @@ private fun ChoiceChip(
         },
         modifier = Modifier
             .focusRing(CircleShape)
+            .buttonHint(label, "Wählt „$label“ aus.")
             .then(modifier)
     )
 }
@@ -657,7 +542,13 @@ private fun ToggleChip(label: String, expanded: Boolean, onClick: () -> Unit) {
             )
         },
         colors = orangeChipColors(),
-        modifier = Modifier.focusRing(CircleShape)
+        modifier = Modifier
+            .focusRing(CircleShape)
+            .buttonHint(
+                label,
+                if (expanded) "Klappt die Liste wieder auf wenige Zeilen zusammen."
+                else "Klappt alle Einträge der Liste aus."
+            )
     )
 }
 
@@ -680,7 +571,9 @@ fun FilterToggleChip(active: Boolean, onClick: () -> Unit) {
             )
         },
         colors = orangeChipColors(),
-        modifier = Modifier.focusRing(CircleShape)
+        modifier = Modifier
+            .focusRing(CircleShape)
+            .buttonHint("Filter", "Öffnet oder schließt das Filterfeld für diese Liste.")
     )
 }
 
@@ -773,6 +666,7 @@ fun LoadMoreButton(text: String, onClick: () -> Unit) {
             .fillMaxWidth()
             .padding(8.dp)
             .focusRing(RoundedCornerShape(24.dp))
+            .buttonHint("Mehr laden", "Lädt weitere Titel für diese Liste.")
     ) {
         Text(text)
     }

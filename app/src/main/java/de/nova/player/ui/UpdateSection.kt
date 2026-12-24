@@ -272,6 +272,10 @@ fun UpdateSection(
                         .focusRequester(checkFocus)
                         .onFocusChanged { noteFocus(0, it.isFocused || it.hasFocus) }
                         .focusRing(RoundedCornerShape(24.dp))
+                        .buttonHint(
+                            "Nach Update suchen",
+                            "Prüft, ob eine neue Version der App verfügbar ist."
+                        )
                 ) {
                     Text(
                         text = if (state is UpdateUi.Checking) "Suche läuft…" else "Nach Update suchen",
@@ -288,6 +292,10 @@ fun UpdateSection(
                     .focusRequester(greyFocus)
                     .onFocusChanged { noteFocus(1, it.isFocused || it.hasFocus) }
                     .focusRing(RoundedCornerShape(24.dp))
+                    .buttonHint(
+                        grey.first,
+                        "Sucht, lädt oder installiert ein Update. Ist die App aktuell, passiert nichts."
+                    )
             ) {
                 Text(grey.first, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
@@ -297,6 +305,10 @@ fun UpdateSection(
                     modifier = Modifier
                         .widthIn(max = maxButton)
                         .focusRing(RoundedCornerShape(24.dp))
+                        .buttonHint(
+                            "Zu den Einstellungen",
+                            "Öffnet die Android-Einstellungen für die Installation von Apps."
+                        )
                 ) {
                     Text(
                         "Zu den Einstellungen",
@@ -638,6 +650,10 @@ fun UpdateDialog(
                                         .widthIn(max = maxButtonWidth)
                                         .focusRequester(primaryFocus)
                                         .focusRing(RoundedCornerShape(24.dp))
+                                        .buttonHint(
+                                            "Jetzt installieren",
+                                            "Lädt das Update herunter und startet die Installation."
+                                        )
                                 ) {
                                     Text(
                                         "Jetzt installieren",
@@ -651,6 +667,7 @@ fun UpdateDialog(
                                     modifier = Modifier
                                         .widthIn(max = maxButtonWidth)
                                         .focusRing(RoundedCornerShape(24.dp))
+                                        .buttonHint("Später", "Erinnert später an das Update.")
                                 ) {
                                     Text(
                                         "Später",
@@ -664,6 +681,10 @@ fun UpdateDialog(
                                     modifier = Modifier
                                         .widthIn(max = maxButtonWidth)
                                         .focusRing(RoundedCornerShape(24.dp))
+                                        .buttonHint(
+                                            "Überspringen",
+                                            "Überspringt diese Version. Sie wird nicht wieder angeboten."
+                                        )
                                 ) {
                                     Text(
                                         "Überspringen",
@@ -680,6 +701,10 @@ fun UpdateDialog(
                                         .widthIn(max = maxButtonWidth)
                                         .focusRequester(primaryFocus)
                                         .focusRing(RoundedCornerShape(24.dp))
+                                        .buttonHint(
+                                            "Installieren",
+                                            "Startet die Installation der heruntergeladenen Datei."
+                                        )
                                 ) {
                                     Text(
                                         "Installieren",
@@ -693,6 +718,7 @@ fun UpdateDialog(
                                     modifier = Modifier
                                         .widthIn(max = maxButtonWidth)
                                         .focusRing(RoundedCornerShape(24.dp))
+                                        .buttonHint("Später", "Erinnert später an das Update.")
                                 ) {
                                     Text(
                                         "Später",
@@ -706,6 +732,10 @@ fun UpdateDialog(
                                     modifier = Modifier
                                         .widthIn(max = maxButtonWidth)
                                         .focusRing(RoundedCornerShape(24.dp))
+                                        .buttonHint(
+                                            "Überspringen",
+                                            "Überspringt diese Version. Sie wird nicht wieder angeboten."
+                                        )
                                 ) {
                                     Text(
                                         "Überspringen",
@@ -722,6 +752,7 @@ fun UpdateDialog(
                                     modifier = Modifier
                                         .widthIn(max = maxButtonWidth)
                                         .focusRing(RoundedCornerShape(24.dp))
+                                        .buttonHint("Bitte warten", "Das Update wird noch heruntergeladen.")
                                 ) {
                                     Text(
                                         "Bitte warten …",
@@ -738,6 +769,10 @@ fun UpdateDialog(
                                         .widthIn(max = maxButtonWidth)
                                         .focusRequester(primaryFocus)
                                         .focusRing(RoundedCornerShape(24.dp))
+                                        .buttonHint(
+                                            "Installieren",
+                                            "Startet die Installation der heruntergeladenen Datei."
+                                        )
                                 ) {
                                     Text(
                                         "Installieren",
@@ -751,6 +786,10 @@ fun UpdateDialog(
                                     modifier = Modifier
                                         .widthIn(max = maxButtonWidth)
                                         .focusRing(RoundedCornerShape(24.dp))
+                                        .buttonHint(
+                                            "Zu den Einstellungen",
+                                            "Öffnet die Android-Einstellungen, damit Nova Updates installieren darf."
+                                        )
                                 ) {
                                     Text(
                                         "Zu den Einstellungen",
@@ -764,6 +803,7 @@ fun UpdateDialog(
                                     modifier = Modifier
                                         .widthIn(max = maxButtonWidth)
                                         .focusRing(RoundedCornerShape(24.dp))
+                                        .buttonHint("Später", "Erinnert später an das Update.")
                                 ) {
                                     Text(
                                         "Später",

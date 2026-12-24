@@ -230,6 +230,10 @@ private fun TrackingSettingsOn(
         modifier = Modifier
             .padding(horizontal = 14.dp, vertical = 6.dp)
             .focusRing(RoundedCornerShape(24.dp))
+            .buttonHint(
+                "Jetzt abgleichen",
+                "Gleicht Favoritenliste und Fortschritt sofort mit den verbundenen Diensten ab."
+            )
     ) { Text("Jetzt abgleichen", maxLines = 1, softWrap = false) }
     if (syncing) TrackingHint("Abgleich läuft …")
     syncNote?.let { TrackingHint(it) }
@@ -324,6 +328,10 @@ private fun MdbListAccountCard(
             modifier = Modifier
                 .padding(horizontal = 14.dp, vertical = 4.dp)
                 .focusRing(RoundedCornerShape(24.dp))
+                .buttonHint(
+                    "MDBList-OAuth übernehmen",
+                    "Nutzt die bestehende MDBList-Anmeldung der Metadaten auch für das Tracking."
+                )
         ) { Text("Eigenes MDBList-OAuth für Tracking übernehmen") }
         copyNote?.let { TrackingHint(it) }
     }
@@ -374,6 +382,10 @@ private fun MdbListAccountCard(
         modifier = Modifier
             .padding(horizontal = 14.dp, vertical = 4.dp)
             .focusRing(RoundedCornerShape(24.dp))
+            .buttonHint(
+                "Schlüssel speichern",
+                "Speichert deinen eigenen MDBList-Schlüssel für das Tracking."
+            )
     ) { Text("Schlüssel speichern", maxLines = 1, softWrap = false) }
 }
 
@@ -412,6 +424,10 @@ private fun MalAccountCard(
             modifier = Modifier
                 .padding(horizontal = 14.dp, vertical = 4.dp)
                 .focusRing(RoundedCornerShape(24.dp))
+                .buttonHint(
+                    "Mit MAL verbinden",
+                    "Startet die Anmeldung bei MAL und zeigt den Link dazu an."
+                )
         ) { Text("Mit MAL verbinden", maxLines = 1, softWrap = false) }
     }
     authUrl?.let { url ->
@@ -450,6 +466,10 @@ private fun MalAccountCard(
             modifier = Modifier
                 .padding(horizontal = 14.dp, vertical = 4.dp)
                 .focusRing(RoundedCornerShape(24.dp))
+                .buttonHint(
+                    "Abschließen",
+                    "Übernimmt die eingefügte MAL-URL oder den Code und beendet die Anmeldung."
+                )
         ) { Text("Abschließen", maxLines = 1, softWrap = false) }
     }
     if (connected) {
@@ -575,6 +595,10 @@ private fun DeviceCodeConnect(
             modifier = Modifier
                 .padding(horizontal = 14.dp, vertical = 4.dp)
                 .focusRing(RoundedCornerShape(24.dp))
+                .buttonHint(
+                    "Mit $label verbinden",
+                    "Startet die Anmeldung bei $label und öffnet die Seite mit dem Code."
+                )
         ) { Text("Mit $label verbinden", maxLines = 1, softWrap = false) }
     }
     if (!connected) {
@@ -597,6 +621,7 @@ private fun DeviceCodeConnect(
                 modifier = Modifier
                     .padding(horizontal = 14.dp, vertical = 4.dp)
                     .focusRing(RoundedCornerShape(24.dp))
+                    .buttonHint("Abbrechen", "Beendet die laufende Anmeldung.")
             ) { Text("Abbrechen", maxLines = 1, softWrap = false) }
         }
     }
@@ -610,6 +635,7 @@ private fun DeviceCodeConnect(
             modifier = Modifier
                 .padding(horizontal = 14.dp, vertical = 4.dp)
                 .focusRing(RoundedCornerShape(24.dp))
+                .buttonHint("Abmelden", "Entfernt die Anmeldung von diesem Gerät.")
         ) { Text("Abmelden", maxLines = 1, softWrap = false) }
     }
 }
@@ -664,11 +690,15 @@ private fun ConflictRow(conflict: TrackingConflict, onResolve: (Boolean) -> Unit
         ) {
             FilledTonalButton(
                 onClick = { onResolve(true) },
-                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                modifier = Modifier
+                    .focusRing(RoundedCornerShape(24.dp))
+                    .buttonHint("Lokal", "Behält den Stand auf diesem Gerät und überschreibt den Dienst.")
             ) { Text("Lokal", maxLines = 1, softWrap = false) }
             FilledTonalButton(
                 onClick = { onResolve(false) },
-                modifier = Modifier.focusRing(RoundedCornerShape(24.dp))
+                modifier = Modifier
+                    .focusRing(RoundedCornerShape(24.dp))
+                    .buttonHint("Remote", "Übernimmt den Stand des Dienstes auf dieses Gerät.")
             ) { Text("Remote", maxLines = 1, softWrap = false) }
         }
     }

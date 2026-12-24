@@ -28,6 +28,7 @@ import de.nova.player.core.Errors
 import de.nova.player.core.Kind
 import de.nova.player.core.SourceId
 import de.nova.player.data.Diagnose
+import de.nova.player.data.QuickInfoArea
 import de.nova.player.data.TitleDiagnose
 import de.nova.player.source.Sources
 import kotlinx.coroutines.CancellationException
@@ -75,7 +76,10 @@ fun PersonScreen(
                 .padding(start = 4.dp, top = 4.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.buttonHint("Zurück", "Geht zur vorherigen Ansicht zurück.")
+            ) {
                 Icon(Icons.Default.ArrowBack, contentDescription = "Zurück")
             }
             Column(
@@ -116,7 +120,8 @@ fun PersonScreen(
                     PosterGrid(
                         cards = s.value,
                         onOpen = onOpen,
-                        focusFirst = LocalIsTv.current
+                        focusFirst = LocalIsTv.current,
+                        quickInfoArea = QuickInfoArea.PERSON
                     )
                 }
             }

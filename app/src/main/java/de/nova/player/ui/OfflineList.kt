@@ -273,6 +273,15 @@ private fun DownloadTaskRow(
                     .focusRing(CircleShape)
                     .focusRequester(toggleFocus)
                     .focusProperties { right = cancelFocus }
+                    .buttonHint(
+                        if (task.state is DownloadState.Paused) "Download fortsetzen"
+                        else "Download pausieren",
+                        if (task.state is DownloadState.Paused) {
+                            "Setzt den Download an der gespeicherten Stelle fort."
+                        } else {
+                            "Hält den Download an. Die bisherigen Daten bleiben gespeichert."
+                        }
+                    )
             ) {
                 Icon(
                     if (task.state is DownloadState.Paused) Icons.Default.PlayArrow
@@ -298,6 +307,11 @@ private fun DownloadTaskRow(
                     } else {
                         Modifier
                     }
+                )
+                .buttonHint(
+                    if (task.state is DownloadState.Failed) "Fehler entfernen" else "Download abbrechen",
+                    if (task.state is DownloadState.Failed) "Entfernt den fehlgeschlagenen Download aus der Liste."
+                    else "Bricht den Download ab und entfernt unfertige Daten."
                 )
         ) {
             Icon(
@@ -354,6 +368,10 @@ private fun OfflineTitleHeader(
             modifier = Modifier
                 .focusRing(CircleShape)
                 .focusRequester(deleteFocus)
+                .buttonHint(
+                    "Alle Offline-Dateien löschen",
+                    "Löscht alle gespeicherten Folgen dieses Titels und leere Ordner."
+                )
         ) {
             Icon(
                 Icons.Default.Delete,
@@ -425,6 +443,10 @@ private fun OfflineItemRow(
                 .focusRing(CircleShape)
                 .focusRequester(binFocus)
                 .focusProperties { left = rowFocus }
+                .buttonHint(
+                    "Offline-Datei löschen",
+                    "Löscht die gespeicherte Datei und leere Ordner."
+                )
         ) {
             Icon(
                 Icons.Default.Delete,

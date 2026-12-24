@@ -183,7 +183,9 @@ fun NovaRoot() {
                                 onClick = { nav.goTo(item.route) },
                                 icon = { Icon(item.icon, contentDescription = item.label) },
                                 label = { Text(item.label) },
-                                modifier = Modifier.focusRing()
+                                modifier = Modifier
+                                    .focusRing()
+                                    .buttonHint(item.label, destinationHint(item))
                             )
                         }
                     }
@@ -410,8 +412,16 @@ private fun RowScope.BottomItem(nav: NavHostController, item: Destination, selec
         selected = selected,
         onClick = { nav.goTo(item.route) },
         icon = { Icon(item.icon, contentDescription = item.label) },
-        label = { Text(item.label) }
+        label = { Text(item.label) },
+        modifier = Modifier.buttonHint(item.label, destinationHint(item))
     )
+}
+
+private fun destinationHint(item: Destination): String = when (item.route) {
+    HOME -> "Öffnet die Startseite mit Filmen, Serien und Anime."
+    LIBRARY -> "Öffnet Weiterschauen, Favoritenliste, Neue Folgen und Downloads."
+    SETTINGS -> "Öffnet die Einstellungen der App."
+    else -> item.label
 }
 
 private fun playerRoute(details: Details, episode: Episode): String = playerRoute(
