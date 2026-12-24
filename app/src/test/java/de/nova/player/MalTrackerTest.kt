@@ -111,6 +111,24 @@ class MalTrackerTest {
         )
     }
 
+    @Test fun watchedAnswerWithFewerEpisodesIsNotSuccess() = runBlocking {
+        var answer = """{"status":"watching","num_episodes_watched":3}"""
+        Net.apiSendTransport = { _, _, _, _ -> answer }
+        val ref = RemoteRef(TrackKind.ANIME, TrackingIds(mal = 16498), "mal:16498", "Anime", 2013)
+        val missed = tracker.push(
+            auth,
+            listOf(PushCommand.Watched(ref, MediaKey(null, 5), 10L, count = 5))
+        ).single()
+        assertEquals(PushStatus.INVALID, missed.status)
+
+        answer = """{"status":"watching","num_episodes_watched":5}"""
+        val ok = tracker.push(
+            auth,
+            listOf(PushCommand.Watched(ref, MediaKey(null, 5), 10L, count = 5))
+        ).single()
+        assertEquals(PushStatus.OK, ok.status)
+    }
+
     @Test fun rateLimitAnd401MapToOutcomes() = runBlocking {
         Net.apiSendTransport = { _, _, _, _ ->
             throw HttpError(401, "https://api.myanimelist.net/v2/anime/1/my_list_status")

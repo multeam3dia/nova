@@ -88,6 +88,26 @@ class SimklTrackerTest {
         assertFalse(body.contains("\"seasons\""))
     }
 
+    @Test fun historyNotFoundAnswerIsNotASuccessAndSendsTitleFallback() = runBlocking {
+        var body = ""
+        Net.jsonTransport = { _, _, json ->
+            body = json
+            """{"added":{"movies":0,"shows":0,"episodes":0},"not_found":{"movies":[],"shows":[{"ids":{"tvdb":22}}],"episodes":[]}}"""
+        }
+        val ref = RemoteRef(TrackKind.SHOW, TrackingIds(tvdb = 22), "title", "Serie", 2020)
+        val missed = tracker.push(auth, listOf(PushCommand.Watched(ref, MediaKey(1, 1), 10L))).single()
+        assertEquals(PushStatus.NOT_FOUND, missed.status)
+        assertTrue(body.contains("\"title\":\"Serie\""))
+        assertTrue(body.contains("\"year\":2020"))
+        assertTrue(body.contains("\"seasons\":[{\"number\":1"))
+
+        Net.jsonTransport = { _, _, _ ->
+            """{"added":{"movies":0,"shows":1,"episodes":1},"not_found":{"movies":[],"shows":[],"episodes":[]}}"""
+        }
+        val ok = tracker.push(auth, listOf(PushCommand.Watched(ref, MediaKey(1, 1), 10L))).single()
+        assertEquals(PushStatus.OK, ok.status)
+    }
+
     @Test fun showScrobbleHasSeasonAndAnimeScrobbleHasNativeEpisode() = runBlocking {
         val bodies = mutableListOf<String>()
         Net.jsonTransport = { _, _, json ->

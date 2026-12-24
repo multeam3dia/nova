@@ -118,6 +118,19 @@ class MdbListTrackerTest {
         assertTrue(scrobble.contains("\"season\":{\"number\":1,\"episode\":{\"number\":3}}"))
     }
 
+    @Test fun watchedNotFoundAnswerIsNotSuccess() = runBlocking {
+        var answer = """{"updated":{"movies":0,"shows":0,"episodes":0},"not_found":{"shows":[{"ids":{"tvdb":22}}]}}"""
+        Net.jsonTransport = { _, _, _ -> answer }
+        val ref = RemoteRef(TrackKind.SHOW, TrackingIds(tvdb = 22), "title", "Serie", 2020)
+        val tracker = MdbListTracker("1.0")
+        val missed = tracker.push(auth, listOf(PushCommand.Watched(ref, MediaKey(1, 1), 10L))).single()
+        assertEquals(PushStatus.NOT_FOUND, missed.status)
+
+        answer = """{"updated":{"movies":0,"shows":1,"episodes":1},"not_found":{}}"""
+        val ok = tracker.push(auth, listOf(PushCommand.Watched(ref, MediaKey(1, 1), 10L))).single()
+        assertEquals(PushStatus.OK, ok.status)
+    }
+
     @Test fun duplicate409IsSuccessAnd429KeepsRetryAfter() = runBlocking {
         var code = 409
         Net.jsonTransport = { _, _, _ ->

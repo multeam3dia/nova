@@ -1416,6 +1416,7 @@ class TrackingManager(
         }
         val key = computed?.key
             ?: manualKey(title.kind, season, number, binding)
+            ?: animeFallbackKey(title, service, season, number, binding)
             ?: return computed?.takeIf { it.ref.bucket == binding.bucket }
         val kind = item?.kind ?: binding.remoteKind ?: computed?.ref?.kind
         val ids = item?.ids ?: binding.remoteIds ?: computed?.ref?.ids
@@ -1448,6 +1449,34 @@ class TrackingManager(
                 MediaKey(null, 1)
             } else MediaKey.MOVIE
         else -> null
+    }
+
+    /**
+     * Maps an anime episode when the MAL episode mapping is missing but the
+     * binding already names the remote anime. Uses the absolute episode number
+     * derived from the source seasons, like the import when opening a title.
+     */
+    private suspend fun animeFallbackKey(
+        title: TrackingTitle,
+        service: TrackingService,
+        season: Int,
+        number: Int,
+        binding: TrackingBinding
+    ): MediaKey? {
+        if (title.kind != Kind.ANIME || season <= 0 || number <= 0) return null
+        val animeBinding = binding.remoteKind == TrackKind.ANIME ||
+            binding.bucket.startsWith("mal:") || binding.bucket.startsWith("simkl:")
+        if (!animeBinding) return null
+        when (service) {
+            // Simkl anime episodes are flat absolute numbers for the bound item.
+            TrackingService.SIMKL -> Unit
+            // For MAL only when no MAL entry is known; with one, a later season
+            // can be a separate MAL entry and the absolute number would be wrong.
+            TrackingService.MAL -> if (title.malId != null) return null
+            TrackingService.MDBLIST -> return null
+        }
+        val absolute = resolver.absoluteEpisode(title, season, number) ?: return null
+        return MediaKey(null, absolute)
     }
 
     private fun TrackingState.forCapabilities(caps: TrackerCapabilities): TrackingState =

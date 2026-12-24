@@ -356,6 +356,50 @@ class TrackingManagerTest {
         assertEquals(1, source.pushed.filterIsInstance<PushCommand.Watched>().size)
     }
 
+    @Test fun animeWatchIsPushedWithBoundSimklWhenMalMappingIsMissing() = runBlocking {
+        val url = "/anime/show/staffel-1/episode-3"
+        val titleKey = titleUrl(url)
+        val lookup = object : Lookup() {
+            override suspend fun malEpisode(
+                titleUrl: String,
+                source: SourceId,
+                malId: Int,
+                season: Int,
+                number: Int
+            ): MappedMalEpisode? = null
+        }
+        val item = RemoteItem(
+            remoteId = "simkl:anime:439744", kind = TrackKind.ANIME,
+            ids = TrackingIds(mal = 16498, simkl = 439744), title = "Show",
+            bucket = "mal:16498"
+        )
+        val source = Provider(TrackingService.SIMKL).apply {
+            snapshot = RemoteSnapshot(TrackingService.SIMKL, listOf(item), 1L)
+        }
+        val store = MemoryStore()
+        store.putBinding(
+            TrackingBinding(
+                profile = "p", titleKey = titleKey, service = TrackingService.SIMKL,
+                bucket = "mal:16498", remoteId = "simkl:anime:439744", manual = false,
+                numbering = "ABSOLUTE", title = "Show", updatedAt = 1L,
+                kind = Kind.ANIME, source = SourceId.ANIWORLD,
+                remoteKind = TrackKind.ANIME, remoteIds = TrackingIds(mal = 16498, simkl = 439744)
+            )
+        )
+        val library = ProgressPort(listOf(entry(key = url, season = 1, number = 3, finished = true, kind = Kind.ANIME, url = url)))
+        val config = TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL)
+        val intent = TrackingIntent.Watch(
+            titleKey, Kind.ANIME, "Show", SourceId.ANIWORLD, 1, 3, url, "w1", 100L
+        )
+        assertTrue(store.enqueue("p", singlePlan(TrackingService.SIMKL), intent))
+        manager(config, store, listOf(source), library, lookup).sync("p")
+        val watched = source.pushed.filterIsInstance<PushCommand.Watched>().singleOrNull()
+        assertNotNull(watched)
+        assertEquals(MediaKey(null, 3), watched!!.key)
+        assertEquals("mal:16498", watched.ref.bucket)
+        assertEquals(OutboxState.SENT, store.outbox.single().state)
+    }
+
     @Test fun twoAnimeBucketsStaySeparate() = runBlocking {
         val source = Provider(TrackingService.SIMKL).apply {
             snapshot = RemoteSnapshot(

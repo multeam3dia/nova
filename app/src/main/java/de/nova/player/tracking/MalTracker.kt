@@ -261,7 +261,12 @@ class MalTracker(
         url = listUrl(malId),
         headers = headers,
         form = mapOf("num_watched_episodes" to count.toString()),
-        onSuccess = { raw -> responseCount(raw) }
+        onSuccess = { raw ->
+            val applied = responseCount(raw)
+            if (applied != null && applied < count) {
+                PushOutcome(PushStatus.INVALID, message = "MAL hat nur $applied Folgen übernommen")
+            } else null
+        }
     )
 
     private suspend fun send(
@@ -269,12 +274,11 @@ class MalTracker(
         url: String,
         headers: Map<String, String>,
         form: Map<String, String>?,
-        onSuccess: (String) -> Unit = {}
+        onSuccess: (String) -> PushOutcome? = { null }
     ): PushOutcome = try {
         throttle()
         val raw = Net.apiSend(method, url, headers, form)
-        onSuccess(raw)
-        PushOutcome(PushStatus.OK)
+        onSuccess(raw) ?: PushOutcome(PushStatus.OK)
     } catch (e: CancellationException) {
         throw e
     } catch (e: HttpError) {
@@ -353,12 +357,8 @@ class MalTracker(
 
     private fun listUrl(malId: Int): String = "$base/anime/$malId/my_list_status"
 
-    private fun responseCount(raw: String): Unit {
-        runCatching {
-            val obj = parseObject(raw) ?: return
-            obj.int("num_episodes_watched")
-        }
-    }
+    private fun responseCount(raw: String): Int? =
+        parseObject(raw)?.int("num_episodes_watched")
 
     private fun mapStatus(raw: String?): WatchStatus = when (raw?.trim()?.lowercase()) {
         "watching" -> WatchStatus.WATCHING

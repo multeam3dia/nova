@@ -971,6 +971,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.94 (24.12.2026)
+
+- Tracking: Beim Senden an Simkl und MDBList wird jetzt die Antwort geprüft. Meldet der Dienst einen Eintrag unter `not_found`, gilt er nicht mehr als übertragen: Die Zeile bleibt offen, steht nicht mehr auf „Gesendet“ und der Fehler erscheint im Abgleichbericht. Bei Simkl gehen für Filme, Serien und Anime zusätzlich `title` und `year` mit, damit der Dienst auch ohne passende ID zuordnen kann.
+- Tracking: MAL prüft nach dem Senden die zurückgemeldete Folgenzahl. Hat MAL weniger Folgen übernommen als gesendet, gilt der Eintrag nicht als übertragen.
+- Tracking: Anime-Folgen ohne MAL-Episodenzuordnung bleiben nicht mehr dauerhaft auf „Zuordnung fehlt“. Bei Simkl sendet Nova die absolute Folgennummer, wie beim Import auf der Titelseite. Bei MAL geht das nur, wenn die Metadaten keine MAL-ID haben, weil spätere Staffeln sonst ein eigener MAL-Eintrag sein können.
+- Hinweis: Echte Konto- und Gerätetests für Simkl, MDBList und MAL stehen weiterhin aus.
+
 ## Stand 0.9.93 (23.12.2026)
 
 - Schnellinfo: Unter „Allgemein → Schnellinfo“ ist die Wartezeit wählbar (2, 4, 6 oder 8 Sekunden). Langer Druck und die Menü-Taste öffnen sie weiter sofort. Außerdem lässt sich je Bereich einstellen, wo sie nach der Wartezeit erscheint: Startseite, Suche, Personen, Meine Liste und Weiterschauen-Kacheln.

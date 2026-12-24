@@ -381,8 +381,8 @@ class MdbListTracker(
         allow409Ok: Boolean = true
     ): PushOutcome {
         return try {
-            Net.apiPostJson(withAuth(url, auth), body.toString(), headers(auth))
-            PushOutcome(PushStatus.OK)
+            val raw = Net.apiPostJson(withAuth(url, auth), body.toString(), headers(auth))
+            responseOutcome(raw)
         } catch (e: HttpError) {
             outcomeForHttp(e, commands, allow409Ok)
         } catch (e: CancellationException) {
@@ -392,6 +392,32 @@ class MdbListTracker(
         } catch (_: Exception) {
             PushOutcome(PushStatus.RETRY, message = "Anfrage fehlgeschlagen")
         }
+    }
+
+    /**
+     * MDBList answers 200 even when an entry was not matched and echoes it in
+     * "not_found". Such an answer is no success.
+     */
+    private fun responseOutcome(raw: String): PushOutcome {
+        val root = runCatching { Net.json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+            ?: return PushOutcome(PushStatus.OK)
+        val notFound = root["not_found"] as? JsonObject
+        val rejected = notFound?.values?.any { value ->
+            when (value) {
+                is JsonArray -> value.isNotEmpty()
+                is JsonObject -> value.isNotEmpty()
+                is JsonPrimitive -> (value.contentOrNull?.toIntOrNull() ?: 0) > 0
+                else -> false
+            }
+        } == true
+        if (rejected) {
+            return PushOutcome(PushStatus.NOT_FOUND, message = "MDBList hat den Eintrag nicht gefunden")
+        }
+        val errors = root["errors"] as? JsonArray
+        if (errors != null && errors.isNotEmpty()) {
+            return PushOutcome(PushStatus.INVALID, message = "MDBList hat den Eintrag abgelehnt")
+        }
+        return PushOutcome(PushStatus.OK)
     }
 
     private fun outcomeForHttp(

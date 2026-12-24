@@ -404,6 +404,42 @@ class SimklTracker(
         }
     }
 
+    /**
+     * Simkl answers 200/201 even when nothing was stored and lists the entries
+     * it could not resolve under "not_found". Such an answer is no success.
+     */
+    private suspend fun postHistory(path: String, body: JsonObject, token: String): PushOutcome {
+        return try {
+            val raw = Net.apiPostJson(apiUrl("$base$path"), body.toString(), headers(token))
+            historyOutcome(raw)
+        } catch (e: HttpError) {
+            outcomeForHttp(e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            PushOutcome(PushStatus.RETRY, message = "Netzwerkfehler")
+        } catch (_: Exception) {
+            PushOutcome(PushStatus.RETRY, message = "Anfrage fehlgeschlagen")
+        }
+    }
+
+    private fun historyOutcome(raw: String): PushOutcome {
+        val root = runCatching { Net.json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+            ?: return PushOutcome(PushStatus.OK)
+        val notFound = root["not_found"] as? JsonObject ?: return PushOutcome(PushStatus.OK)
+        val missing = notFound.values.any { value ->
+            when (value) {
+                is JsonArray -> value.isNotEmpty()
+                is JsonObject -> value.isNotEmpty()
+                is JsonPrimitive -> (value.contentOrNull?.toIntOrNull() ?: 0) > 0
+                else -> false
+            }
+        }
+        return if (missing) {
+            PushOutcome(PushStatus.NOT_FOUND, message = "Simkl hat den Eintrag nicht gefunden")
+        } else PushOutcome(PushStatus.OK)
+    }
+
     private fun outcomeForHttp(e: HttpError): PushOutcome {
         val status = when {
             e.code == 401 -> PushStatus.AUTH
@@ -437,7 +473,7 @@ class SimklTracker(
         }
         val body = historyBody(ref, group, validFlags, remove)
         val path = if (remove) "/sync/history/remove" else "/sync/history"
-        val requestOutcome = postJson(path, body, token)
+        val requestOutcome = postHistory(path, body, token)
         return group.indices.map { i ->
             if (validFlags[i]) requestOutcome else invalid("Ungültige Zuordnung")
         }
@@ -458,7 +494,11 @@ class SimklTracker(
                     putJsonArray("movies") {
                         addJsonObject {
                             put("ids", ids)
-                            if (!remove) put("watched_at", iso(watchedAt))
+                            if (!remove) {
+                                ref.title.takeIf { it.isNotBlank() }?.let { put("title", it) }
+                                ref.year?.let { put("year", it) }
+                                put("watched_at", iso(watchedAt))
+                            }
                         }
                     }
                 }
@@ -475,6 +515,8 @@ class SimklTracker(
                     putJsonArray("shows") {
                         addJsonObject {
                             put("ids", ids)
+                            ref.title.takeIf { it.isNotBlank() }?.let { put("title", it) }
+                            ref.year?.let { put("year", it) }
                             putJsonArray("seasons") {
                                 seasons.forEach { (season, episodes) ->
                                     addJsonObject {
@@ -500,6 +542,8 @@ class SimklTracker(
                     putJsonArray("anime") {
                         addJsonObject {
                             put("ids", animeIds(ref.ids))
+                            ref.title.takeIf { it.isNotBlank() }?.let { put("title", it) }
+                            ref.year?.let { put("year", it) }
                             putJsonArray("episodes") {
                                 episodes.sorted().forEach { episode ->
                                     addJsonObject { put("number", episode) }
