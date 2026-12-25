@@ -1,4 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Nova</string>
+
+    <!-- Player controls. -->
+    <string name="player_lock_controls">Steuerung sperren</string>
+    <string name="player_aspect_ratio">Seitenverhältnis</string>
+    <string name="player_skip">Überspringen</string>
+    <string name="player_next_episode">Nächste Folge</string>
+    <string name="player_previous">Vorherige Folge</string>
+    <string name="player_play_pause">Abspielen oder pausieren</string>
+    <string name="player_vr">VR-Modus</string>
+    <string name="player_shuffle">Zufallswiedergabe umschalten</string>
+    <string name="player_repeat">Wiederholung umschalten</string>
+    <string name="player_subtitles">Untertitel umschalten</string>
+    <string name="player_settings">Einstellungen</string>
+    <string name="player_fullscreen">Vollbild umschalten</string>
+    <string name="player_more_show">Weitere Einstellungen anzeigen</string>
+    <string name="player_more_hide">Weitere Einstellungen ausblenden</string>
 </resources>

@@ -208,7 +208,15 @@ class AnimeSkipProvider(
                         asciiName(show.str("originalName").orEmpty()) == normalized
                 }
                 ?.let(::parseShow)
-            synchronized(cache) { cache[normalized] = CachedShow(now, match) }
+            synchronized(cache) {
+                if (cache.size >= MAX_CACHED_SHOWS && normalized !in cache) {
+                    cache.entries.removeAll { now - it.value.at >= SHOW_CACHE_MS }
+                    if (cache.size >= MAX_CACHED_SHOWS) {
+                        cache.entries.minByOrNull { it.value.at }?.let { cache.remove(it.key) }
+                    }
+                }
+                cache[normalized] = CachedShow(now, match)
+            }
             match
         } ?: return emptyList()
 
@@ -266,6 +274,7 @@ class AnimeSkipProvider(
 
     companion object {
         private const val SHOW_CACHE_MS = 60L * 60 * 1000
+        private const val MAX_CACHED_SHOWS = 96
     }
 }
 

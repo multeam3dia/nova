@@ -34,7 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -104,97 +103,95 @@ fun Modifier.buttonHint(title: String, description: String): Modifier {
     val currentTimeEnabled = rememberUpdatedState(
         ButtonHelpLogic.timeEnabled(settings.buttonHelpAreas, area)
     )
-    return composed {
-        val title = currentTitle.value
-        val description = currentDescription.value
-        val area = currentArea.value
-        val waitMs = currentWaitMs.value
-        val scope = rememberCoroutineScope()
-        val focusJob = remember { mutableStateOf<Job?>(null) }
-        val holdJob = remember { mutableStateOf<Job?>(null) }
-        val shown = remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    // The jobs and the shown flag stay per call site, without a subcomposition
+    // for every button.
+    val focusJob = remember { mutableStateOf<Job?>(null) }
+    val holdJob = remember { mutableStateOf<Job?>(null) }
+    val shown = remember { mutableStateOf(false) }
 
-        fun cancelTimers() {
-            focusJob.value?.cancel()
-            focusJob.value = null
-            holdJob.value?.cancel()
-            holdJob.value = null
-        }
+    fun cancelTimers() {
+        focusJob.value?.cancel()
+        focusJob.value = null
+        holdJob.value?.cancel()
+        holdJob.value = null
+    }
 
-        fun showHint() {
-            shown.value = true
-            help.show(title, description, area)
-        }
+    fun showHint() {
+        shown.value = true
+        help.show(currentTitle.value, currentDescription.value, currentArea.value)
+    }
 
-        this
-            .onFocusChanged { state ->
-                if (state.isFocused) {
-                    if (currentTimeEnabled.value && !shown.value && help.hint == null) {
-                        cancelTimers()
-                        focusJob.value = scope.launch {
-                            delay(waitMs)
-                            showHint()
-                        }
-                    }
-                } else {
+    return this
+        .onFocusChanged { state ->
+            if (state.isFocused) {
+                if (currentTimeEnabled.value && !shown.value && help.hint == null) {
                     cancelTimers()
-                    if (help.hint == null) shown.value = false
-                }
-            }
-            .onPreviewKeyEvent { event ->
-                val native = event.nativeKeyEvent
-                val code = native.keyCode
-                val select = code == KeyEvent.KEYCODE_DPAD_CENTER ||
-                    code == KeyEvent.KEYCODE_ENTER ||
-                    code == KeyEvent.KEYCODE_NUMPAD_ENTER
-                when {
-                    code == KeyEvent.KEYCODE_MENU -> {
-                        if (event.type == KeyEventType.KeyDown && native.repeatCount == 0) {
-                            showHint()
-                        }
-                        true
-                    }
-                    select && event.type == KeyEventType.KeyDown -> {
-                        if (native.repeatCount == 0) {
-                            holdJob.value?.cancel()
-                            holdJob.value = scope.launch {
-                                delay(TitleInfoLogic.TV_HOLD_MS)
-                                showHint()
-                            }
-                        }
-                        false
-                    }
-                    select -> {
-                        holdJob.value?.cancel()
-                        holdJob.value = null
-                        false
-                    }
-                    else -> false
-                }
-            }
-            .pointerInput(title, description) {
-                // A finger that stays on the button shows the description.
-                // Once the hint fires, the rest of the gesture is consumed,
-                // so the button does not run its action on release.
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    var fired = false
-                    val tip = scope.launch {
-                        delay(viewConfiguration.longPressTimeoutMillis)
-                        fired = true
+                    focusJob.value = scope.launch {
+                        delay(currentWaitMs.value)
                         showHint()
                     }
-                    try {
-                        do {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            if (fired) event.changes.forEach { it.consume() }
-                        } while (event.changes.any { it.pressed })
-                    } finally {
-                        tip.cancel()
+                }
+            } else {
+                cancelTimers()
+                if (help.hint == null) shown.value = false
+            }
+        }
+        .onPreviewKeyEvent { event ->
+            val native = event.nativeKeyEvent
+            val code = native.keyCode
+            val select = code == KeyEvent.KEYCODE_DPAD_CENTER ||
+                code == KeyEvent.KEYCODE_ENTER ||
+                code == KeyEvent.KEYCODE_NUMPAD_ENTER
+            when {
+                code == KeyEvent.KEYCODE_MENU -> {
+                    if (event.type == KeyEventType.KeyDown && native.repeatCount == 0) {
+                        showHint()
                     }
+                    true
+                }
+                select && event.type == KeyEventType.KeyDown -> {
+                    if (native.repeatCount == 0) {
+                        holdJob.value?.cancel()
+                        holdJob.value = scope.launch {
+                            delay(TitleInfoLogic.TV_HOLD_MS)
+                            showHint()
+                        }
+                    }
+                    false
+                }
+                event.type == KeyEventType.KeyUp && holdJob.value != null -> {
+                    // After a long hold the UP arrives as KEYCODE_UNKNOWN. Stop
+                    // the timer on every release, so no hint opens after it.
+                    holdJob.value?.cancel()
+                    holdJob.value = null
+                    false
+                }
+                else -> false
+            }
+        }
+        .pointerInput(Unit) {
+            // A finger that stays on the button shows the description.
+            // Once the hint fires, the rest of the gesture is consumed,
+            // so the button does not run its action on release.
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                var fired = false
+                val tip = scope.launch {
+                    delay(viewConfiguration.longPressTimeoutMillis)
+                    fired = true
+                    showHint()
+                }
+                try {
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (fired) event.changes.forEach { it.consume() }
+                    } while (event.changes.any { it.pressed })
+                } finally {
+                    tip.cancel()
                 }
             }
-    }
+        }
 }
 
 /** Shows the description of the focused button. OK, Back, Menu or a tap closes it. */

@@ -12,10 +12,12 @@ import de.nova.player.core.PopularRow
 import de.nova.player.core.SearchHits
 import de.nova.player.core.SourceId
 import de.nova.player.core.Stream
+import kotlinx.serialization.Serializable
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
 /** One anime title with its link and search aliases. */
+@Serializable
 internal data class AnimeCatalogEntry(
     val url: String,
     val title: String,
@@ -127,10 +129,13 @@ internal object People {
 
 /** Shared reading helpers. All three sites build their lists the same way. */
 internal object Cards {
+    private val IMDB_ID = Regex("""imdb\.com/title/(tt\d+)""")
+    private val EPISODE_HREF = Regex("""'([^']*/episode-\d+)'""")
+    private val LEADING_NOISE = Regex("^[^\\p{L}\\p{N}]+")
 
     fun imdbId(doc: Document): String? {
         val href = doc.selectFirst("a[href*=imdb.com/title/tt]")?.attr("href") ?: return null
-        return Regex("""imdb\.com/title/(tt\d+)""").find(href)?.groupValues?.get(1)
+        return IMDB_ID.find(href)?.groupValues?.get(1)
     }
 
     /** Reads the links of one labelled "li.series-group" row, e.g. "Besetzung" or "Land". */
@@ -230,7 +235,7 @@ internal object Cards {
 
     /** The episode link inside one table row, taken from the row click. */
     fun episodeHref(row: Element): String? {
-        val click = Regex("""'([^']*/episode-\d+)'""").find(row.attr("onclick"))
+        val click = EPISODE_HREF.find(row.attr("onclick"))
         if (click != null) return click.groupValues[1]
         return row.selectFirst("a[href*=/episode-]")?.attr("href")
     }
@@ -253,7 +258,7 @@ internal object Cards {
             // The heading holds a "Mehr anzeigen" link and an icon. Both go.
             val clean = heading.clone().also { it.select("a, svg, span").remove() }
             val name = clean.text()
-                .replace(Regex("^[^\\p{L}\\p{N}]+"), "")
+                .replace(LEADING_NOISE, "")
                 .trim()
             if (name.isBlank()) continue
             val list = runCatching { cards(block) }.getOrDefault(emptyList())

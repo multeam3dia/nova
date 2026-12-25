@@ -25,4 +25,19 @@ class VersionTest {
 
     @Test
     fun partsAreRead() = assertEquals(listOf(1, 4, 2), Version.numbers("v1.4.2"))
+
+    @Test
+    fun versionCodeComesFromTheVersionName() {
+        assertEquals(Version.codeOf(BuildConfig.VERSION_NAME), BuildConfig.VERSION_CODE)
+    }
+
+    @Test
+    fun versionCodeGrowsWithEachVersionPart() {
+        assertEquals(90_099, Version.codeOf("0.9.99"))
+        assertTrue(Version.codeOf("0.9.99") > 298)
+        assertTrue(Version.codeOf("0.9.100") > Version.codeOf("0.9.99"))
+        assertTrue(Version.codeOf("0.10.0") > Version.codeOf("0.9.100"))
+        assertTrue(Version.codeOf("1.0.0") > Version.codeOf("0.10.0"))
+        assertTrue(Version.codeOf("v0.9.99") == Version.codeOf("0.9.99"))
+    }
 }

@@ -1,7 +1,6 @@
 package de.nova.player.pair
 
-import java.io.ByteArrayOutputStream
-import java.io.InputStream
+import java.io.OutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -9,7 +8,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 
-/** Finds a TV that waits for Nova data and uploads the backup text. */
+/** Finds a TV that waits for Nova data and uploads the backup encrypted. */
 object PairClient {
 
     sealed interface Result {
@@ -19,17 +18,23 @@ object PairClient {
     }
 
     /**
-     * Listens for the TV beacon and then sends [bundle] with the code. Blocking,
-     * so call it on an IO thread. [cancelled] is checked while waiting for the
-     * beacon and before the upload, so "Abbrechen" stops the transfer.
+     * Listens for the TV beacon and then sends [bundle] encrypted. The phone
+     * proves the code first; the TV proves it back in the final OK. The code
+     * never travels in clear text. Blocking, so call it on an IO thread.
+     * [cancelled] is checked while waiting for the beacon and before each
+     * step of the upload, so "Abbrechen" stops the transfer.
      */
     fun send(
         bundle: String,
+        code: String,
         onStatus: (String) -> Unit = {},
         timeoutMs: Long = 12_000L,
         cancelled: () -> Boolean = { false }
     ): Result {
         if (cancelled()) return Result.Failed("Abgebrochen.")
+        if (!PairProtocol.isValidCode(code)) {
+            return Result.Failed("Bitte den 16-stelligen Code vom TV eingeben.")
+        }
         val bytes = bundle.toByteArray(Charsets.UTF_8)
         if (bytes.isEmpty()) return Result.Failed("Die Sicherung ist leer.")
         if (bytes.size > PairProtocol.MAX_BUNDLE_BYTES) {
@@ -47,22 +52,48 @@ object PairClient {
             Socket().use { socket ->
                 socket.connect(InetSocketAddress(found.address, found.port), 5000)
                 if (cancelled()) return Result.Failed("Abgebrochen.")
-                socket.soTimeout = 8000
+                socket.soTimeout = PairProtocol.HANDSHAKE_TIMEOUT_MS.toInt()
+                val handshakeDeadline = System.currentTimeMillis() +
+                    PairProtocol.HANDSHAKE_TIMEOUT_MS
                 val out = socket.getOutputStream()
-                val head = "POST /bundle?t=${found.code} HTTP/1.1\r\n" +
-                    "Host: ${found.address.hostAddress}:${found.port}\r\n" +
-                    "Content-Type: application/json; charset=utf-8\r\n" +
-                    "Content-Length: ${bytes.size}\r\n" +
-                    "Connection: close\r\n\r\n"
-                out.write(head.toByteArray(Charsets.US_ASCII))
+                val input = socket.getInputStream()
+                val keys = PairCrypto.newKeyPair()
+                val clientPublic = keys.public.encoded
+                val clientNonce = PairCrypto.randomBytes(PairCrypto.NONCE_BYTES)
+                writeLine(out, PairProtocol.helloLine(clientPublic, clientNonce))
                 if (cancelled()) return Result.Failed("Abgebrochen.")
-                out.write(bytes)
+                val challengeText = PairProtocol.readLine(input, deadlineAt = handshakeDeadline)
+                if (PairProtocol.errorCode(challengeText) != null) {
+                    return Result.Failed(statusMessage(challengeText))
+                }
+                val challenge = PairProtocol.parseChallenge(
+                    challengeText ?: return Result.Failed("Der TV hat nicht geantwortet.")
+                ) ?: return Result.Failed("Der TV hat unerwartet geantwortet.")
+                val shared = PairCrypto.sharedSecret(keys.private, challenge.publicKey)
+                    ?: return Result.Failed("Der TV hat unerwartet geantwortet.")
+                val session = PairCrypto.session(
+                    shared, code, clientNonce, challenge.nonce, clientPublic, challenge.publicKey
+                )
+                if (cancelled()) return Result.Failed("Abgebrochen.")
+                onStatus("Übertrage verschlüsselt …")
+                val sealed = PairCrypto.encrypt(session.encKey, session.aad, bytes)
+                if (cancelled()) return Result.Failed("Abgebrochen.")
+                writeLine(
+                    out,
+                    PairProtocol.sendLine(session.clientProof, sealed.iv, sealed.ciphertext.size)
+                )
+                out.write(sealed.ciphertext)
                 out.flush()
-                val line = readStatusLine(socket.getInputStream())
-                if (line != null && line.contains(" 200 ")) {
-                    Result.Sent
-                } else {
-                    Result.Failed(statusMessage(line))
+                // The TV imports first, so the answer gets its own longer time.
+                socket.soTimeout = PairProtocol.ANSWER_TIMEOUT_MS.toInt()
+                val answerDeadline = System.currentTimeMillis() + PairProtocol.ANSWER_TIMEOUT_MS
+                val answer = PairProtocol.readLine(input, deadlineAt = answerDeadline)
+                val proof = PairProtocol.parseOk(answer)
+                when {
+                    proof != null && PairCrypto.sameBytes(session.serverProof, proof) ->
+                        Result.Sent
+                    proof != null -> Result.Failed("Der TV konnte nicht geprüft werden.")
+                    else -> Result.Failed(statusMessage(answer))
                 }
             }
         } catch (t: Throwable) {
@@ -70,7 +101,12 @@ object PairClient {
         }
     }
 
-    private data class Found(val code: String, val port: Int, val address: InetAddress)
+    private fun writeLine(output: OutputStream, line: String) {
+        output.write((line + "\n").toByteArray(Charsets.US_ASCII))
+        output.flush()
+    }
+
+    private data class Found(val port: Int, val address: InetAddress)
 
     private fun discover(timeoutMs: Long, cancelled: () -> Boolean): Found? {
         val buffer = ByteArray(256)
@@ -94,7 +130,7 @@ object PairClient {
                     val beacon = PairProtocol.parseBeacon(text) ?: continue
                     val address = packet.address ?: continue
                     if (address.isLoopbackAddress) continue
-                    return Found(beacon.code, beacon.port, address)
+                    return Found(beacon.port, address)
                 }
                 null
             }
@@ -103,23 +139,14 @@ object PairClient {
         }
     }
 
-    private fun readStatusLine(input: InputStream): String? {
-        val out = ByteArrayOutputStream()
-        while (out.size() < 512) {
-            val b = input.read()
-            if (b < 0) break
-            if (b == '\n'.code) break
-            if (b != '\r'.code) out.write(b)
+    private fun statusMessage(line: String?): String {
+        if (line == null) return "Der TV hat nicht geantwortet."
+        return when (PairProtocol.errorCode(line)) {
+            "CODE" -> "Der TV hat den Code abgelehnt. Bitte Code prüfen und neu starten."
+            "SIZE" -> "Die Sicherung ist zu groß für den TV."
+            "DATA" -> "Der TV konnte die Sicherung nicht lesen."
+            "IMPORT" -> "Der TV konnte die Sicherung nicht übernehmen."
+            else -> "Der TV hat die Übertragung abgelehnt."
         }
-        return out.toString("US-ASCII").takeIf { it.isNotBlank() }
-    }
-
-    private fun statusMessage(line: String?): String = when {
-        line == null -> "Der TV hat nicht geantwortet."
-        line.contains(" 403 ") -> "Der TV hat den Code abgelehnt. Bitte neu starten."
-        line.contains(" 413 ") -> "Die Sicherung ist zu groß für den TV."
-        line.contains(" 400 ") -> "Der TV konnte die Sicherung nicht lesen."
-        line.contains(" 500 ") -> "Der TV konnte die Sicherung nicht übernehmen."
-        else -> "Der TV hat die Übertragung abgelehnt."
     }
 }

@@ -28,6 +28,12 @@ class SerienstreamSource : ContentSource {
     override val kind = Kind.SERIES
     override val base: String get() = SourceDomains.base(id)
 
+    private val YEAR = Regex("""(?:19|20)\d{2}""")
+    private val YEAR_URL = Regex("""/jahr/(\d{4})""")
+    private val FSK = Regex("""FSK\s+(\d+|NA)""")
+    private val SEASON = Regex("""/staffel-(\d+)""")
+    private val EPISODE = Regex("""/staffel-(\d+)/episode-(\d+)""")
+
     private fun trim(url: String): String {
         val slug = SourceDomains.path(url).substringAfter("/serie/")
             .trim('/').substringBefore("/")
@@ -139,8 +145,9 @@ class SerienstreamSource : ContentSource {
     }
 
     override suspend fun genres(): List<Genre> {
-        val doc = SourceDomains.doc(id, base)
-        val list = Cards.genres(doc, base, "/genre/")
+        val list = SourceDomains.html(id, base) { doc ->
+            Cards.genres(doc, base, "/genre/")
+        }
         return list.ifEmpty { fallbackGenres }
     }
 
@@ -153,7 +160,7 @@ class SerienstreamSource : ContentSource {
         if (query.isBlank()) return SearchHits()
         val url = "$base/suche?term=" + java.net.URLEncoder.encode(query.trim(), "UTF-8")
         val (doc, cards) = loadFiltered(url)
-        return SearchHits(cards, people(doc))
+        return withContext(Dispatchers.Default) { SearchHits(cards, people(doc)) }
     }
 
     override suspend fun personWorks(url: String): List<Card> = filteredCards(url)
@@ -170,95 +177,96 @@ class SerienstreamSource : ContentSource {
         return out.values.toList()
     }
 
-    override suspend fun details(url: String): Details {
-        val doc = SourceDomains.doc(id, url)
-        val title = doc.selectFirst("h1.h2, h1")?.text()?.trim().orEmpty()
-        val description = doc.selectFirst("span.description-text")?.text()
-            ?: doc.selectFirst("meta[name=description]")?.attr("content")
-        val posterRaw = doc.selectFirst("img[data-src*=/media/images/channel/]")?.attr("data-src")
-            ?: doc.selectFirst("meta[property=og:image]")?.attr("content")
-        // Year ranges like "2017 – 2020" use the first (start) year.
-        val year = doc.selectFirst("a[href*=/jahr/]")?.text()?.trim()
-            ?.let { Regex("""(?:19|20)\d{2}""").find(it)?.value }
-            ?: Regex("""/jahr/(\d{4})""").find(doc.html())?.groupValues?.get(1)
-        val fsk = Regex("""FSK\s+(\d+|NA)""").find(doc.text())?.groupValues?.get(1)
-        val genres = Cards.seriesGroup(doc, setOf("genre", "genres")).ifEmpty {
-            doc.select("a[href*=/genre/]").map { it.text().trim() }
-                .filter { it.isNotEmpty() }.distinct()
-        }
-        val directors = Cards.seriesGroup(doc, setOf("regie", "regisseur", "regisseure"))
-        val actors = Cards.seriesGroup(doc, setOf("besetzung", "darsteller", "schauspieler"))
-        val countries = Cards.seriesGroup(doc, setOf("land", "länder"))
+    override suspend fun details(url: String): Details =
+        SourceDomains.html(id, url) { doc ->
+            val title = doc.selectFirst("h1.h2, h1")?.text()?.trim().orEmpty()
+            val description = doc.selectFirst("span.description-text")?.text()
+                ?: doc.selectFirst("meta[name=description]")?.attr("content")
+            val posterRaw = doc.selectFirst("img[data-src*=/media/images/channel/]")?.attr("data-src")
+                ?: doc.selectFirst("meta[property=og:image]")?.attr("content")
+            // Year ranges like "2017 – 2020" use the first (start) year.
+            val year = doc.selectFirst("a[href*=/jahr/]")?.text()?.trim()
+                ?.let { YEAR.find(it)?.value }
+                ?: YEAR_URL.find(doc.html())?.groupValues?.get(1)
+            val fsk = FSK.find(doc.text())?.groupValues?.get(1)
+            val genres = Cards.seriesGroup(doc, setOf("genre", "genres")).ifEmpty {
+                doc.select("a[href*=/genre/]").map { it.text().trim() }
+                    .filter { it.isNotEmpty() }.distinct()
+            }
+            val directors = Cards.seriesGroup(doc, setOf("regie", "regisseur", "regisseure"))
+            val actors = Cards.seriesGroup(doc, setOf("besetzung", "darsteller", "schauspieler"))
+            val countries = Cards.seriesGroup(doc, setOf("land", "länder"))
 
-        val slug = trim(url).substringAfter("/serie/")
-        val seasons = LinkedHashMap<String, Season>()
-        for (a in doc.select("a[href*=/staffel-]")) {
-            val abs = Net.absolute(base, a.attr("href")) ?: continue
-            if (!abs.contains("/serie/$slug/")) continue
-            val num = Regex("""/staffel-(\d+)""").find(abs)?.groupValues?.get(1)?.toIntOrNull() ?: continue
-            val key = "$base/serie/$slug/staffel-$num"
-            // Season 0 holds the films of a series, so it gets that name.
-            val label = if (num == 0) "Filme" else "Staffel $num"
-            val number = if (num == 0) null else num
-            seasons.putIfAbsent(key, Season(label, key, number))
-        }
-
-        return Details(
-            title = title.ifBlank { slug },
-            url = "$base/serie/$slug",
-            source = id,
-            kind = kind,
-            poster = posterRaw?.let { Net.absolute(base, it) },
-            description = description,
-            year = year,
-            genres = genres,
-            rating = fsk?.let { if (it == "NA") null else "FSK $it" },
-            imdbId = Cards.imdbId(doc),
-            seasons = SeasonOrder.sort(seasons.values),
-            directors = directors,
-            actors = actors,
-            countries = countries
-        )
-    }
-
-    override suspend fun episodes(seasonUrl: String): List<Episode> {
-        val doc = SourceDomains.doc(id, seasonUrl)
-        val out = LinkedHashMap<String, Episode>()
-        // The episode table holds the real title of each episode.
-        for (row in doc.select("tr.episode-row")) {
-            val abs = Cards.episodeHref(row)?.let { Net.absolute(base, it) } ?: continue
-            val m = Regex("""/staffel-(\d+)/episode-(\d+)""").find(abs) ?: continue
-            val s = m.groupValues[1].toIntOrNull() ?: continue
-            val n = m.groupValues[2].toIntOrNull() ?: continue
-            val title = Cards.episodeTitle(row) ?: "Episode $n"
-            out.putIfAbsent(abs, Episode(title, abs, n, s))
-        }
-        if (out.isEmpty()) {
-            // Old pages have no table, only plain links.
-            for (a in doc.select("a[href*=/episode-]")) {
+            val slug = trim(url).substringAfter("/serie/")
+            val seasons = LinkedHashMap<String, Season>()
+            for (a in doc.select("a[href*=/staffel-]")) {
                 val abs = Net.absolute(base, a.attr("href")) ?: continue
-                val m = Regex("""/staffel-(\d+)/episode-(\d+)""").find(abs) ?: continue
+                if (!abs.contains("/serie/$slug/")) continue
+                val num = SEASON.find(abs)?.groupValues?.get(1)?.toIntOrNull()
+                    ?: continue
+                val key = "$base/serie/$slug/staffel-$num"
+                // Season 0 holds the films of a series, so it gets that name.
+                val label = if (num == 0) "Filme" else "Staffel $num"
+                val number = if (num == 0) null else num
+                seasons.putIfAbsent(key, Season(label, key, number))
+            }
+
+            Details(
+                title = title.ifBlank { slug },
+                url = "$base/serie/$slug",
+                source = id,
+                kind = kind,
+                poster = posterRaw?.let { Net.absolute(base, it) },
+                description = description,
+                year = year,
+                genres = genres,
+                rating = fsk?.let { if (it == "NA") null else "FSK $it" },
+                imdbId = Cards.imdbId(doc),
+                seasons = SeasonOrder.sort(seasons.values),
+                directors = directors,
+                actors = actors,
+                countries = countries
+            )
+        }
+
+    override suspend fun episodes(seasonUrl: String): List<Episode> =
+        SourceDomains.html(id, seasonUrl) { doc ->
+            val out = LinkedHashMap<String, Episode>()
+            // The episode table holds the real title of each episode.
+            for (row in doc.select("tr.episode-row")) {
+                val abs = Cards.episodeHref(row)?.let { Net.absolute(base, it) } ?: continue
+                val m = EPISODE.find(abs) ?: continue
                 val s = m.groupValues[1].toIntOrNull() ?: continue
                 val n = m.groupValues[2].toIntOrNull() ?: continue
-                val title = a.text().trim()
-                out.putIfAbsent(abs, Episode(title.ifBlank { "Episode $n" }, abs, n, s))
+                val title = Cards.episodeTitle(row) ?: "Episode $n"
+                out.putIfAbsent(abs, Episode(title, abs, n, s))
             }
+            if (out.isEmpty()) {
+                // Old pages have no table, only plain links.
+                for (a in doc.select("a[href*=/episode-]")) {
+                    val abs = Net.absolute(base, a.attr("href")) ?: continue
+                    val m = EPISODE.find(abs) ?: continue
+                    val s = m.groupValues[1].toIntOrNull() ?: continue
+                    val n = m.groupValues[2].toIntOrNull() ?: continue
+                    val title = a.text().trim()
+                    out.putIfAbsent(abs, Episode(title.ifBlank { "Episode $n" }, abs, n, s))
+                }
+            }
+            out.values.sortedBy { it.number }
         }
-        return out.values.sortedBy { it.number }
-    }
 
-    override suspend fun hosters(pageUrl: String): List<Hoster> {
-        val doc = SourceDomains.doc(id, pageUrl)
-        val out = ArrayList<Hoster>()
-        for (btn in doc.select("button[data-play-url]")) {
-            val name = btn.attr("data-provider-name").trim()
-            if (name.isBlank()) continue
-            val abs = Net.absolute(base, btn.attr("data-play-url").trim()) ?: continue
-            val label = btn.attr("data-language-label").trim().ifBlank { "Deutsch" }
-            out.add(Hoster(name, label, abs))
+    override suspend fun hosters(pageUrl: String): List<Hoster> =
+        SourceDomains.html(id, pageUrl) { doc ->
+            val out = ArrayList<Hoster>()
+            for (btn in doc.select("button[data-play-url]")) {
+                val name = btn.attr("data-provider-name").trim()
+                if (name.isBlank()) continue
+                val abs = Net.absolute(base, btn.attr("data-play-url").trim()) ?: continue
+                val label = btn.attr("data-language-label").trim().ifBlank { "Deutsch" }
+                out.add(Hoster(name, label, abs))
+            }
+            out.distinctBy { it.trackLabel + "|" + it.name }
         }
-        return out.distinctBy { it.trackLabel + "|" + it.name }
-    }
 
     override suspend fun resolve(hoster: Hoster, pageUrl: String): Stream = Extractors.resolve(
         hoster.name,

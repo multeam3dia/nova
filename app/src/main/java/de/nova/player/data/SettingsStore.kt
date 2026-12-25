@@ -392,6 +392,10 @@ class SettingsStore(private val context: Context) {
                 prefs[keyHideWatched] = it
                 applied++
             }
+            backup.directDownload?.let {
+                prefs[keyDirectDownload] = it
+                applied++
+            }
             backup.subtitleSize?.takeIf { it in SubtitleOptions.sizes }?.let {
                 prefs[keySubtitleSize] = it
                 applied++
@@ -460,6 +464,21 @@ class SettingsStore(private val context: Context) {
             }
             backup.skipServicesEnabled?.let {
                 prefs[keySkipServices] = it
+                applied++
+            }
+            backup.skipAutoEnabled?.let {
+                prefs[keySkipAuto] = it
+                applied++
+            }
+            backup.skipAutoCountdownSeconds?.let {
+                prefs[keySkipCountdown] = it.coerceIn(0, 10)
+                applied++
+            }
+            backup.skipAutoTypes?.let { raw ->
+                val valid = raw.split(",").map { it.trim() }.filter { it in skipTypeNames }.toSet()
+                prefs[keySkipTypes] = SkipType.entries
+                    .filter { it.name in valid }
+                    .joinToString(",") { it.name }
                 applied++
             }
             backup.externalMetadataEnabled?.let {

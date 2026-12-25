@@ -128,7 +128,7 @@ fun LibraryScreen(
             .fillMaxSize()
             .onPreviewKeyEvent { event -> quickInfo.onKeyEvent(event) }
     ) {
-        item(key = "tabs") {
+        item(key = "tabs", contentType = "tabs") {
             ChipRow(
                 labels = listOf(
                     if (allContinue.isEmpty()) "Weiterschauen"
@@ -167,11 +167,15 @@ fun LibraryScreen(
             }
             2 -> {
                 if (newRows.isEmpty()) {
-                    item(key = "new-empty") {
+                    item(key = "new-empty", contentType = "new-empty") {
                         EmptyNote("Keine neuen Folgen.")
                     }
                 } else {
-                    itemsIndexed(newRows, key = { _, entry -> "new-${entry.url}" }) { _, entry ->
+                    itemsIndexed(
+                        newRows,
+                        key = { _, entry -> "new-${entry.url}" },
+                        contentType = { _, _ -> "new" }
+                    ) { _, entry ->
                         val card = entry.toQuickInfoCard()
                         NewEpisodeRow(
                             entry = entry,
@@ -190,7 +194,7 @@ fun LibraryScreen(
                 }
             }
             1 -> {
-                item(key = "watch-filter") {
+                item(key = "watch-filter", contentType = "watch-filter") {
                     ChipRow(
                         labels = listOf("Alle") +
                             orderedKinds.map { entry -> "${entry.label} (${counts[entry] ?: 0})" },
@@ -205,11 +209,11 @@ fun LibraryScreen(
                         }
                     )
                 }
-                item(key = "watch-letters") {
+                item(key = "watch-letters", contentType = "watch-letters") {
                     LetterRow(selected = pickedLetter, onSelect = { letter = it })
                 }
                 if (watchlist.isNotEmpty()) {
-                    item(key = "watch-sort") {
+                    item(key = "watch-sort", contentType = "watch-sort") {
                         Column {
                             SortTitle()
                             ChipRow(
@@ -226,7 +230,7 @@ fun LibraryScreen(
                     }
                 }
                 if (list.isEmpty()) {
-                    item(key = "watch-empty") {
+                    item(key = "watch-empty", contentType = "watch-empty") {
                         EmptyNote(
                             when {
                                 watchlist.isEmpty() ->
@@ -238,7 +242,11 @@ fun LibraryScreen(
                         )
                     }
                 } else {
-                    itemsIndexed(list, key = { _, entry -> entry.url }) { index, entry ->
+                    itemsIndexed(
+                        list,
+                        key = { _, entry -> entry.url },
+                        contentType = { _, _ -> "watch" }
+                    ) { index, entry ->
                         val card = entry.toQuickInfoCard()
                         WatchRow(
                             entry = entry,
@@ -264,7 +272,7 @@ fun LibraryScreen(
                 }
             }
             else -> {
-                item(key = "continue-filter") {
+                item(key = "continue-filter", contentType = "continue-filter") {
                     ChipRow(
                         labels = listOf("Alle") +
                             orderedKinds.map { entry ->
@@ -282,11 +290,11 @@ fun LibraryScreen(
                         }
                     )
                 }
-                item(key = "continue-letters") {
+                item(key = "continue-letters", contentType = "continue-letters") {
                     LetterRow(selected = pickedContinueLetter, onSelect = { continueLetter = it })
                 }
                 if (allContinue.isNotEmpty()) {
-                    item(key = "continue-sort") {
+                    item(key = "continue-sort", contentType = "continue-sort") {
                         Column {
                             SortTitle()
                             ChipRow(
@@ -303,7 +311,7 @@ fun LibraryScreen(
                     }
                 }
                 if (continueList.isEmpty()) {
-                    item(key = "continue-empty") {
+                    item(key = "continue-empty", contentType = "continue-empty") {
                         EmptyNote(
                             when {
                                 allContinue.isEmpty() -> "Noch nichts angefangen."
@@ -316,7 +324,11 @@ fun LibraryScreen(
                         )
                     }
                 } else {
-                    itemsIndexed(continueList, key = { _, entry -> entry.key }) { index, entry ->
+                    itemsIndexed(
+                        continueList,
+                        key = { _, entry -> entry.key },
+                        contentType = { _, _ -> "continue" }
+                    ) { index, entry ->
                         val card = entry.toQuickInfoCard()
                         ContinueRow(
                             entry = entry,

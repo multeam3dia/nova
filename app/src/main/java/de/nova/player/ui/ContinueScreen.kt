@@ -33,6 +33,8 @@ import de.nova.player.data.LibraryStore
 import de.nova.player.data.TitleDiagnose
 import de.nova.player.source.Sources
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Resolves a finished "Weiterschauen" entry like the "Weiterspielen" button on
@@ -61,17 +63,19 @@ fun ContinueScreen(
         if (!progressLoaded) return@LaunchedEffect
         error = null
         try {
-            val cached = cache.details(url)
-            val raw = cached ?: source.details(url)
-            val details = if (raw.kind == kind) raw else raw.copy(kind = kind)
-            if (details != cached) cache.putDetails(url, details)
-            val progress = library.progress.value
-            when (
+            val (details, target) = withContext(Dispatchers.IO) {
+                val cached = cache.details(url)
+                val raw = cached ?: source.details(url)
+                val details = if (raw.kind == kind) raw else raw.copy(kind = kind)
+                if (details != cached) cache.putDetails(url, details)
+                val progress = library.progress.value
                 val target = ContinueLogic.resolve(details, progress, startSeason) { season ->
                     cache.episodes(season.url)
                         ?: source.episodes(season.url).also { cache.putEpisodes(season.url, it) }
                 }
-            ) {
+                details to target
+            }
+            when (target) {
                 is ContinueTarget.Play -> onPlay(details, target.episode)
                 ContinueTarget.OpenTitle -> onOpenTitle()
             }

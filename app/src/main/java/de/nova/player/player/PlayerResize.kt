@@ -1,5 +1,6 @@
 package de.nova.player.player
 
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 
 /**
@@ -7,6 +8,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
  * player controls cycles through the entries. [scaleX] and [scaleY] stretch the
  * video surface on top of the Media3 resize mode.
  */
+@androidx.annotation.OptIn(UnstableApi::class)
 enum class PlayerResize(
     val label: String,
     val resizeMode: Int,

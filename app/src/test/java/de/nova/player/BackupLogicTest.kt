@@ -5,6 +5,11 @@ import de.nova.player.data.BackupSettings
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.Settings
 import de.nova.player.data.WatchEntry
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -151,6 +156,26 @@ class BackupLogicTest {
     }
 
     @Test
+    fun settingsCarryDownloadAndSkipAuto() {
+        val types = setOf(de.nova.player.skip.SkipType.INTRO.name, de.nova.player.skip.SkipType.CREDITS.name)
+        val expectedTypes = de.nova.player.skip.SkipType.entries
+            .filter { it.name in types }
+            .joinToString(",") { it.name }
+        val settings = BackupLogic.settingsOf(Settings(
+            directDownload = true,
+            skipAutoEnabled = true,
+            skipAutoCountdownSeconds = 8,
+            skipAutoTypes = types
+        ))
+        assertEquals(true, settings.directDownload)
+        assertEquals(true, settings.skipAutoEnabled)
+        assertEquals(8, settings.skipAutoCountdownSeconds)
+        assertEquals(expectedTypes, settings.skipAutoTypes)
+        val text = BackupLogic.encode(emptyList(), emptyList(), 1L, settings)
+        assertEquals(settings, BackupLogic.parse(text)!!.settings)
+    }
+
+    @Test
     fun mergeTakesOnlyNewerOrNewProgress() {
         val local = mapOf(
             "a" to progress("a").copy(updatedAt = 200),
@@ -192,6 +217,41 @@ class BackupLogicTest {
         assertFalse(text.contains("geheim"))
         assertFalse(text.contains("tmdbToken"))
         assertFalse(text.contains("mdbListAccessToken"))
+    }
+
+    @Test
+    fun importWaitsUntilProgressAndWatchlistAreLoaded() = runBlocking {
+        val progressLoaded = MutableStateFlow(false)
+        val watchLoaded = MutableStateFlow(false)
+        var merged = false
+        val job = launch {
+            BackupLogic.afterLoaded(progressLoaded, watchLoaded) { merged = true }
+        }
+        yield()
+        assertFalse(merged)
+        progressLoaded.value = true
+        yield()
+        assertFalse(merged)
+        watchLoaded.value = true
+        job.join()
+        assertTrue(merged)
+    }
+
+    @Test
+    fun importStopsWaitingWhenListsNeverLoad() = runBlocking {
+        val never = MutableStateFlow(false)
+        val result = BackupLogic.afterLoaded(never, never, timeoutMs = 50L) { "fertig" }
+        assertNull(result)
+    }
+
+    @Test
+    fun importIsNotStoppedByTheLoadTimeout() = runBlocking {
+        val loaded = MutableStateFlow(true)
+        val result = BackupLogic.afterLoaded(loaded, loaded, timeoutMs = 20L) {
+            delay(120)
+            "fertig"
+        }
+        assertEquals("fertig", result)
     }
 
     @Test

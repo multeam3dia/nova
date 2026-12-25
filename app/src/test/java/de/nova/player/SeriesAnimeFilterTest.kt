@@ -27,6 +27,8 @@ class SeriesAnimeFilterTest {
         SeriesAnimeFilter.cachedImdb = null
         SeriesAnimeFilter.saveDetails = null
         SeriesAnimeFilter.onTrace = null
+        SeriesAnimeFilter.indexRead = null
+        SeriesAnimeFilter.indexWrite = null
         stGenreRequests = 0
         Net.transport = { url -> page(url) }
         Net.apiTransport = { url, _, _ ->
@@ -41,6 +43,8 @@ class SeriesAnimeFilterTest {
         SeriesAnimeFilter.cachedImdb = null
         SeriesAnimeFilter.saveDetails = null
         SeriesAnimeFilter.onTrace = null
+        SeriesAnimeFilter.indexRead = null
+        SeriesAnimeFilter.indexWrite = null
         SeriesAnimeFilter.clear()
     }
 
@@ -789,5 +793,58 @@ class SeriesAnimeFilterTest {
         assertEquals(listOf("Dark"), SeriesAnimeFilter.filterCards(cards).map { it.title })
         SeriesAnimeFilter.prepare()
         assertEquals(1, stGenreRequests)
+    }
+
+    @Test
+    fun freshStoredIndexIsUsedWithoutNetwork() = runBlocking {
+        val stored = """{"savedAt":${System.currentTimeMillis()},"entries":[
+            {"url":"https://serienstream.to/serie/attack-on-titan","title":"Attack on Titan","aliases":[]}
+        ]}"""
+        var written: String? = null
+        SeriesAnimeFilter.indexRead = { stored }
+        SeriesAnimeFilter.indexWrite = { written = it }
+        val source = SerienstreamSource()
+        val titles = source.search("x").map { it.title }
+        assertTrue("Dark" in titles)
+        assertFalse("Attack on Titan" in titles)
+        assertEquals(0, stGenreRequests)
+        assertTrue("https://serienstream.to/serie/attack-on-titan" in SeriesAnimeFilter.animeUrls())
+        assertEquals(null, written)
+    }
+
+    @Test
+    fun staleStoredIndexLoadsFreshAndWritesCache() = runBlocking {
+        val old = System.currentTimeMillis() - 2 * 24 * 60 * 60 * 1000L
+        val stored = """{"savedAt":$old,"entries":[
+            {"url":"https://serienstream.to/serie/old-anime","title":"Old Anime","aliases":[]}
+        ]}"""
+        var written: String? = null
+        SeriesAnimeFilter.indexRead = { stored }
+        SeriesAnimeFilter.indexWrite = { written = it }
+        val urls = SeriesAnimeFilter.animeUrls()
+        assertEquals(1, stGenreRequests)
+        assertTrue("https://serienstream.to/serie/attack-on-titan" in urls)
+        assertFalse("https://serienstream.to/serie/old-anime" in urls)
+        val saved = written.orEmpty()
+        assertTrue(saved.contains("attack-on-titan"))
+    }
+
+    @Test
+    fun failedNetworkFallsBackToStoredIndex() = runBlocking {
+        val old = System.currentTimeMillis() - 2 * 24 * 60 * 60 * 1000L
+        val stored = """{"savedAt":$old,"entries":[
+            {"url":"https://serienstream.to/serie/attack-on-titan","title":"Attack on Titan","aliases":[]}
+        ]}"""
+        Net.transport = { url ->
+            if (url.contains("serienstream.to/serien?by=genre")) {
+                stGenreRequests += 1
+                throw RuntimeException("offline")
+            }
+            page(url)
+        }
+        SeriesAnimeFilter.indexRead = { stored }
+        val urls = SeriesAnimeFilter.animeUrls()
+        assertEquals(1, stGenreRequests)
+        assertTrue("https://serienstream.to/serie/attack-on-titan" in urls)
     }
 }

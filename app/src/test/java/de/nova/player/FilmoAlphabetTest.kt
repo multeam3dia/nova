@@ -85,6 +85,64 @@ class FilmoAlphabetTest {
     }
 
     @Test
+    fun pageCountAndLetterStartAreCached() = runBlocking {
+        val urls = mutableListOf<String>()
+        Net.transport = { url ->
+            urls += url
+            val match = Regex("""[?&]page=(\d+)""").find(url)
+            val page = match?.groupValues?.get(1)?.toIntOrNull() ?: 1
+            html(pages.getOrElse(page - 1) { emptyList() }, pages.size)
+        }
+        val source = FilmoSource()
+        assertEquals(listOf("Braveheart"), source.byLetter("B", 1).map { it.title })
+        assertTrue(urls.size > 1)
+        urls.clear()
+        assertEquals(listOf("Braveheart"), source.byLetter("B", 1).map { it.title })
+        assertEquals(1, urls.size)
+        assertTrue(urls.single().contains("sort=title_asc"))
+        assertTrue(urls.single().contains("page=1"))
+        urls.clear()
+        assertEquals(listOf("Cars"), source.byLetter("C", 1).map { it.title })
+        assertTrue(urls.none { it.endsWith("movies?sort=title_asc") })
+    }
+
+    @Test
+    fun grownCatalogReloadsTotalAndLetterStarts() = runBlocking {
+        val oldPages = listOf(
+            listOf("Alien", "Avatar", "Braveheart", "Cars", "Dune"),
+            listOf("Matrix", "Memento", "Zebra", "Zorro", "Zwei wie Pech und Schwefel")
+        )
+        val shiftedPages = listOf(
+            listOf("Alien", "Avatar", "Braveheart", "Cars", "Dune"),
+            listOf("Mad Max", "Matrix", "Memento", "Mulan", "München"),
+            listOf("Zebra", "Zorro", "Zwei wie Pech und Schwefel")
+        )
+        val grownPages = listOf(
+            oldPages[0],
+            shiftedPages[1],
+            listOf("Zebra", "Zorro", "Zwei wie Pech und Schwefel", "Zulu", "Zweite Chance"),
+            listOf("Zzz", "Zzz 2")
+        )
+        var catalog = oldPages
+        Net.transport = { url ->
+            val match = Regex("""[?&]page=(\d+)""").find(url)
+            val page = match?.groupValues?.get(1)?.toIntOrNull() ?: 1
+            html(catalog.getOrElse(page - 1) { emptyList() }, catalog.size)
+        }
+        val source = FilmoSource()
+        val oldZ = listOf("Zebra", "Zorro", "Zwei wie Pech und Schwefel")
+        assertEquals(oldZ, source.byLetter("Z", 1).map { it.title })
+
+        // More titles before Z push its start page to page 3.
+        catalog = shiftedPages
+        assertEquals(oldZ, source.byLetter("Z", 1).map { it.title })
+
+        // A new last page must be reachable after the cached page count.
+        catalog = grownPages
+        assertEquals(listOf("Zzz", "Zzz 2"), source.byLetter("Z", 2).map { it.title })
+    }
+
+    @Test
     fun filmoResolveReportsAMissingTokenAndBadRedirect() = runBlocking {
         val source = FilmoSource()
         val hoster = de.nova.player.core.Hoster("VOE", "Deutsch", "token|csrf")

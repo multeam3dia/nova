@@ -48,14 +48,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,9 +88,12 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
@@ -117,6 +124,7 @@ import de.nova.player.data.TitleDiagnose
 import de.nova.player.data.WriteSource
 import de.nova.player.metadata.TitleMetadata
 import de.nova.player.player.DynamicRangeCompressor
+import de.nova.player.player.PictureInPicture
 import de.nova.player.player.PlaybackChoice
 import de.nova.player.player.PlaybackRecovery
 import de.nova.player.player.PlaybackStartGate
@@ -152,6 +160,7 @@ import de.nova.player.tracking.TrackingPlaybackReporter
 import de.nova.player.tracking.TrackingSelection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -181,6 +190,14 @@ private sealed interface PlayState {
     ) : PlayState
 }
 
+/** Values that change while the film runs, kept apart from the screen state. */
+private class PlaybackProgress {
+    var positionMs by mutableStateOf(0L)
+    var durationMs by mutableStateOf(0L)
+    var skipUi by mutableStateOf(SkipUiState(false, null, "", null, false, false))
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
     pageUrl: String,
@@ -201,6 +218,7 @@ fun PlayerScreen(
     // the night mode and subtitle values never start with defaults.
     val prefsState by app.settings.flow.collectAsState(initial = null)
     val prefs = prefsState ?: Settings()
+    val progressLoaded by library.progressLoaded.collectAsState()
     val skipServicesEnabled = prefs.skipServicesEnabled
     val metadataServicesEnabled = prefs.metadataServicesEnabled
     val kind = runCatching { Kind.valueOf(kindName) }.getOrDefault(Kind.ANIME)
@@ -267,8 +285,7 @@ fun PlayerScreen(
     var skipStamps by remember(now.url, skipServicesEnabled) {
         mutableStateOf<List<SkipStamp>?>(if (skipServicesEnabled) null else emptyList())
     }
-    var durationMs by remember(now.url) { mutableStateOf(0L) }
-    var positionMs by remember(now.url) { mutableStateOf(0L) }
+    val playback = remember(now.url) { PlaybackProgress() }
     var playerHoster by remember(now.url) { mutableStateOf("") }
     var playerTrack by remember(now.url) { mutableStateOf("") }
     var playerFailures by remember(now.url) { mutableStateOf(emptyList<String>()) }
@@ -277,9 +294,6 @@ fun PlayerScreen(
     var seekId by remember { mutableStateOf(0) }
     var hasNextEpisode by remember(now.url) { mutableStateOf(false) }
     var hasNextButtonEpisode by remember(now.url) { mutableStateOf(false) }
-    var skipUi by remember(now.url) {
-        mutableStateOf(SkipUiState(false, null, "", null, false, false))
-    }
     val skipSettings = remember(
         prefs.skipServicesEnabled,
         prefs.skipAutoEnabled,
@@ -312,7 +326,12 @@ fun PlayerScreen(
     // The phone skip button goes away after a few seconds, like on the TV.
     // A tap on the player brings it back together with the controls.
     var phoneSkipWindow by remember(now.url) { mutableStateOf(false) }
-    val phoneSkipKey: Any? = if (!isTv && skipUi.visible) skipUi.stamp ?: "fallback" else null
+    val phoneSkipKeyState = remember(now.url, isTv) {
+        derivedStateOf {
+            if (!isTv && playback.skipUi.visible) playback.skipUi.stamp ?: "fallback" else null
+        }
+    }
+    val phoneSkipKey: Any? = phoneSkipKeyState.value
     LaunchedEffect(phoneSkipKey) {
         if (phoneSkipKey == null) {
             phoneSkipWindow = false
@@ -372,7 +391,9 @@ fun PlayerScreen(
         recovering = false
         recoveryPending = null
         // A manual retry after a playback error continues at the last position.
-        recoveryStartMs = positionMs.takeIf { it > 0L }
+        recoveryStartMs = playback.positionMs.takeIf { it > 0L }
+        // Never start before the stored position is loaded.
+        library.progressLoaded.first { it }
         val localUri = now.offlineUri
         if (localUri != null) {
             playerHoster = "Offline"
@@ -494,11 +515,17 @@ fun PlayerScreen(
     }
 
     // Remember where the user stopped. A finished episode starts again from zero.
-    val resumeMs = remember(now.url) {
-        library.progress.value[now.url]
-            ?.takeIf { it.positionMs >= LibraryLogic.MIN_PROGRESS_MS && !it.finished }
-            ?.positionMs ?: 0L
+    // The stored progress is read once it has loaded, not on every recomposition.
+    var startProgress by remember(now.url) { mutableStateOf<ProgressEntry?>(null) }
+    var startLoaded by remember(now.url) { mutableStateOf(false) }
+    LaunchedEffect(now.url, progressLoaded) {
+        if (!progressLoaded) return@LaunchedEffect
+        startProgress = library.progress.value[now.url]
+        startLoaded = true
     }
+    val resumeMs = startProgress
+        ?.takeIf { it.positionMs >= LibraryLogic.MIN_PROGRESS_MS && !it.finished }
+        ?.positionMs ?: 0L
 
     LaunchedEffect(now.url, playbackStarted) {
         if (playbackStarted && trackingPlan.active) {
@@ -506,35 +533,80 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(now.url, positionMs > LibraryLogic.MIN_PROGRESS_MS, trackingPlan.active) {
-        if (!trackingPlan.active || positionMs <= LibraryLogic.MIN_PROGRESS_MS || resumeConsumed) {
-            return@LaunchedEffect
-        }
+    LaunchedEffect(now.url, trackingPlan.active) {
+        if (!trackingPlan.active || resumeConsumed) return@LaunchedEffect
+        snapshotFlow { playback.positionMs > LibraryLogic.MIN_PROGRESS_MS }
+            .filter { it }
+            .first()
         resumeConsumed = true
         app.tracking.consumeResume(prefs.profile, now.url)
     }
 
+    var pipCheck by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, now.url, trackingPlan.active, reporter) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                // In PiP the activity is paused, not stopped, so ON_PAUSE alone
+                // is no pause. A real pause comes from ON_STOP or from the player.
+                Lifecycle.Event.ON_STOP -> {
                     if (trackingPlan.active && playbackStarted && !playbackEnded &&
-                        durationMs > 0L && !lifecyclePauseReported
+                        playback.durationMs > 0L && !lifecyclePauseReported &&
+                        !PipSession.inPip
                     ) {
                         lifecyclePauseReported = true
                         val context = playbackContextFor(now)
-                        val position = positionMs
-                        val duration = durationMs
+                        val position = playback.positionMs
+                        val duration = playback.durationMs
                         TrackingEventSink.report { reporter.paused(context, position, duration) }
                     }
                 }
-                Lifecycle.Event.ON_RESUME -> lifecyclePauseReported = false
+                Lifecycle.Event.ON_RESUME -> {
+                    lifecyclePauseReported = false
+                    // The PiP permission may have changed in the system settings.
+                    pipCheck += 1
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Picture-in-picture on phones. When the user leaves the app during
+    // playback, the video keeps running in the small window. A TV has no PiP,
+    // so nothing here runs there and the player stays as it is.
+    val inPip = PipSession.inPip
+    val pipSupported = remember(context, isTv, pipCheck) {
+        context.pictureInPictureAvailable(isTv)
+    }
+    var pipWidth by remember(now.url) { mutableIntStateOf(0) }
+    var pipHeight by remember(now.url) { mutableIntStateOf(0) }
+    val pipAspect = PictureInPicture.aspectRatio(pipWidth, pipHeight)
+    val pipPlaying = state is PlayState.Ready && prefsState != null && startLoaded &&
+        trackMissing == null && !paused && !playbackEnded
+    LaunchedEffect(activity, pipSupported, pipPlaying, pipAspect) {
+        PipSession.enterOnLeave = pipSupported && pipPlaying
+        PipSession.aspectRatio = pipAspect
+        if (pipSupported) {
+            activity?.updatePictureInPictureParams(pipAspect, autoEnter = pipPlaying)
+        }
+    }
+    DisposableEffect(activity, pipSupported) {
+        onDispose {
+            // Leaving the player turns the automatic small window off.
+            PipSession.clearPlayer()
+            if (pipSupported) {
+                activity?.updatePictureInPictureParams(
+                    PictureInPicture.DEFAULT_ASPECT_RATIO,
+                    autoEnter = false
+                )
+            }
+        }
+    }
+    // Coming back from the small window shows the title and buttons again.
+    LaunchedEffect(inPip) {
+        if (!inPip) chrome = true
     }
 
     fun saveProgress(play: NowPlaying, position: Long, duration: Long, force: Boolean) {
@@ -654,17 +726,17 @@ fun PlayerScreen(
     LaunchedEffect(
         now.url,
         playbackStarted,
-        durationMs > 0,
         skipServicesEnabled,
         metadataServicesEnabled
     ) {
-        if (!playbackStarted || durationMs <= 0L) return@LaunchedEffect
+        if (!playbackStarted) return@LaunchedEffect
+        snapshotFlow { playback.durationMs > 0L }.filter { it }.first()
         if (now.offlineUri != null) {
             skipStamps = emptyList()
             Diagnose.log("Skip", "${titleContext()}; Offline-Wiedergabe, keine Dienste")
             return@LaunchedEffect
         }
-        val knownDuration = durationMs
+        val knownDuration = playback.durationMs
         var diagMeta: TitleMetadata? = null
         var diagMapped: de.nova.player.metadata.MappedMalEpisode? = null
         var diagAbsolute: Int? = null
@@ -845,20 +917,40 @@ fun PlayerScreen(
         }
     }
 
-    val nextOfferVisible = nextOfferTarget != null &&
-        !advancing &&
-        !controlsLocked &&
-        shouldShowNextEpisodeOffer(
-            durationMs = durationMs,
-            positionMs = positionMs,
-            hasNext = true,
-            dismissed = nextOfferDismissed,
-            ended = playbackEnded
-        )
-    val nextCountdown = if (prefs.autoplayNext && hasNextEpisode) {
-        nextEpisodeCountdownSeconds(durationMs, positionMs, playbackEnded)
-    } else null
-    val tvSkipActive = isTv && skipUi.visible && !nextOfferVisible && trackMissing == null
+    val nextOfferVisibleState = remember(now.url) {
+        derivedStateOf {
+            nextOfferTarget != null &&
+                !PipSession.inPip &&
+                !advancing &&
+                !controlsLocked &&
+                shouldShowNextEpisodeOffer(
+                    durationMs = playback.durationMs,
+                    positionMs = playback.positionMs,
+                    hasNext = true,
+                    dismissed = nextOfferDismissed,
+                    ended = playbackEnded
+                )
+        }
+    }
+    val nextCountdownState = remember(now.url, prefs.autoplayNext) {
+        derivedStateOf {
+            if (prefs.autoplayNext && hasNextEpisode) {
+                nextEpisodeCountdownSeconds(playback.durationMs, playback.positionMs, playbackEnded)
+            } else null
+        }
+    }
+    val tvSkipActiveState = remember(now.url, isTv) {
+        derivedStateOf {
+            isTv && playback.skipUi.visible && !nextOfferVisibleState.value &&
+                trackMissing == null
+        }
+    }
+    val phoneSkipVisibleState = remember(now.url, isTv) {
+        derivedStateOf {
+            !controlsLocked && !nextOfferVisibleState.value && playback.skipUi.visible &&
+                !isTv && (phoneSkipWindow || chrome)
+        }
+    }
 
     fun handlePlaybackError(
         error: androidx.media3.common.PlaybackException,
@@ -871,9 +963,9 @@ fun PlayerScreen(
         val current = now
         val activeHoster = ready.hoster
         val activeTrack = playerTrack.ifBlank { "Standard" }
-        positionMs = lastPosition
+        playback.positionMs = lastPosition
         if (lastPosition > 0L) {
-            saveProgress(current, lastPosition, durationMs, true)
+            saveProgress(current, lastPosition, playback.durationMs, true)
         }
         if (current.offlineUri != null) {
             Diagnose.log(
@@ -1018,8 +1110,9 @@ fun PlayerScreen(
         }
     }
 
-    // The remote back key leaves the player.
-    BackHandler { onBack() }
+    // The remote back key leaves the player. In the small window the system
+    // handles back, so the player does not close by accident.
+    BackHandler(enabled = !inPip) { onBack() }
 
     Box(
         Modifier
@@ -1032,7 +1125,7 @@ fun PlayerScreen(
             }
     ) {
         val current = state
-        if (current is PlayState.Ready && prefsState != null) {
+        if (current is PlayState.Ready && prefsState != null && startLoaded) {
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
@@ -1042,7 +1135,7 @@ fun PlayerScreen(
                 // URL of the episode that already plays.
                 key(now.url, playbackReloadToken) {
                     val active = now
-                    val chosenStart = PlaybackStart.choose(library.progress.value[active.url], remotePercent)
+                    val chosenStart = PlaybackStart.choose(startProgress, remotePercent)
                     val remoteStart = chosenStart as? PlaybackStart.Percent
                     val startPercent = remoteStart?.percent?.takeIf { recoveryStartMs == null }
                     val startAt = if (startPercent != null) 0L else recoveryStartMs ?: resumeMs
@@ -1056,11 +1149,12 @@ fun PlayerScreen(
                             paused = !isPlaying && !buffering
                             if (!isPlaying) skipController.onPause()
                             if (trackingPlan.active && playbackStarted && !playbackEnded &&
-                                !isPlaying && !buffering && durationMs > 0 && positionMs > 0
+                                !isPlaying && !buffering && playback.durationMs > 0 &&
+                                playback.positionMs > 0
                             ) {
                                 val context = playbackContextFor(active)
-                                val position = positionMs
-                                val duration = durationMs
+                                val position = playback.positionMs
+                                val duration = playback.durationMs
                                 TrackingEventSink.report { reporter.paused(context, position, duration) }
                             }
                         },
@@ -1100,10 +1194,10 @@ fun PlayerScreen(
                             skipController.onUserInteraction()
                         },
                         onPosition = { position, duration ->
-                            positionMs = position
-                            durationMs = duration
+                            playback.positionMs = position
+                            playback.durationMs = duration
                             if (duration > 0L && position < duration - 1_000L) playbackEnded = false
-                            skipUi = skipController.onPosition(position, duration, hasNextEpisode)
+                            playback.skipUi = skipController.onPosition(position, duration, hasNextEpisode)
                             skipController.consumeAutoAction()?.let { performSkip(it, "automatisch") }
                         },
                         onSeek = { position -> skipController.onSeek(position) },
@@ -1130,20 +1224,27 @@ fun PlayerScreen(
                                 TrackingEventSink.report { reporter.paused(context, position, duration) }
                             }
                         },
+                        onVideoSize = { width, height ->
+                            pipWidth = width
+                            pipHeight = height
+                        },
                         hasNextEpisode = hasNextButtonEpisode,
                         onNextEpisode = { startNextEpisode() },
                         locked = controlsLocked,
+                        inPip = inPip,
                         onLock = {
                             controlsLocked = true
                             chrome = false
                         },
-                        skipVisible = tvSkipActive,
-                        skipLabel = skipUi.label +
-                            (skipUi.countdownSeconds?.let { " ($it)" } ?: ""),
+                        skipVisible = { tvSkipActiveState.value },
+                        skipLabel = {
+                            val skip = playback.skipUi
+                            skip.label + (skip.countdownSeconds?.let { " ($it)" } ?: "")
+                        },
                         onSkip = { performSkip(skipController.onSkipPressed(), "Knopf") },
                         onEnded = { position, duration ->
-                            positionMs = position
-                            durationMs = duration
+                            playback.positionMs = position
+                            playback.durationMs = duration
                             playbackEnded = true
                             saveProgress(active, position, duration, true)
                             if (trackingPlan.active) {
@@ -1177,47 +1278,51 @@ fun PlayerScreen(
                     .background(Color.Black),
                 contentAlignment = Alignment.Center
             ) {
-                when (current) {
-                    PlayState.Loading -> PlayerLoading("Stream wird vorbereitet …")
-                    is PlayState.Fail -> Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.padding(24.dp)
-                    ) {
-                        Text(
-                            text = current.title,
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            text = current.message,
-                            color = Color.White.copy(alpha = 0.7f),
-                            textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(top = 8.dp)
-                        )
-                        TextButton(
-                            onClick = { attempt++ },
-                            modifier = Modifier.buttonHint(
-                                if (now.offlineUri != null) "Erneut versuchen"
-                                else "Andere Quelle versuchen",
-                                "Startet die Wiedergabe erneut. Klappt es nicht, probiert Nova eine andere Quelle."
-                            )
+                // The small window shows only the video, never text or buttons.
+                if (!inPip) {
+                    when (current) {
+                        PlayState.Loading -> PlayerLoading("Stream wird vorbereitet …")
+                        is PlayState.Fail -> Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(24.dp)
                         ) {
                             Text(
-                                if (now.offlineUri != null) "Erneut versuchen"
-                                else "Andere Quelle versuchen"
+                                text = current.title,
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleMedium
                             )
+                            Text(
+                                text = current.message,
+                                color = Color.White.copy(alpha = 0.7f),
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(top = 8.dp)
+                            )
+                            TextButton(
+                                onClick = { attempt++ },
+                                modifier = Modifier.buttonHint(
+                                    if (now.offlineUri != null) "Erneut versuchen"
+                                    else "Andere Quelle versuchen",
+                                    "Startet die Wiedergabe erneut. Klappt es nicht, probiert Nova eine andere Quelle."
+                                )
+                            ) {
+                                Text(
+                                    if (now.offlineUri != null) "Erneut versuchen"
+                                    else "Andere Quelle versuchen"
+                                )
+                            }
                         }
+                        // Ready, but the stored settings are still on their way.
+                        else -> PlayerLoading("Wird vorbereitet …")
                     }
-                    // Ready, but the stored settings are still on their way.
-                    else -> PlayerLoading("Wird vorbereitet …")
                 }
             }
         }
 
         // The selected track is nowhere usable: ask before another option plays.
+        // In the small window the question waits until the user opens it again.
         val missingTrack = trackMissing
-        if (missingTrack != null) {
+        if (missingTrack != null && !inPip) {
             TrackUnavailableDialog(
                 track = missingTrack,
                 onPlayAnyway = {
@@ -1233,26 +1338,26 @@ fun PlayerScreen(
         }
 
         // The next episode offer. It appears in the last 30 seconds and stays
-        // on the end screen, like in Streamflix.
-        val offered = nextOfferTarget
-        if (nextOfferVisible && offered != null) {
-            NextEpisodePanel(
-                title = offered.title,
-                seconds = nextCountdown,
+        // on the end screen, like in Streamflix. The small window shows no panel.
+        if (!inPip) {
+            NextEpisodeOffer(
+                visible = nextOfferVisibleState,
+                seconds = nextCountdownState,
+                target = nextOfferTarget,
+                canFocus = nextEpisodePanelCanTakeFocus(isTv, playbackEnded),
                 onStart = { startNextEpisode() },
                 onCancel = {
                     nextOfferDismissed = true
                     // The player had the focus before the panel took it.
                     playerFocusRequest += 1
                 },
-                canFocus = nextEpisodePanelCanTakeFocus(isTv, playbackEnded),
                 onReturnToControls = { playerFocusRequest += 1 },
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
 
         // While locked, only the unlock button is shown.
-        if (!isTv && controlsLocked) {
+        if (!isTv && controlsLocked && !inPip) {
             Surface(
                 shape = CircleShape,
                 color = Color.Black.copy(alpha = 0.65f),
@@ -1281,9 +1386,8 @@ fun PlayerScreen(
 
         // Title bar and skip button share one top row, so the button can
         // never be covered by the title on a phone in portrait.
-        val phoneSkipVisible = !controlsLocked && !nextOfferVisible && skipUi.visible &&
-            !isTv && (phoneSkipWindow || chrome)
-        if (!controlsLocked && (chrome || phoneSkipVisible)) {
+        val phoneSkipVisible = phoneSkipVisibleState.value
+        if (!inPip && !controlsLocked && (chrome || phoneSkipVisible)) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -1363,27 +1467,35 @@ fun PlayerScreen(
                 // On TV the skip button lives inside the native controls, like
                 // Streamflix and Cloudstream. Compose does not draw over the player.
                 if (phoneSkipVisible) {
-                    val maxSkipWidth = (LocalConfiguration.current.screenWidthDp * 0.45f)
-                        .coerceAtLeast(120f).dp
-                    FilledTonalButton(
-                        onClick = { performSkip(skipController.onSkipPressed(), "Knopf") },
-                        modifier = Modifier
-                            .widthIn(max = maxSkipWidth)
-                            .buttonHint(
-                                skipUi.label,
-                                "Springt zum nächsten Abschnitt oder startet die nächste Folge."
-                            )
-                    ) {
-                        Text(
-                            text = skipUi.label +
-                                (skipUi.countdownSeconds?.let { " ($it)" } ?: ""),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    PhoneSkipButton(
+                        playback = playback,
+                        onSkip = { performSkip(skipController.onSkipPressed(), "Knopf") }
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PhoneSkipButton(playback: PlaybackProgress, onSkip: () -> Unit) {
+    val skip = playback.skipUi
+    val maxSkipWidth = (LocalConfiguration.current.screenWidthDp * 0.45f)
+        .coerceAtLeast(120f).dp
+    FilledTonalButton(
+        onClick = onSkip,
+        modifier = Modifier
+            .widthIn(max = maxSkipWidth)
+            .buttonHint(
+                skip.label,
+                "Springt zum nächsten Abschnitt oder startet die nächste Folge."
+            )
+    ) {
+        Text(
+            text = skip.label + (skip.countdownSeconds?.let { " ($it)" } ?: ""),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -1501,14 +1613,38 @@ private fun PlayerLoading(text: String) {
 }
 
 @Composable
+private fun NextEpisodeOffer(
+    visible: State<Boolean>,
+    seconds: State<Int?>,
+    target: NowPlaying?,
+    canFocus: Boolean,
+    onStart: () -> Unit,
+    onCancel: () -> Unit,
+    onReturnToControls: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (visible.value && target != null) {
+        NextEpisodePanel(
+            title = target.title,
+            seconds = seconds.value,
+            onStart = onStart,
+            onCancel = onCancel,
+            canFocus = canFocus,
+            onReturnToControls = onReturnToControls,
+            modifier = modifier
+        )
+    }
+}
+
+@Composable
 private fun NextEpisodePanel(
     title: String,
     seconds: Int?,
     onStart: () -> Unit,
     onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
     canFocus: Boolean = true,
-    onReturnToControls: () -> Unit = {},
-    modifier: Modifier = Modifier
+    onReturnToControls: () -> Unit = {}
 ) {
     val isTv = LocalIsTv.current
     val startFocus = remember { FocusRequester() }
@@ -1589,7 +1725,10 @@ private fun NextEpisodePanel(
 internal object TrackingEventSink {
     private val scope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() +
-            kotlinx.coroutines.Dispatchers.IO.limitedParallelism(1)
+            kotlinx.coroutines.Dispatchers.IO.limitedParallelism(1) +
+            kotlinx.coroutines.CoroutineExceptionHandler { _, t ->
+                runCatching { de.nova.player.data.Diagnose.record("Tracking", t) }
+            }
     )
 
     fun report(block: suspend () -> Unit) {
@@ -1606,6 +1745,8 @@ internal object ProgressSink {
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
     )
 
+    private const val MAX_SAVED_POSITIONS = 256
+    private const val SAVE_STALE_MS = 60_000L
     private val lastSave = HashMap<String, Long>()
 
     fun save(library: LibraryStore, entry: ProgressEntry, force: Boolean = false) {
@@ -1614,6 +1755,12 @@ internal object ProgressSink {
             // The throttle counts per episode. Switching episodes keeps both
             // the last position of the old one and the first of the new one.
             if (!force && now - (lastSave[entry.key] ?: 0L) < 4000L) return
+            if (lastSave.size >= MAX_SAVED_POSITIONS && entry.key !in lastSave) {
+                lastSave.entries.removeAll { now - it.value > SAVE_STALE_MS }
+                if (lastSave.size >= MAX_SAVED_POSITIONS) {
+                    lastSave.entries.minByOrNull { it.value }?.let { lastSave.remove(it.key) }
+                }
+            }
             lastSave[entry.key] = now
         }
         scope.launch { library.saveProgress(entry, WriteSource.PLAYBACK) }
@@ -1704,14 +1851,20 @@ private fun VideoSurface(
     locked: Boolean = false,
     onLock: () -> Unit = {},
     /** The skip action shown inside the TV controls. */
-    skipVisible: Boolean = false,
-    skipLabel: String = "",
+    skipVisible: () -> Boolean = { false },
+    skipLabel: () -> String = { "" },
     onSkip: () -> Unit = {},
     /** A new value takes the focus back to the player controls, e.g. after a cancel. */
-    focusRequest: Int = 0
+    focusRequest: Int = 0,
+    /** Size of the video, used for the aspect ratio of the small window. */
+    onVideoSize: (Int, Int) -> Unit = { _, _ -> },
+    /** Hides all controls and buttons in the picture-in-picture window. */
+    inPip: Boolean = false
 ) {
     val context = LocalContext.current
     val isTv = LocalIsTv.current
+    val skipVisibleNow = isTv && skipVisible()
+    val skipLabelNow = if (skipVisibleNow) skipLabel() else ""
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
     val quietShow = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
 
@@ -1794,6 +1947,15 @@ private fun VideoSurface(
         ExoPlayer.Builder(context)
             .setRenderersFactory(renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(dataSource))
+            // Pauses on calls and other apps; stops when headphones are unplugged.
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                true
+            )
+            .setHandleAudioBecomingNoisy(true)
             .build()
             .apply {
                 val item = MediaItem.Builder()
@@ -1807,6 +1969,20 @@ private fun VideoSurface(
                 prepare()
                 playWhenReady = true
             }
+    }
+
+    // In PiP the activity is only paused, not stopped, so the video keeps
+    // running there. When the small window is closed or the app goes away
+    // without PiP, Android calls onStop first, so playback pauses then.
+    val playerLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(playerLifecycleOwner, player) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                player.pause()
+            }
+        }
+        playerLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { playerLifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(player, stream, startPercent) {
@@ -1840,6 +2016,7 @@ private fun VideoSurface(
             private var bufferStartedAtMs: Long? = if (buffering) nowMs() else null
 
             init {
+                onVideoSize(player.videoSize.width, player.videoSize.height)
                 if (buffering) {
                     onPlaybackEvent(
                         playbackBufferStartLine(
@@ -1867,6 +2044,10 @@ private fun VideoSurface(
                     )
                 }
                 if (gate.onPlayingChanged(isPlaying)) onPlaybackStarted()
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                onVideoSize(videoSize.width, videoSize.height)
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -1985,8 +2166,8 @@ private fun VideoSurface(
         onSeek(target)
     }
 
-    LaunchedEffect(focusRequest) {
-        if (focusRequest > 0) {
+    LaunchedEffect(focusRequest, inPip) {
+        if (focusRequest > 0 && !inPip) {
             withFrameNanos { }
             showControlsQuietly()
             withFrameNanos { }
@@ -1996,8 +2177,8 @@ private fun VideoSurface(
 
     // The skip action lives inside the native controls on TV. Showing them
     // must not steal the focus while the user is already on a control.
-    LaunchedEffect(isTv, skipVisible) {
-        if (isTv && skipVisible) {
+    LaunchedEffect(isTv, skipVisibleNow) {
+        if (isTv && skipVisibleNow) {
             withFrameNanos { }
             showControlsQuietly()
             withFrameNanos { }
@@ -2064,9 +2245,9 @@ private fun VideoSurface(
         update = { view ->
             view.player = player
             view.resizeMode = resize.resizeMode
-            val controllerEnabled = !locked
+            val controllerEnabled = !locked && !inPip
             if (view.useController != controllerEnabled) view.useController = controllerEnabled
-            if (locked) view.hideController()
+            if (!controllerEnabled) view.hideController()
             view.findViewById<View>(R.id.btn_lock)?.apply {
                 visibility = if (isTv) View.GONE else View.VISIBLE
                 setOnClickListener { if (!locked) onLock() }
@@ -2082,18 +2263,18 @@ private fun VideoSurface(
             val ffwd = view.findViewById<View>(androidx.media3.ui.R.id.exo_ffwd)
             val next = view.findViewById<View>(R.id.btn_next_episode)
             val skip = view.findViewById<AndroidButton>(R.id.btn_skip)
-            ffwd?.nextFocusRightId = if (skipVisible) R.id.btn_skip else R.id.btn_next_episode
-            next?.nextFocusLeftId = if (skipVisible) R.id.btn_skip else androidx.media3.ui.R.id.exo_ffwd
+            ffwd?.nextFocusRightId = if (skipVisibleNow) R.id.btn_skip else R.id.btn_next_episode
+            next?.nextFocusLeftId = if (skipVisibleNow) R.id.btn_skip else androidx.media3.ui.R.id.exo_ffwd
             next?.nextFocusRightId = View.NO_ID
             skip?.apply {
                 val hadFocus = isFocused
-                text = skipLabel
-                contentDescription = skipLabel
-                visibility = if (skipVisible) View.VISIBLE else View.GONE
+                text = skipLabelNow
+                contentDescription = skipLabelNow
+                visibility = if (skipVisibleNow) View.VISIBLE else View.GONE
                 setOnClickListener { onSkip() }
                 nextFocusLeftId = androidx.media3.ui.R.id.exo_ffwd
                 nextFocusRightId = if (hasNextEpisode) R.id.btn_next_episode else View.NO_ID
-                if (!skipVisible && hadFocus) {
+                if (!skipVisibleNow && hadFocus) {
                     view.findViewById<View>(androidx.media3.ui.R.id.exo_play_pause)?.requestFocus()
                 }
             }

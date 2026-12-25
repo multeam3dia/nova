@@ -9,12 +9,16 @@ import de.nova.player.data.CheckInterval
 import de.nova.player.data.CheckMode
 import de.nova.player.data.ContentCache
 import de.nova.player.data.LayoutMode
+import de.nova.player.data.NewEpisodesCheckResult
 import de.nova.player.data.NewEpisodesChecker
 import de.nova.player.data.NewEpisodesLogic
 import de.nova.player.data.NewEpisodesStore
 import de.nova.player.data.WatchEntry
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -195,7 +199,7 @@ class NewEpisodesTest {
         var fail = false
         var single = false
 
-        suspend fun check(): Int = NewEpisodesChecker.check(
+        suspend fun result(): NewEpisodesCheckResult = NewEpisodesChecker.check(
             profile = "p",
             watchlist = watchlist,
             cache = cache,
@@ -210,6 +214,8 @@ class NewEpisodesTest {
                 episodes[url].orEmpty()
             }
         )
+
+        suspend fun check(): Int = result().changed
     }
 
     @Test
@@ -257,13 +263,37 @@ class NewEpisodesTest {
         fake.episodes["https://example.test/s2"] =
             listOf(episode(1, 2), episode(2, 2), episode(3, 2))
         fake.fail = true
-        assertEquals(0, fake.check())
+        val failure = fake.result()
+        assertEquals(0, failure.changed)
+        assertEquals(1, failure.failed)
+        assertFalse(failure.ok)
         assertTrue(fake.store.forProfile("p").isEmpty())
 
         // After the error the next check still finds the new episode.
         fake.fail = false
-        assertEquals(1, fake.check())
+        val success = fake.result()
+        assertEquals(1, success.changed)
+        assertEquals(0, success.failed)
+        assertTrue(success.ok)
         assertEquals(2, fake.store.forProfile("p")["https://example.test/title"]?.count)
+    }
+
+    @Test
+    fun failureOnFirstSightIsNotASuccess() = runBlocking {
+        val fake = FakeCheck(listOf(watch()))
+        fake.fail = true
+        val result = fake.result()
+        assertEquals(0, result.changed)
+        assertEquals(1, result.failed)
+        assertFalse(result.ok)
+        assertTrue(fake.store.forProfile("p").isEmpty())
+    }
+
+    @Test
+    fun onlyCompleteChecksCountAsSuccess() {
+        assertTrue(NewEpisodesCheckResult(changed = 2, failed = 0).ok)
+        assertFalse(NewEpisodesCheckResult(changed = 0, failed = 1).ok)
+        assertFalse(NewEpisodesCheckResult(skipped = true).ok)
     }
 
     @Test
@@ -289,6 +319,32 @@ class NewEpisodesTest {
     }
 
     @Test
+    fun twoTitlesAreCheckedAtTheSameTime() = runBlocking {
+        val started = AtomicInteger(0)
+        val bothStarted = CompletableDeferred<Unit>()
+        val watchlist = listOf(
+            watch(url = "https://example.test/a"),
+            watch(url = "https://example.test/b")
+        )
+        val result = NewEpisodesChecker.check(
+            profile = "p",
+            watchlist = watchlist,
+            cache = ContentCache(read = { null }, write = {}),
+            store = NewEpisodesStore(read = { null }, write = {}, now = { 0L }),
+            fetchDetails = { _, _, _ ->
+                if (started.incrementAndGet() == 2) bothStarted.complete(Unit)
+                // A sequential check would wait here until the timeout.
+                withTimeout(2_000L) { bothStarted.await() }
+                error("Netz weg")
+            },
+            fetchEpisodes = { _, _, _ -> emptyList() }
+        )
+        assertEquals(0, result.changed)
+        assertEquals(2, result.failed)
+        assertFalse(result.ok)
+    }
+
+    @Test
     fun moviesAreSkippedAndRemovedTitlesArePruned() = runBlocking {
         val fake = FakeCheck(listOf(watch(kind = Kind.MOVIE, url = "https://example.test/film")))
         assertEquals(0, fake.check())
@@ -310,7 +366,9 @@ class NewEpisodesTest {
             fetchDetails = { _, _, _ -> error("nicht nötig") },
             fetchEpisodes = { _, _, _ -> error("nicht nötig") }
         )
-        assertEquals(0, next)
+        assertEquals(0, next.changed)
+        assertEquals(0, next.failed)
+        assertTrue(next.ok)
         assertTrue(withSeries.store.forProfile("p").isEmpty())
     }
 }

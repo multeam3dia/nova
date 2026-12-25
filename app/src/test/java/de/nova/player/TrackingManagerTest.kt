@@ -52,9 +52,14 @@ import de.nova.player.tracking.TrackingState
 import de.nova.player.tracking.TrackingStore
 import de.nova.player.tracking.TrackingTokenStore
 import de.nova.player.tracking.WatchStatus
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -83,6 +88,7 @@ class TrackingManagerTest {
         var pushError: Throwable? = null
         val pulled = mutableListOf<TrackerAuth>()
         val pushed = mutableListOf<PushCommand>()
+        var onPull: suspend () -> Unit = {}
         var searchItems: List<RemoteItem> = emptyList()
         val searched = mutableListOf<Pair<String, TrackKind>>()
         var refresh = TitleRefresh(null)
@@ -97,6 +103,7 @@ class TrackingManagerTest {
         }
         override suspend fun pull(auth: TrackerAuth): RemoteSnapshot {
             pulled += auth
+            onPull()
             pullError?.let { throw it }
             return snapshot
         }
@@ -1250,5 +1257,66 @@ class TrackingManagerTest {
         ).resolveConflict("p", activeId, chooseLocal = true)
         assertTrue(activeStore.outbox.isEmpty())
         assertNull(activeStore.conflicts.first { it.id == activeId }.resolvedAt)
+    }
+
+    @Test fun syncsForTheSameProfileRunOneAfterAnother() = runBlocking {
+        val source = Provider(TrackingService.SIMKL)
+        val store = MemoryStore()
+        val library = ProgressPort(listOf(entry()))
+        val m = manager(
+            TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL),
+            store, listOf(source), library
+        )
+        val firstStarted = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        source.onPull = {
+            if (calls.incrementAndGet() == 1) {
+                firstStarted.complete(Unit)
+                releaseFirst.await()
+            }
+        }
+        val first = async(Dispatchers.Default) { m.sync("p") }
+        firstStarted.await()
+        val second = async(Dispatchers.Default) { m.sync("p") }
+        val finishedEarly = withTimeoutOrNull(300) { second.join() }
+        assertNull(finishedEarly)
+        assertEquals(1, source.pulled.size)
+        releaseFirst.complete(Unit)
+        first.await()
+        second.await()
+        assertEquals(2, calls.get())
+    }
+
+    @Test fun syncsForDifferentProfilesRunAtTheSameTime() = runBlocking {
+        val source = Provider(TrackingService.SIMKL)
+        val config = TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL)
+        val store = MemoryStore()
+        val library = ProgressPort(listOf(entry()))
+        val m = TrackingManager(
+            configForProfile = { config }, store = store,
+            providers = mapOf(TrackingService.SIMKL to source),
+            auth = TrackingAuthManager(Tokens(), emptyMap(), now = { 0L }),
+            resolver = TrackingResolver(Lookup()), libraryPort = library,
+            now = { 1_000L }, newId = { "id" }
+        )
+        val blockingStarted = CompletableDeferred<Unit>()
+        val releaseBlocking = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        source.onPull = {
+            if (calls.incrementAndGet() == 1) {
+                blockingStarted.complete(Unit)
+                releaseBlocking.await()
+            }
+        }
+        val first = async(Dispatchers.Default) { m.sync("a") }
+        blockingStarted.await()
+        val second = async(Dispatchers.Default) { m.sync("b") }
+        val secondDone = withTimeoutOrNull(2000) { second.await() }
+        assertNotNull(secondDone)
+        assertEquals(2, source.pulled.size)
+        releaseBlocking.complete(Unit)
+        first.await()
+        assertEquals(2, calls.get())
     }
 }

@@ -11,7 +11,7 @@ import java.net.ServerSocket
 class NetTimeoutTest {
 
     @Test
-    fun apiCallIsCancelledByCoroutineTimeout() = runBlocking {
+    fun requestIsCancelledByCoroutineTimeout() = runBlocking {
         val server = ServerSocket(0)
         Thread {
             runCatching {
@@ -26,7 +26,7 @@ class NetTimeoutTest {
         }
         val started = System.currentTimeMillis()
         val result = withTimeoutOrNull(300) {
-            Net.apiText("http://127.0.0.1:${server.localPort}/slow")
+            Net.text("http://127.0.0.1:${server.localPort}/slow")
         }
         val elapsed = System.currentTimeMillis() - started
         assertNull(result)

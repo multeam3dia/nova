@@ -25,9 +25,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -144,14 +142,14 @@ fun NovaRoot() {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val startCheck = app.markStartChecked(profile)
             val due = startCheck || (mode != CheckMode.OFF && CheckInterval.isDue(
-                app.newEpisodes.lastCheckAt(profile),
+                app.lastNewEpisodeCheck(profile),
                 System.currentTimeMillis(),
                 hours
             ))
             if (due) checkQuietly { app.runCheck(profile) }
             if (mode == CheckMode.OFF) return@repeatOnLifecycle
             while (true) {
-                val last = app.newEpisodes.lastCheckAt(profile) ?: System.currentTimeMillis()
+                val last = app.lastNewEpisodeCheck(profile) ?: System.currentTimeMillis()
                 val wait = (last + CheckInterval.intervalMs(hours) - System.currentTimeMillis())
                     .coerceAtLeast(1_000L)
                 delay(wait)
@@ -213,7 +211,7 @@ fun NovaRoot() {
                         app,
                         library,
                         newEntries = newEntries,
-                        onSeenTitle = { url -> app.newEpisodes.remove(settings.profile, url) }
+                        onSeenTitle = { url -> app.removeNewEpisode(settings.profile, url) }
                     )
                 }
             }
@@ -235,7 +233,7 @@ fun NovaRoot() {
                 app,
                 library,
                 newEntries = newEntries,
-                onSeenTitle = { url -> app.newEpisodes.remove(settings.profile, url) },
+                onSeenTitle = { url -> app.removeNewEpisode(settings.profile, url) },
                 modifier = Modifier.padding(padding)
             )
         }

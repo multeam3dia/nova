@@ -374,6 +374,19 @@ object DownloadLogic {
         return (loadedBytes * totalSteps / stepsDone) to true
     }
 
+    private const val CHECKPOINT_SEGMENTS = 10
+    private const val CHECKPOINT_BYTES = 1024L * 1024L
+    private const val CHECKPOINT_MS = 2000L
+
+    /**
+     * True when enough progress came together since the last HLS checkpoint.
+     * Fewer saves keep slow storage and the database busy less.
+     */
+    fun shouldSaveHlsCheckpoint(segmentsSince: Int, bytesSince: Long, elapsedMs: Long): Boolean =
+        segmentsSince >= CHECKPOINT_SEGMENTS ||
+            bytesSince >= CHECKPOINT_BYTES ||
+            elapsedMs >= CHECKPOINT_MS
+
     /** Waiting and running tasks, without paused or failed ones. */
     fun activeTasks(tasks: List<DownloadTask>): List<DownloadTask> =
         tasks.filter {

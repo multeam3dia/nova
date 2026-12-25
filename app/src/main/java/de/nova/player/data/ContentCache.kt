@@ -2,7 +2,6 @@ package de.nova.player.data
 
 import de.nova.player.core.Details
 import de.nova.player.core.Episode
-import de.nova.player.core.Kind
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 

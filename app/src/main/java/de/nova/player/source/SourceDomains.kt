@@ -217,15 +217,9 @@ object SourceDomains {
         rewriteTo(id, url, base(id), onlySource = true)
 
     /**
-     * Checks the current domain at app start. If it is not usable, the domain
-     * list page is read and the first working alternative becomes the base.
+     * Checks the current domain. If it is not usable, the domain list page is
+     * read and the first working alternative becomes the base.
      */
-    suspend fun checkAtStart() = coroutineScope {
-        SourceId.entries.map { id ->
-            async(Dispatchers.IO) { checkAtStart(id) }
-        }.awaitAll()
-    }
-
     suspend fun checkAtStart(id: SourceId) {
         val current = base(id)
         val probed = probe(id, current)
@@ -305,9 +299,30 @@ object SourceDomains {
     }
 
     /** Loads a catalog page. Tries alternatives when the request fails. */
-    suspend fun doc(id: SourceId, url: String, referer: String? = null): Document {
+    suspend fun doc(id: SourceId, url: String, referer: String? = null): Document =
+        html(id, url, referer) { doc -> doc }
+
+    /**
+     * Loads a page and evaluates its HTML on a worker thread. Parsing and DOM
+     * queries never run on the main thread.
+     */
+    suspend fun <T> html(
+        id: SourceId,
+        url: String,
+        referer: String? = null,
+        evaluate: (Document) -> T
+    ): T = withContext(Dispatchers.Default) {
         val (finalUrl, body) = follow(id, url, referer)
-        return withContext(Dispatchers.IO) { Jsoup.parse(body, finalUrl) }
+        evaluate(Jsoup.parse(body, finalUrl))
+    }
+
+    /** Parses [body] and runs [evaluate] on a worker thread. */
+    suspend fun <T> evaluateHtml(
+        body: String,
+        finalUrl: String,
+        evaluate: (Document) -> T
+    ): T = withContext(Dispatchers.Default) {
+        evaluate(Jsoup.parse(body, finalUrl))
     }
 
     /**
@@ -319,7 +334,7 @@ object SourceDomains {
         url: String,
         referer: String? = null,
         timeoutSeconds: Long? = null
-    ): Pair<String, String> {
+    ): Pair<String, String> = withContext(Dispatchers.Default) {
         val out = fetchWithFallback(
             id = id,
             url = url,
@@ -331,7 +346,7 @@ object SourceDomains {
             call = { target, ref, timeout -> Net.follow(target, ref, timeout) }
         )
         adoptRedirect(id, out.first)
-        return out
+        out
     }
 
     /** POST with a JSON body, with the same alternative-domain fallback. */
@@ -342,16 +357,18 @@ object SourceDomains {
         referer: String?,
         csrf: String?,
         xhr: Boolean = true
-    ): String = fetchWithFallback(
-        id = id,
-        url = url,
-        referer = referer,
-        timeoutSeconds = null,
-        firstResponseOk = { !looksBrokenPage(it) },
-        candidateOk = { apiLinkPattern.containsMatchIn(it) },
-        finalUrl = { null },
-        call = { target, ref, timeout -> Net.postJson(target, body, ref, csrf, xhr, timeout) }
-    )
+    ): String = withContext(Dispatchers.Default) {
+        fetchWithFallback(
+            id = id,
+            url = url,
+            referer = referer,
+            timeoutSeconds = null,
+            firstResponseOk = { !looksBrokenPage(it) },
+            candidateOk = { apiLinkPattern.containsMatchIn(it) },
+            finalUrl = { null },
+            call = { target, ref, timeout -> Net.postJson(target, body, ref, csrf, xhr, timeout) }
+        )
+    }
 
     private suspend fun <T> fetchWithFallback(
         id: SourceId,

@@ -21,6 +21,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -32,8 +34,9 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 internal object SeriesAnimeFilter {
     // The AniWorld index refreshes after this time. The SerienStream anime
-    // index is loaded at app start and kept until the app process ends.
+    // index is cached on disk and kept in memory until the app process ends.
     private const val TTL_MS = 30 * 60 * 1000L
+    private const val INDEX_TTL_MS = 24L * 60 * 60 * 1000L
     private const val FAIL_TTL_MS = 60 * 1000L
     private const val IMDB_TTL_MS = 30 * 60 * 1000L
     private const val IMDB_MISS_TTL_MS = 60 * 1000L
@@ -48,6 +51,13 @@ internal object SeriesAnimeFilter {
     private const val IMDB_CALL_TIMEOUT_MS = 2_500L
     private const val IMDB_TOTAL_TIMEOUT_MS = 4_000L
     private val YEAR_SUFFIX = Regex("""[（(]((?:19|20)\d{2})[）)]\s*$""")
+    private val YEAR_NUMBER = Regex("""(?:19|20)\d{2}""")
+
+    @Serializable
+    private data class IndexFile(
+        val savedAt: Long = 0,
+        val entries: List<AnimeCatalogEntry> = emptyList()
+    )
 
     private data class CatalogEntry(
         val url: String,
@@ -123,9 +133,35 @@ internal object SeriesAnimeFilter {
     private val detailsCache = ConcurrentHashMap<String, Details>()
     private val posterCache = ConcurrentHashMap<String, CachedPoster>()
 
+    // Caps keep the caches small on TV sticks with little memory.
+    private const val MAX_IMDB_CACHE = 512
+    private const val MAX_DETAILS_CACHE = 128
+    private const val MAX_POSTER_CACHE = 512
+    private const val MAX_RESOLVED_CACHE = 512
+
+    private fun <K : Any, V : Any> ConcurrentHashMap<K, V>.putBounded(
+        key: K,
+        value: V,
+        maxEntries: Int
+    ) {
+        if (size >= maxEntries && !containsKey(key)) {
+            while (size >= maxEntries) {
+                val first = keys.firstOrNull() ?: break
+                remove(first)
+            }
+        }
+        put(key, value)
+    }
+
     /** Cached IMDb ID by URL from the local cache or metadata store; no request. */
     @Volatile var cachedImdb: ((String) -> String?)? = null
     @Volatile var saveDetails: ((Details) -> Unit)? = null
+
+    /** Reads and writes the cached SerienStream anime index. Wired by the app. */
+    @Volatile var indexRead: (() -> String?)? = null
+    @Volatile var indexWrite: ((String) -> Unit)? = null
+
+    private val indexJson = Json { ignoreUnknownKeys = true }
 
     /** Extra log lines for the filter decisions and duplicates. */
     @Volatile var onTrace: ((String) -> Unit)? = null
@@ -149,8 +185,8 @@ internal object SeriesAnimeFilter {
         TitleText.key(TitleText.cleanTitle(title))
 
     /**
-     * Loads the SerienStream anime genre list. Called in the background at app
-     * start and parallel to the series page; the list stays in memory until
+     * Loads the SerienStream anime genre list when it is first needed. A fresh
+     * copy on disk is used without a request; the list stays in memory until
      * the app process ends.
      */
     suspend fun prepare() {
@@ -174,27 +210,104 @@ internal object SeriesAnimeFilter {
             val time = System.currentTimeMillis()
             stCatalog?.let { current -> return@withLock current }
             if (time - stFailedAt <= FAIL_TTL_MS) return@withLock emptyIndex()
+            val stored = readStoredIndex()
+            if (stored != null && time - stored.savedAt in 0..INDEX_TTL_MS) {
+                val built = buildStoredIndex(stored)
+                if (built != null) {
+                    note(
+                        "Serienstream-Index: aus Platte (${built.urls.size} Anime-Titel, " +
+                            "Alter=${(time - stored.savedAt) / 1000} s)"
+                    )
+                    adoptStored(stored, built)
+                    return@withLock built
+                }
+            }
             try {
                 val catalog = SerienstreamSource().animeCatalogTitles()
                 val built = withContext(Dispatchers.Default) { buildIndex(catalog) }
                 if (built.urls.isEmpty()) {
                     note("Serienstream-Index: leer (${catalog.entries.size} Einträge)")
+                    adoptStoredFallback(stored)?.let { return@withLock it }
                     stFailedAt = time
                     emptyIndex()
                 } else {
                     note("Serienstream-Index: ${built.urls.size} Anime-Titel von ${catalog.entries.size} Einträgen")
-                    stCatalog = built
-                    stLoadedAt = time
-                    stFailedAt = 0L
+                    val file = IndexFile(savedAt = time, entries = catalog.entries)
+                    adoptStored(file, built)
+                    writeStoredIndex(file)
                     built
                 }
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
                 note("Serienstream-Index fehlgeschlagen: ${t.javaClass.simpleName}: ${t.message.orEmpty()}")
+                adoptStoredFallback(stored)?.let { return@withLock it }
                 stFailedAt = time
                 emptyIndex()
             }
+        }
+    }
+
+    private fun adoptStored(file: IndexFile, index: CatalogIndex) {
+        stCatalog = index
+        stLoadedAt = file.savedAt
+        stFailedAt = 0L
+    }
+
+    private suspend fun adoptStoredFallback(file: IndexFile?): CatalogIndex? {
+        if (file == null) return null
+        val old = buildStoredIndex(file) ?: return null
+        note(
+            "Serienstream-Index: alter Plattenstand genutzt " +
+                "(${old.urls.size} Anime-Titel)"
+        )
+        adoptStored(file, old)
+        return old
+    }
+
+    private suspend fun buildStoredIndex(file: IndexFile): CatalogIndex? {
+        if (file.entries.isEmpty()) return null
+        // Saved links may point to an earlier domain. Move them to the active
+        // base, so the filter still matches the cards of this run.
+        val entries = file.entries.map { entry ->
+            val rewritten = SourceDomains.rewrite(SourceId.SERIENSTREAM, entry.url)
+            if (rewritten == entry.url) entry else entry.copy(url = rewritten)
+        }
+        val built = withContext(Dispatchers.Default) {
+            buildIndex(AnimeCatalogTitles(entries))
+        }
+        return built.takeIf { it.urls.isNotEmpty() }
+    }
+
+    private suspend fun readStoredIndex(): IndexFile? {
+        val read = indexRead ?: return null
+        return try {
+            withContext(Dispatchers.IO) {
+                val raw = read() ?: return@withContext null
+                runCatching {
+                    indexJson.decodeFromString(IndexFile.serializer(), raw)
+                }.getOrNull()
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private suspend fun writeStoredIndex(file: IndexFile) {
+        val write = indexWrite ?: return
+        try {
+            withContext(Dispatchers.IO) {
+                val raw = runCatching {
+                    indexJson.encodeToString(IndexFile.serializer(), file)
+                }.getOrNull() ?: return@withContext
+                write(raw)
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
+            // A failed cache write must not stop the index use.
         }
     }
 
@@ -618,17 +731,17 @@ internal object SeriesAnimeFilter {
                 Sources.byId(source).details(url)
             }
             if (details == null) {
-                posterCache[key] = CachedPoster(null, System.currentTimeMillis())
+                posterCache.putBounded(key, CachedPoster(null, System.currentTimeMillis()), MAX_POSTER_CACHE)
                 return null
             }
-            saveDetails?.invoke(details)
+            withContext(Dispatchers.IO) { saveDetails?.invoke(details) }
             val poster = details.poster?.takeIf { it.isNotBlank() }
-            posterCache[key] = CachedPoster(poster, System.currentTimeMillis())
+            posterCache.putBounded(key, CachedPoster(poster, System.currentTimeMillis()), MAX_POSTER_CACHE)
             poster
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
-            posterCache[key] = CachedPoster(null, System.currentTimeMillis())
+            posterCache.putBounded(key, CachedPoster(null, System.currentTimeMillis()), MAX_POSTER_CACHE)
             null
         }
     }
@@ -1033,7 +1146,7 @@ internal object SeriesAnimeFilter {
                     log
                 )
             }
-            resolvedDetails[key] = target.orEmpty()
+            resolvedDetails.putBounded(key, target.orEmpty(), MAX_RESOLVED_CACHE)
             pendingDetails.remove(key)
             target
         }
@@ -1144,7 +1257,7 @@ internal object SeriesAnimeFilter {
 
     private fun detailYear(details: Details?, title: String): Int? =
         details?.year?.let { year ->
-            Regex("(?:19|20)\\d{2}").find(year)?.value?.toIntOrNull()
+            YEAR_NUMBER.find(year)?.value?.toIntOrNull()
         } ?: titleYear(title)?.toIntOrNull()
 
     private fun resolveKitsu(
@@ -1196,8 +1309,9 @@ internal object SeriesAnimeFilter {
             val ttl = if (cached.imdb == null) IMDB_MISS_TTL_MS else IMDB_TTL_MS
             if (now - cached.at <= ttl) return cached.imdb
         }
-        cachedImdb?.invoke(url)?.takeIf { MetadataMatcher.isValidImdb(it) }?.let { id ->
-            imdbCache[key] = CachedImdb(id, now)
+        val savedImdb = withContext(Dispatchers.IO) { cachedImdb?.invoke(url) }
+        savedImdb?.takeIf { MetadataMatcher.isValidImdb(it) }?.let { id ->
+            imdbCache.putBounded(key, CachedImdb(id, now), MAX_IMDB_CACHE)
             return id
         }
         val remaining = deadline - System.currentTimeMillis()
@@ -1213,10 +1327,10 @@ internal object SeriesAnimeFilter {
         )
         return try {
             val details = withTimeout(limit) { Sources.byId(source).details(url) }
-            detailsCache[key] = details
-            saveDetails?.invoke(details)
+            detailsCache.putBounded(key, details, MAX_DETAILS_CACHE)
+            withContext(Dispatchers.IO) { saveDetails?.invoke(details) }
             val id = details.imdbId?.takeIf { MetadataMatcher.isValidImdb(it) }
-            imdbCache[key] = CachedImdb(id, System.currentTimeMillis())
+            imdbCache.putBounded(key, CachedImdb(id, System.currentTimeMillis()), MAX_IMDB_CACHE)
             note(
                 "IMDb laden $label ${TitleDiagnose.quoted(title)}: " +
                     "${id ?: "keine"} in ${System.currentTimeMillis() - now} ms",
@@ -1230,7 +1344,7 @@ internal object SeriesAnimeFilter {
                     "${System.currentTimeMillis() - now} ms abgebrochen (Zeitlimit=$limit ms)",
                 trace
             )
-            imdbCache[key] = CachedImdb(null, System.currentTimeMillis())
+            imdbCache.putBounded(key, CachedImdb(null, System.currentTimeMillis()), MAX_IMDB_CACHE)
             null
         } catch (c: CancellationException) {
             throw c
@@ -1240,7 +1354,7 @@ internal object SeriesAnimeFilter {
                     "${System.currentTimeMillis() - now} ms: ${t.javaClass.simpleName}: ${t.message.orEmpty()}",
                 trace
             )
-            imdbCache[key] = CachedImdb(null, System.currentTimeMillis())
+            imdbCache.putBounded(key, CachedImdb(null, System.currentTimeMillis()), MAX_IMDB_CACHE)
             null
         }
     }

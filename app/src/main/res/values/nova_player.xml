@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Own copies of the Media3 player control values. The originals are private
+     to media3-ui and can change or vanish with an update. -->
+<resources>
+    <color name="nova_player_scrim">#98000000</color>
+    <color name="nova_player_bottom_bar_background">#b0000000</color>
+
+    <dimen name="nova_player_bottom_bar_height">60dp</dimen>
+    <dimen name="nova_player_bottom_bar_margin_top">10dp</dimen>
+    <dimen name="nova_player_bottom_bar_time_padding">10dp</dimen>
+    <dimen name="nova_player_controls_padding">0dp</dimen>
+    <dimen name="nova_player_minimal_controls_margin_bottom">4dp</dimen>
+    <dimen name="nova_player_progress_layout_height">48dp</dimen>
+    <dimen name="nova_player_progress_margin_bottom">52dp</dimen>
+</resources>

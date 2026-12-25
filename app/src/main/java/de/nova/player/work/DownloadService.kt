@@ -25,6 +25,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -57,6 +58,14 @@ class DownloadService : Service() {
         acquireWakeLock()
         if (monitor?.isActive != true) {
             monitor = scope.launch {
+                // Renew the wake lock while the service runs, so a long
+                // download keeps the CPU awake and a leaked lock ends itself.
+                launch {
+                    while (isActive) {
+                        delay(WAKE_LOCK_RENEW_MS)
+                        renewWakeLock()
+                    }
+                }
                 val downloads = (application as NovaApp).downloads
                 downloads.tasks.collectLatest { tasks ->
                     val active = DownloadLogic.activeTasks(tasks)
@@ -113,9 +122,17 @@ class DownloadService : Service() {
         wakeLock = runCatching {
             power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "nova:downloads").apply {
                 setReferenceCounted(false)
-                acquire()
+                acquire(WAKE_LOCK_TIMEOUT_MS)
             }
         }.getOrNull()
+    }
+
+    private fun renewWakeLock() {
+        val lock = wakeLock ?: return
+        runCatching {
+            if (lock.isHeld) lock.release()
+            lock.acquire(WAKE_LOCK_TIMEOUT_MS)
+        }
     }
 
     private fun buildNotification(tasks: List<DownloadTask>) =
@@ -172,6 +189,8 @@ class DownloadService : Service() {
         private const val CHANNEL_ID = "downloads"
         private const val NOTIFICATION_ID = 4201
         private const val STOP_DELAY_MS = 1200L
+        private const val WAKE_LOCK_TIMEOUT_MS = 10 * 60 * 1000L
+        private const val WAKE_LOCK_RENEW_MS = 5 * 60 * 1000L
 
         fun start(context: Context) {
             val intent = Intent(context, DownloadService::class.java)

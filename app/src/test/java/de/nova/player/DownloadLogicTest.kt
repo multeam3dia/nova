@@ -366,6 +366,15 @@ class DownloadLogicTest {
     }
 
     @Test
+    fun hlsCheckpointWaitsForEnoughProgress() {
+        assertFalse(DownloadLogic.shouldSaveHlsCheckpoint(0, 0L, 0L))
+        assertFalse(DownloadLogic.shouldSaveHlsCheckpoint(9, 1024L * 1024L - 1, 1999L))
+        assertTrue(DownloadLogic.shouldSaveHlsCheckpoint(10, 0L, 0L))
+        assertTrue(DownloadLogic.shouldSaveHlsCheckpoint(1, 1024L * 1024L, 0L))
+        assertTrue(DownloadLogic.shouldSaveHlsCheckpoint(1, 0L, 2000L))
+    }
+
+    @Test
     fun decryptsAes128SegmentAndDerivesSequenceIv() {
         val iv = DownloadLogic.sequenceIv(257)
         assertEquals(1, iv[14].toInt())

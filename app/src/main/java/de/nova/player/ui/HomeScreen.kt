@@ -506,7 +506,7 @@ private fun ContinueSection(
         ) {
             // A key keeps a card in place when a new entry comes on top, so
             // the remote does not lose the focus on it.
-            items(shown, key = { it.key }) { entry ->
+            items(shown, key = { it.key }, contentType = { "continue" }) { entry ->
                 val card = entry.toQuickInfoCard()
                 ContinueCard(
                     entry = entry,

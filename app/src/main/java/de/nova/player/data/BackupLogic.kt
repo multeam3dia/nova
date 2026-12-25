@@ -1,5 +1,8 @@
 package de.nova.player.data
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.text.SimpleDateFormat
@@ -14,6 +17,7 @@ data class BackupSettings(
     val autoplayNext: Boolean? = null,
     val autoplayNextSeason: Boolean? = null,
     val hideWatched: Boolean? = null,
+    val directDownload: Boolean? = null,
     val subtitleSize: String? = null,
     val subtitleBackground: Boolean? = null,
     val subtitleOutline: Boolean? = null,
@@ -28,6 +32,9 @@ data class BackupSettings(
     val buttonHelpAreas: String? = null,
     val savedListName: String? = null,
     val skipServicesEnabled: Boolean? = null,
+    val skipAutoEnabled: Boolean? = null,
+    val skipAutoCountdownSeconds: Int? = null,
+    val skipAutoTypes: String? = null,
     val externalMetadataEnabled: Boolean? = null,
     val dnsProvider: String? = null,
     val trackingEnabled: Boolean? = null,
@@ -82,6 +89,7 @@ object BackupLogic {
         autoplayNext = settings.autoplayNext,
         autoplayNextSeason = settings.autoplayNextSeason,
         hideWatched = settings.hideWatched,
+        directDownload = settings.directDownload,
         subtitleSize = settings.subtitleSize,
         subtitleBackground = settings.subtitleBackground,
         subtitleOutline = settings.subtitleOutline,
@@ -95,6 +103,11 @@ object BackupLogic {
         buttonHelpAreas = ButtonHelpLogic.encodeAreas(settings.buttonHelpAreas),
         savedListName = settings.savedListName,
         skipServicesEnabled = settings.skipServicesEnabled,
+        skipAutoEnabled = settings.skipAutoEnabled,
+        skipAutoCountdownSeconds = settings.skipAutoCountdownSeconds,
+        skipAutoTypes = de.nova.player.skip.SkipType.entries
+            .filter { it.name in settings.skipAutoTypes }
+            .joinToString(",") { it.name },
         externalMetadataEnabled = settings.externalMetadataEnabled,
         dnsProvider = settings.dnsProvider,
         trackingEnabled = settings.trackingEnabled,
@@ -105,6 +118,28 @@ object BackupLogic {
         trackingAutoSync = settings.trackingAutoSync,
         trackingPlaybackProgress = settings.trackingPlaybackProgress
     )
+
+    /** Upper limit for waiting on the stored lists during a backup import. */
+    private const val LOAD_TIMEOUT_MS = 15_000L
+
+    /**
+     * Runs [block] only after both stored lists are loaded. A backup import
+     * must merge with the stored data, never with the empty start values.
+     * [timeoutMs] covers only the wait for the lists, not [block] itself.
+     * Returns null when the lists do not load within [timeoutMs].
+     */
+    suspend fun <T> afterLoaded(
+        progressLoaded: Flow<Boolean>,
+        watchLoaded: Flow<Boolean>,
+        timeoutMs: Long = LOAD_TIMEOUT_MS,
+        block: suspend () -> T
+    ): T? {
+        withTimeoutOrNull(timeoutMs) {
+            progressLoaded.first { it }
+            watchLoaded.first { it }
+        } ?: return null
+        return block()
+    }
 
     /**
      * Progress entries from a backup that are new or newer than the local

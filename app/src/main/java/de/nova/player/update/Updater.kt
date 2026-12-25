@@ -1,5 +1,6 @@
 package de.nova.player.update
 
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -78,7 +79,7 @@ object Updater {
             .header("User-Agent", Net.UA)
             .header("Accept", "application/vnd.github+json")
             .build()
-        Net.client.newCall(request).execute().use { resp ->
+        Net.apiClient.newCall(request).execute().use { resp ->
             when {
                 resp.isSuccessful -> resp.body?.string().orEmpty()
                 resp.code == 404 -> throw UpdateError("Repository oder Release nicht gefunden")
@@ -135,7 +136,7 @@ object Updater {
             .header("Accept", "application/octet-stream")
             .build()
         try {
-            Net.client.newCall(request).execute().use { resp ->
+            Net.apiClient.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) throw UpdateError("Download fehlgeschlagen: HTTP ${resp.code}")
                 val total = resp.body?.contentLength()?.takeIf { it > 0 } ?: release.apkSize
                 resp.body?.byteStream()?.use { input ->
@@ -230,6 +231,11 @@ object Updater {
         return "App=${show(installed)}; APK=${show(archive)}"
     }
 
+    @SuppressLint("SetWorldReadable")
+    private fun makeReadableForOldInstaller(apk: File) {
+        runCatching { apk.setReadable(true, false) }
+    }
+
     // Android 9 to 12 fill PackageInfo.signingInfo from an APK file only when
     // GET_SIGNATURES is set too, so both flags are passed together.
     @Suppress("DEPRECATION")
@@ -276,10 +282,13 @@ object Updater {
     }
 
     fun install(context: Context, apk: File) {
-        runCatching { apk.setReadable(true, false) }
         val uri = if (Build.VERSION.SDK_INT >= 24) {
             FileProvider.getUriForFile(context, "${context.packageName}.files", apk)
         } else {
+            // Android 7 and older installers read the APK as a file path, so it
+            // must be readable. Newer Android gets a temporary URI grant and
+            // the file stays private.
+            makeReadableForOldInstaller(apk)
             Uri.fromFile(apk)
         }
         Diagnose.log(

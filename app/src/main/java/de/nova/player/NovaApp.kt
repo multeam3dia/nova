@@ -10,16 +10,20 @@ import de.nova.player.core.DnsResolver
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
 import de.nova.player.core.SourceId
+import de.nova.player.data.AtomicFiles
+import de.nova.player.data.CoalescingWriter
 import de.nova.player.data.ContentCache
 import de.nova.player.data.Diagnose
 import de.nova.player.data.LayoutMode
 import de.nova.player.data.LibraryStore
+import de.nova.player.data.NewEpisodesCheckResult
 import de.nova.player.data.NewEpisodesChecker
 import de.nova.player.data.NewEpisodesStore
 import de.nova.player.data.OfflineDownloads
 import de.nova.player.data.SettingsStore
 import de.nova.player.data.StorageInfo
 import de.nova.player.data.TitleDiagnose
+import de.nova.player.data.runLibraryLoad
 import de.nova.player.data.db.NovaDatabase
 import de.nova.player.data.isTelevision
 import de.nova.player.metadata.AnimeEpisodeMapStore
@@ -80,7 +84,9 @@ import de.nova.player.work.NewEpisodesScheduler
 import de.nova.player.work.TrackingScheduler
 import de.nova.player.work.TrackingWorkPolicy
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -101,7 +107,6 @@ import java.text.SimpleDateFormat
 import java.util.Collections
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.Executors
 
 class NovaApp : Application(), ImageLoaderFactory {
 
@@ -135,7 +140,13 @@ class NovaApp : Application(), ImageLoaderFactory {
     private var metadataServicesActive = false
 
     private val libraries = mutableMapOf<String, LibraryStore>()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, t ->
+            if (t !is CancellationException) {
+                runCatching { Diagnose.record("App", "Hintergrundfehler", t) }
+            }
+        }
+    )
     private val updateDownloadLock = Mutex()
     @Volatile
     private var preloadJob: Job? = null
@@ -152,8 +163,11 @@ class NovaApp : Application(), ImageLoaderFactory {
     /** Last automatic check result with time, shown under Updates. */
     val lastUpdateResult: StateFlow<String> = _lastUpdateResult.asStateFlow()
 
-    // One writer thread keeps the files in order.
-    private val cacheWriter = Executors.newSingleThreadExecutor()
+    // One writer thread keeps the files in order. Quick saves of the same
+    // file are bundled, so only the newest state is written.
+    private val fileWriter = CoalescingWriter { name, text ->
+        runCatching { AtomicFiles.write(File(filesDir, name), text) }
+    }
     private val checkLock = Mutex()
     private val updateLock = Mutex()
     @Volatile
@@ -189,11 +203,7 @@ class NovaApp : Application(), ImageLoaderFactory {
                     if (cacheFile.exists()) cacheFile.readText() else null
                 }.getOrNull()
             },
-            write = { text ->
-                cacheWriter.execute {
-                    runCatching { cacheFile.writeText(text) }
-                }
-            }
+            write = { text -> fileWriter.submit("content_cache.json", text) }
         )
         val newFile = File(filesDir, "new_episodes.json")
         newEpisodes = NewEpisodesStore(
@@ -202,11 +212,7 @@ class NovaApp : Application(), ImageLoaderFactory {
                     if (newFile.exists()) newFile.readText() else null
                 }.getOrNull()
             },
-            write = { text ->
-                cacheWriter.execute {
-                    runCatching { newFile.writeText(text) }
-                }
-            }
+            write = { text -> fileWriter.submit("new_episodes.json", text) }
         )
         val animeMapFile = File(filesDir, "anime_episode_map.json")
         animeEpisodeMapper = AnimeEpisodeMapper(
@@ -216,32 +222,38 @@ class NovaApp : Application(), ImageLoaderFactory {
                         if (animeMapFile.exists()) animeMapFile.readText() else null
                     }.getOrNull()
                 },
-                write = { text ->
-                    cacheWriter.execute {
-                        runCatching { animeMapFile.writeText(text) }
-                    }
-                }
+                write = { text -> fileWriter.submit("anime_episode_map.json", text) }
             ),
             loadDetails = { source, url ->
-                cache.details(url) ?: try {
-                    Sources.byId(source).details(url).also { cache.putDetails(url, it) }
+                val cached = withContext(Dispatchers.IO) { cache.details(url) }
+                if (cached != null) {
+                    cached
+                } else try {
+                    val fetched = Sources.byId(source).details(url)
+                    withContext(Dispatchers.IO) { cache.putDetails(url, fetched) }
+                    fetched
                 } catch (c: CancellationException) {
                     throw c
                 } catch (t: Throwable) {
                     Diagnose.record("Anime-Folgen", t)
-                    cache.savedDetails(url)
+                    withContext(Dispatchers.IO) { cache.savedDetails(url) }
                 }
             },
             loadEpisodes = { source, url ->
-                cache.episodes(url) ?: try {
-                    Sources.byId(source).episodes(url).also { list ->
-                        if (list.isNotEmpty()) cache.putEpisodes(url, list)
+                val cached = withContext(Dispatchers.IO) { cache.episodes(url) }
+                if (cached != null) {
+                    cached
+                } else try {
+                    val list = Sources.byId(source).episodes(url)
+                    if (list.isNotEmpty()) {
+                        withContext(Dispatchers.IO) { cache.putEpisodes(url, list) }
                     }
+                    list
                 } catch (c: CancellationException) {
                     throw c
                 } catch (t: Throwable) {
                     Diagnose.record("Anime-Folgen", t)
-                    cache.savedEpisodes(url)
+                    withContext(Dispatchers.IO) { cache.savedEpisodes(url) }
                 }
             },
             onError = { Diagnose.record("Anime-Folgen", it) },
@@ -255,11 +267,7 @@ class NovaApp : Application(), ImageLoaderFactory {
                         if (skipMapFile.exists()) skipMapFile.readText() else null
                     }.getOrNull()
                 },
-                write = { text ->
-                    cacheWriter.execute {
-                        runCatching { skipMapFile.writeText(text) }
-                    }
-                }
+                write = { text -> fileWriter.submit("skip_episode_map.json", text) }
             ),
             fetchTmdb = { id ->
                 val token = settings.flow.first().tmdbToken.ifBlank { EmbeddedSecrets.tmdbToken }
@@ -275,11 +283,7 @@ class NovaApp : Application(), ImageLoaderFactory {
                     if (metadataFile.exists()) metadataFile.readText() else null
                 }.getOrNull()
             },
-            write = { text ->
-                cacheWriter.execute {
-                    runCatching { metadataFile.writeText(text) }
-                }
-            },
+            write = { text -> fileWriter.submit("metadata.json", text) },
             trace = { Diagnose.log("Metadaten", it) }
         )
         // Saved IMDb IDs help the anime comparison without extra requests.
@@ -288,6 +292,15 @@ class NovaApp : Application(), ImageLoaderFactory {
                 ?: metadata.imdbId(url)?.takeIf { MetadataMatcher.isValidImdb(it) }
         }
         SeriesAnimeFilter.saveDetails = { details -> cache.putDetails(details.url, details) }
+        val animeIndexFile = File(filesDir, "series_anime_index.json")
+        SeriesAnimeFilter.indexRead = {
+            runCatching {
+                if (animeIndexFile.exists()) animeIndexFile.readText() else null
+            }.getOrNull()
+        }
+        SeriesAnimeFilter.indexWrite = { text ->
+            fileWriter.submit("series_anime_index.json", text)
+        }
         SeriesAnimeFilter.onTrace = { Diagnose.log("Anime-Filter", it) }
         scope.launch {
             settings.flow
@@ -295,23 +308,24 @@ class NovaApp : Application(), ImageLoaderFactory {
                 .distinctUntilChanged()
                 .collect { active -> metadataServicesActive = active }
         }
-        // Check the catalog domains at start, then load the anime list in the
-        // background and keep it for the whole app run, so the first series
-        // view and the first anime search do not wait for the list.
+        // Only the DNS provider is set at start. The catalog domains and the
+        // anime list load on first use, so the start stays light.
         scope.launch {
             quietly { DnsResolver.setProvider(settings.flow.first().dnsProvider) }
-            quietly { SourceDomains.checkAtStart() }
-            quietly { SeriesAnimeFilter.prepare() }
         }
-        val assetText = runCatching {
-            assets.open("metadata/corrections.json").bufferedReader().use { it.readText() }
-        }.getOrNull()
         val correctionsFile = File(filesDir, "metadata_corrections.json")
-        val cachedCorrections = runCatching {
-            if (correctionsFile.exists()) correctionsFile.readText() else null
-        }.getOrNull()
-        metadataCorrections = MetadataCorrections.load(assetText, cachedCorrections)
+        val correctionsReady = scope.async {
+            val assetText = runCatching {
+                assets.open("metadata/corrections.json").bufferedReader().use { it.readText() }
+            }.getOrNull()
+            val cachedCorrections = runCatching {
+                if (correctionsFile.exists()) correctionsFile.readText() else null
+            }.getOrNull()
+            metadataCorrections = MetadataCorrections.load(assetText, cachedCorrections)
+            assetText
+        }
         scope.launch {
+            val assetText = correctionsReady.await()
             // Remote corrections belong to the optional metadata services.
             // Wait until metadata is really enabled, then load them once.
             settings.flow
@@ -329,7 +343,7 @@ class NovaApp : Application(), ImageLoaderFactory {
                 }
                 if (remote != null && MetadataCorrections.parse(remote) != null) {
                     val merged = MetadataCorrections.load(assetText, remote)
-                    cacheWriter.execute { runCatching { correctionsFile.writeText(remote) } }
+                    fileWriter.submit("metadata_corrections.json", remote)
                     metadataCorrections = merged
                 }
             }
@@ -337,7 +351,10 @@ class NovaApp : Application(), ImageLoaderFactory {
         metadataService = MetadataService(
             scope = scope,
             store = metadata,
-            corrections = { metadataCorrections },
+            corrections = {
+                correctionsReady.await()
+                metadataCorrections
+            },
             loadDetails = { kind, source, titleUrl ->
                 val cached = cache.savedDetails(titleUrl)
                 if (cached == null || (kind != Kind.MOVIE && cached.imdbId == null)) {
@@ -398,11 +415,7 @@ class NovaApp : Application(), ImageLoaderFactory {
                     if (skipFile.exists()) skipFile.readText() else null
                 }.getOrNull()
             },
-            write = { text ->
-                cacheWriter.execute {
-                    runCatching { skipFile.writeText(text) }
-                }
-            }
+            write = { text -> fileWriter.submit("skip.json", text) }
         )
         skipRepository = SkipRepository(
             providers = listOf(
@@ -553,7 +566,11 @@ class NovaApp : Application(), ImageLoaderFactory {
                 }
             }
         }
-        scope.launch { libraryFor(LibraryStore.DEFAULT_PROFILE).load() }
+        scope.launch {
+            runLibraryLoad({ libraryFor(LibraryStore.DEFAULT_PROFILE).load() }) { t ->
+                Diagnose.record("Altdatei", t)
+            }
+        }
         // Update APKs from an earlier run are not needed anymore.
         scope.launch { quietly { StorageInfo.clearOldUpdates(this@NovaApp) } }
         // The background service follows the setting at once.
@@ -878,11 +895,13 @@ class NovaApp : Application(), ImageLoaderFactory {
         season: Int,
         number: Int,
         source: SourceId = Sources.of(kind).id
-    ): Int? {
-        if (kind != Kind.ANIME) return appAbsoluteEpisodeFallback(kind, pageUrl, season, number, source)
+    ): Int? = withContext(Dispatchers.IO) {
+        if (kind != Kind.ANIME) {
+            return@withContext appAbsoluteEpisodeFallback(kind, pageUrl, season, number, source)
+        }
         val titleUrl = runCatching { Sources.byId(source).titleUrl(pageUrl) }.getOrNull()
-            ?: return null
-        return try {
+            ?: return@withContext null
+        try {
             animeEpisodeMapper.absoluteEpisode(titleUrl, source, season, number)
         } catch (c: CancellationException) {
             throw c
@@ -964,30 +983,46 @@ class NovaApp : Application(), ImageLoaderFactory {
     /** True once per profile and app start, for the check at app start. */
     fun markStartChecked(profile: String): Boolean = startChecked.add(profile)
 
+    /** Removes a title from the new-episode list without blocking the caller. */
+    fun removeNewEpisode(profile: String, url: String) {
+        scope.launch { newEpisodes.remove(profile, url) }
+    }
+
+    /** Time of the last new-episode check, read off the main thread. */
+    suspend fun lastNewEpisodeCheck(profile: String): Long? =
+        withContext(Dispatchers.IO) { newEpisodes.lastCheckAt(profile) }
+
     /**
      * Checks the watchlist of [profile] for new episodes. Only one check runs
      * at a time, because the background service and the app can both ask.
      */
-    suspend fun runCheck(profile: String): Int = checkLock.withLock {
-        val library = libraryFor(profile)
-        // Without a loaded watchlist prune would delete all entries. Skip the
-        // check and do not set the time of the last check.
-        if (!library.loaded.value) return@withLock 0
-        val watchlist = library.watchlist.value.values
-        val changed = NewEpisodesChecker.check(
-            profile = profile,
-            watchlist = watchlist,
-            cache = cache,
-            store = newEpisodes,
-            fetchDetails = { _: Kind, source: SourceId, url: String ->
-                Sources.byId(source).details(url)
-            },
-            fetchEpisodes = { _: Kind, source: SourceId, url: String ->
-                Sources.byId(source).episodes(url)
+    suspend fun runCheck(profile: String): NewEpisodesCheckResult = withContext(Dispatchers.IO) {
+        checkLock.withLock {
+            val library = libraryFor(profile)
+            // Without a loaded watchlist prune would delete all entries. Skip the
+            // check and do not set the time of the last check.
+            if (!library.loaded.value) return@withLock NewEpisodesCheckResult(skipped = true)
+            val watchlist = library.watchlist.value.values
+            val result = NewEpisodesChecker.check(
+                profile = profile,
+                watchlist = watchlist,
+                cache = cache,
+                store = newEpisodes,
+                fetchDetails = { _: Kind, source: SourceId, url: String ->
+                    Sources.byId(source).details(url)
+                },
+                fetchEpisodes = { _: Kind, source: SourceId, url: String ->
+                    Sources.byId(source).episodes(url)
+                }
+            )
+            // A failed title must not hold back the check time. Otherwise the
+            // foreground loop would start another full check at once.
+            newEpisodes.setLastCheckAt(profile, System.currentTimeMillis())
+            if (!result.ok) {
+                Diagnose.log("Neue Folgen", "Prüfung unvollständig: ${result.failed} Titel fehlgeschlagen")
             }
-        )
-        newEpisodes.setLastCheckAt(profile, System.currentTimeMillis())
-        changed
+            result
+        }
     }
 
     private fun logStartInfo() {

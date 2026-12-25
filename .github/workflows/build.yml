@@ -12,28 +12,72 @@ jobs:
   test_and_apk:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: "17"
 
       # The ubuntu runner ships the Android SDK. setup-android is not needed
       # and fails on the license prompt of newer runner images.
+      - name: Lint
+        run: ./gradlew lintDebug --console=plain --no-daemon
+
       - name: Unit-Tests
         run: ./gradlew testDebugUnitTest --console=plain --no-daemon
 
       - name: Debug-APK
         run: ./gradlew assembleDebug --console=plain --no-daemon
 
-      - uses: actions/upload-artifact@v4
+      # Also build the R8 release on main, so shrinker errors show up before
+      # a release tag. Pull requests skip this because they have no key.
+      - name: Signaturschlüssel einsetzen
+        if: github.event_name == 'push'
+        env:
+          KS: ${{ secrets.KEYSTORE_BASE64 }}
+          KSPASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEYPASS: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/nova.jks"
+            {
+              echo "KEYSTORE_FILE=$RUNNER_TEMP/nova.jks"
+              echo "KEYSTORE_PASSWORD=$KSPASS"
+              echo "KEY_ALIAS=$ALIAS"
+              echo "KEY_PASSWORD=$KEYPASS"
+            } >> "$GITHUB_ENV"
+          else
+            echo "::error::Der Signaturschlüssel fehlt für den Release-Bau auf main."
+            echo "Lege diese vier Repository-Secrets an: KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD."
+            exit 1
+          fi
+
+      - name: Release-APK (R8)
+        if: github.event_name == 'push'
+        run: ./gradlew assembleRelease --console=plain --no-daemon
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: test-report
           path: app/build/reports/tests/testDebugUnitTest/
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: lint-report
+          path: app/build/reports/lint-results-debug.html
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: apk-debug
           path: app/build/outputs/apk/debug/*.apk
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.event_name == 'push' && success()
+        with:
+          name: r8-mapping
+          path: app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: ignore

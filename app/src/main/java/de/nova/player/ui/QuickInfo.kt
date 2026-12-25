@@ -25,9 +25,11 @@ import de.nova.player.data.WatchEntry
 import de.nova.player.source.Sources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The quick info state shared by the poster grid, the rows of "Meine Liste"
@@ -87,11 +89,6 @@ internal class QuickInfoState(
         infoJob?.cancel()
         infoJob = null
         infoCard = card
-        val cached = app?.cache?.details(card.url)
-        if (cached != null) {
-            infoState = Load.Ok(cached)
-            return
-        }
         if (app == null) {
             infoState = Load.Fail("Details sind nicht verfügbar.")
             return
@@ -99,10 +96,16 @@ internal class QuickInfoState(
         infoState = Load.Loading
         infoJob = scope.launch {
             try {
+                val cached = withContext(Dispatchers.IO) { app.cache.details(card.url) }
+                if (seq != infoSeq) return@launch
+                if (cached != null) {
+                    infoState = Load.Ok(cached)
+                    return@launch
+                }
                 val fetched = Sources.byId(card.source).details(card.url)
                 val normalized = if (fetched.kind == card.kind) fetched
                 else fetched.copy(kind = card.kind)
-                app.cache.putDetails(card.url, normalized)
+                withContext(Dispatchers.IO) { app.cache.putDetails(card.url, normalized) }
                 if (seq == infoSeq) infoState = Load.Ok(normalized)
             } catch (c: CancellationException) {
                 throw c
@@ -158,7 +161,15 @@ internal class QuickInfoState(
             }
             return false
         }
-        if (!select) return false
+        if (!select) {
+            // After a long hold the UP arrives as KEYCODE_UNKNOWN. Stop the
+            // timer on every release, so no info opens after it.
+            if (event.type == KeyEventType.KeyUp && holdJob != null) {
+                holdJob?.cancel()
+                holdJob = null
+            }
+            return false
+        }
         if (event.type == KeyEventType.KeyDown) {
             if (native.repeatCount == 0) {
                 val card = focusedCard

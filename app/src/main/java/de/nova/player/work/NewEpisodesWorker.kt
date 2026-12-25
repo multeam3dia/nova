@@ -45,6 +45,7 @@ class NewEpisodesWorker(
                 throw c
             } catch (t: Throwable) {
                 // One profile fails: the next profile still gets its check.
+                // The next periodic run tries again.
             }
         }
         return Result.success()

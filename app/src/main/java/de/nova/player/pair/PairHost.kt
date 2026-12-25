@@ -8,7 +8,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.DatagramPacket
@@ -24,8 +23,9 @@ import java.net.SocketTimeoutException
 /**
  * Waits on the TV for the backup of a phone in the same WLAN. The server has
  * one job: accept one valid upload with the shown one-time code and hand the
- * parsed backup to [onImport]. The UDP beacon lets the phone find the TV
- * without typing the address or the code.
+ * parsed backup to [onImport]. The code is never sent over the network. The
+ * phone proves it first; only then does the TV send its own proof back with
+ * the final OK. The backup travels encrypted.
  */
 class PairHost(
     private val code: String,
@@ -111,7 +111,7 @@ class PairHost(
     }
 
     private suspend fun sendBeacons(port: Int) {
-        val text = PairProtocol.beaconText(code, port).toByteArray(Charsets.UTF_8)
+        val text = PairProtocol.beaconText(port).toByteArray(Charsets.UTF_8)
         val targets = broadcastAddresses()
         try {
             DatagramSocket().use { udp ->
@@ -165,60 +165,52 @@ class PairHost(
         if (stopped) return null
         clientSocket = client
         try {
-            client.soTimeout = 5000
+            client.soTimeout = PairProtocol.HANDSHAKE_TIMEOUT_MS.toInt()
+            val handshakeDeadline = System.currentTimeMillis() +
+                PairProtocol.HANDSHAKE_TIMEOUT_MS
             val input = client.getInputStream()
             val output = client.getOutputStream()
-            val head = readHead(input)
-            if (head == null) {
-                respond(output, 400, "Bad Request", "Ungültige Anfrage.")
-                return null
+            val hello = PairProtocol.parseHello(
+                PairProtocol.readLine(input, deadlineAt = handshakeDeadline)
+                    ?: return fail(output, "BAD")
+            ) ?: return fail(output, "BAD")
+            val keys = PairCrypto.newKeyPair()
+            val serverPublic = keys.public.encoded
+            val serverNonce = PairCrypto.randomBytes(PairCrypto.NONCE_BYTES)
+            val shared = PairCrypto.sharedSecret(keys.private, hello.publicKey)
+                ?: return fail(output, "BAD")
+            val session = PairCrypto.session(
+                shared, code, hello.nonce, serverNonce, hello.publicKey, serverPublic
+            )
+            writeLine(output, PairProtocol.challengeLine(serverPublic, serverNonce))
+            val send = PairProtocol.parseSend(
+                PairProtocol.readLine(input, deadlineAt = handshakeDeadline)
+                    ?: return fail(output, "BAD")
+            ) ?: return fail(output, "BAD")
+            if (!PairCrypto.sameBytes(session.clientProof, send.proof)) {
+                return fail(output, "CODE")
             }
-            val parts = head.first().split(" ")
-            if (parts.size < 3) {
-                respond(output, 400, "Bad Request", "Ungültige Anfrage.")
-                return null
+            val maxCipher = PairProtocol.MAX_BUNDLE_BYTES + PairCrypto.TAG_BYTES
+            if (send.length <= PairCrypto.TAG_BYTES || send.length > maxCipher) {
+                return fail(output, "SIZE")
             }
-            if (parts[0] != "POST") {
-                respond(output, 405, "Method Not Allowed", "Nur POST.")
-                return null
-            }
-            val givenCode = PairProtocol.targetCode(parts[1])
-            if (givenCode == null || !PairProtocol.codeMatches(code, givenCode)) {
-                respond(output, 403, "Forbidden", "Falscher Code.")
-                return null
-            }
-            val length = head.drop(1)
-                .firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
-                ?.substringAfter(':')
-                ?.trim()
-                ?.toIntOrNull()
-            if (length == null || length <= 0) {
-                respond(output, 411, "Length Required", "Länge fehlt.")
-                return null
-            }
-            if (length > PairProtocol.MAX_BUNDLE_BYTES) {
-                respond(output, 413, "Payload Too Large", "Die Sicherung ist zu groß.")
-                return null
-            }
-            val body = readBody(input, length)
-            if (body == null) {
-                respond(output, 400, "Bad Request", "Übertragung unvollständig.")
-                return null
-            }
-            val backup = BackupLogic.parse(String(body, Charsets.UTF_8))
-            if (backup == null) {
-                respond(output, 400, "Bad Request", "Keine gültige Sicherung.")
-                return null
-            }
+            // The upload may be slow; it gets its own longer deadline.
+            client.soTimeout = PairProtocol.BODY_IDLE_TIMEOUT_MS
+            val bodyDeadline = System.currentTimeMillis() + PairProtocol.UPLOAD_TIMEOUT_MS
+            val ciphertext = readBody(input, send.length, bodyDeadline)
+                ?: return fail(output, "BAD")
+            val plain = PairCrypto.decrypt(session.encKey, send.iv, session.aad, ciphertext)
+                ?: return fail(output, "DATA")
+            val backup = BackupLogic.parse(String(plain, Charsets.UTF_8))
+                ?: return fail(output, "DATA")
             val message = try {
                 onImport(backup)
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
-                respond(output, 500, "Internal Server Error", "Übernahme fehlgeschlagen.")
-                return null
+                return fail(output, "IMPORT")
             }
-            respond(output, 200, "OK", "OK")
+            writeLine(output, PairProtocol.okLine(session.serverProof))
             return Outcome(message)
         } catch (c: CancellationException) {
             throw c
@@ -231,31 +223,23 @@ class PairHost(
         }
     }
 
-    /** Reads the request head up to the empty line. Null when it is too big. */
-    private fun readHead(input: InputStream): List<String>? {
-        val out = ByteArrayOutputStream()
-        var state = 0
-        while (out.size() < PairProtocol.MAX_HEADER_BYTES) {
-            val b = input.read()
-            if (b < 0) return null
-            out.write(b)
-            state = when {
-                state == 0 && b == '\r'.code -> 1
-                state == 1 && b == '\n'.code -> 2
-                state == 2 && b == '\r'.code -> 3
-                state == 3 && b == '\n'.code ->
-                    return out.toString("UTF-8").trimEnd('\r', '\n').split("\r\n")
-                b == '\r'.code -> 1
-                else -> 0
-            }
-        }
+    private fun fail(output: OutputStream, error: String): Outcome? {
+        writeLine(output, PairProtocol.errorLine(error))
         return null
     }
 
-    private fun readBody(input: InputStream, length: Int): ByteArray? {
+    private fun writeLine(output: OutputStream, line: String) {
+        runCatching {
+            output.write((line + "\n").toByteArray(Charsets.US_ASCII))
+            output.flush()
+        }
+    }
+
+    private fun readBody(input: InputStream, length: Int, deadlineAt: Long): ByteArray? {
         val data = ByteArray(length)
         var read = 0
         while (read < length) {
+            if (System.currentTimeMillis() > deadlineAt) return null
             val count = input.read(data, read, length - read)
             if (count <= 0) return null
             read += count
@@ -263,16 +247,4 @@ class PairHost(
         return data
     }
 
-    private fun respond(output: OutputStream, status: Int, reason: String, body: String) {
-        val bytes = body.toByteArray(Charsets.UTF_8)
-        val head = "HTTP/1.1 $status $reason\r\n" +
-            "Content-Type: text/plain; charset=utf-8\r\n" +
-            "Content-Length: ${bytes.size}\r\n" +
-            "Connection: close\r\n\r\n"
-        runCatching {
-            output.write(head.toByteArray(Charsets.US_ASCII))
-            output.write(bytes)
-            output.flush()
-        }
-    }
 }

@@ -238,6 +238,34 @@ class AnimeEpisodeMapTest {
     }
 
     @Test
+    fun storeFileWorkRunsOffTheCallingThread() = runBlocking {
+        val caller = Thread.currentThread()
+        val storeThreads = ArrayList<Thread>()
+        var file: String? = null
+        val store = AnimeEpisodeMapStore(
+            read = {
+                storeThreads.add(Thread.currentThread())
+                file
+            },
+            write = {
+                storeThreads.add(Thread.currentThread())
+                file = it
+            }
+        )
+        val seasons = listOf(Season("Staffel 1", "s1", 1))
+        val mapper = AnimeEpisodeMapper(
+            store = store,
+            loadDetails = { _, _ -> details(SourceId.ANIWORLD, seasons) },
+            loadEpisodes = { _, _ -> episodes(1, 12) },
+            loadRules = { emptyList() },
+            now = { 1000L }
+        )
+        assertNotNull(mapper.map("https://aniworld.to/anime/test", SourceId.ANIWORLD, 235, 1, 3))
+        assertTrue(storeThreads.size >= 2)
+        assertTrue(storeThreads.none { it === caller })
+    }
+
+    @Test
     fun rulesParserReadsAniSkipRulesAndNotFound() = runBlocking {
         Net.apiTransport = { url, _, _ ->
             assertTrue(url.endsWith("/relation-rules/16498"))

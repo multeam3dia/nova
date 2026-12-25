@@ -971,6 +971,17 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.100 (25.12.2026)
+
+- Player: Bild-im-Bild (PiP) auf Handys ab Android 8. Beim Verlassen der App läuft das Video im kleinen Fenster weiter; Steuerung und Folge-Hinweis sind dort ausgeblendet. Fire TV hat kein PiP und bleibt unverändert.
+- WLAN-Übertragung: Fortschritt, Meine Liste und Einstellungen lassen sich ohne Konto und ohne Server vom Handy auf den TV übertragen. Der TV zeigt einen 16-stelligen Einmalcode; die Übertragung ist verschlüsselt und der Code wird nicht im WLAN gesendet. Beide Geräte brauchen die aktuelle Nova-Version.
+- Sicherung: Die Sicherung enthält jetzt auch Direkt-Download und die Skip-Einstellungen. Der Import wartet auf die gespeicherten Listen, übernimmt einen langsamen Import vollständig und meldet einen Fehler, wenn die Listen nicht geladen werden.
+- Downloads: Klare HLS-Abschnitte werden direkt in die Datei geschrieben und sind auf 64 MB begrenzt, geschützte auf 16 MB. Der Fortschritt wird nicht mehr nach jedem Abschnitt gespeichert; ein unterbrochener Download setzt an einem ganzen Abschnitt wieder auf.
+- Anime und Quellen: Der Serienstream-Anime-Index wird auf dem Gerät gespeichert und im Hintergrund gelesen. Die Neue-Folgen-Prüfung läuft für mehrere Titel parallel und begrenzt die Zahl der gleichzeitigen Abfragen. Filmo speichert Seitenzahl und Buchstaben-Startseiten im Quellobjekt.
+- Stabilität und Sicherheit: Zugangsdaten und Metadaten-Anfragen laufen nur noch über HTTPS. Antworten, Sicherungen und Warteschlangen haben Größenlimits; Dateien werden atomar geschrieben. Das Tracking gleicht pro Profil nur einmal gleichzeitig ab. Einstellungen, Listen und Diagnose lesen und schreiben nicht mehr auf dem Hauptthread.
+- Updates: Die Release-APK wird mit R8 verkleinert und signiert. Vor der Installation prüft Nova Signatur und Paketname der neuen APK und zeigt sonst eine klare Meldung. Die CI baut auf `main` zusätzlich die Release-APK.
+- Hinweis: Sichtprüfung und Gerätetests stehen aus (PiP, WLAN-Übertragung, Anmeldungen, Downloads, Update-Installation).
+
 ## Stand 0.9.99 (24.12.2026)
 
 - Schnellinfo und Knopfbeschreibungen: Die Bereichsauswahl in den Einstellungen gilt jetzt nur noch für das automatische Anzeigen nach der Wartezeit. Langer Druck, die Menü-Taste und die gehaltene Auswahltaste funktionieren in allen Bereichen, auch bei ausgeschalteter Wartezeit. Die Hinweise in den Einstellungen sagen das jetzt deutlich.

@@ -4,6 +4,8 @@ import de.nova.player.core.Details
 import de.nova.player.core.Episode
 import de.nova.player.core.Season
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Pure helpers for marking episodes as watched and for resuming a title. */
 object WatchLogic {
@@ -136,7 +138,10 @@ object WatchLogic {
         if (current != null && !SeasonOrder.isNumbered(current)) return emptyList()
         val out = ArrayList<Episode>()
         for (season in seasons.take(seasonIndex.coerceAtLeast(0))) {
-            val episodes = cache.episodes(season.url) ?: run {
+            val cached = withContext(Dispatchers.IO) { cache.episodes(season.url) }
+            val episodes = if (cached != null) {
+                cached
+            } else {
                 val fetched = try {
                     fetch(season.url)
                 } catch (t: CancellationException) {
@@ -146,10 +151,10 @@ object WatchLogic {
                     null
                 }
                 if (fetched != null) {
-                    cache.putEpisodes(season.url, fetched)
+                    withContext(Dispatchers.IO) { cache.putEpisodes(season.url, fetched) }
                     fetched
                 } else {
-                    cache.savedEpisodes(season.url)
+                    withContext(Dispatchers.IO) { cache.savedEpisodes(season.url) }
                 }
             } ?: return null
             out.addAll(episodes)

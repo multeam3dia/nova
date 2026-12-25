@@ -5,8 +5,12 @@ import de.nova.player.core.Kind
 import de.nova.player.data.LibraryLogic
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.WatchEntry
+import de.nova.player.data.runLibraryLoad
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class LibraryLogicTest {
@@ -374,6 +378,21 @@ class LibraryLogicTest {
         assertTrue(LibraryLogic.unwatched(episodes, done).isEmpty())
         assertEquals(null, LibraryLogic.nextUnwatched(episodes, done))
         assertEquals(null, LibraryLogic.nextUnwatched(emptyList(), done))
+    }
+
+    @Test
+    fun libraryLoadErrorIsReportedAndCancellationPasses() = runBlocking {
+        var reported: Throwable? = null
+        runLibraryLoad({ error("Datenbank kaputt") }) { reported = it }
+        assertEquals("Datenbank kaputt", reported?.message)
+
+        var cancelled = false
+        try {
+            runLibraryLoad({ throw CancellationException("Abbruch") }) { cancelled = true }
+            fail("Abbruch muss weitergehen")
+        } catch (_: CancellationException) {
+        }
+        assertTrue(!cancelled)
     }
 
     @Test

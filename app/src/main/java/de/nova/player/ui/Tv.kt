@@ -3,7 +3,6 @@ package de.nova.player.ui
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -88,11 +87,6 @@ fun Modifier.focusRing(
             if (focused) Modifier.border(width, MaterialTheme.colorScheme.primary, shape)
             else Modifier
         )
-}
-
-@Composable
-fun RowScope.TvSpacer() {
-    androidx.compose.foundation.layout.Spacer(Modifier.weight(0f))
 }
 
 /**

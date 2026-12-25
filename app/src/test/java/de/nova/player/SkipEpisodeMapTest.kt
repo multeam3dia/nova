@@ -142,6 +142,32 @@ class SkipEpisodeMapTest {
     }
 
     @Test
+    fun storeFileWorkRunsOffTheCallingThread() = runBlocking {
+        val caller = Thread.currentThread()
+        val storeThreads = ArrayList<Thread>()
+        var file: String? = null
+        val store = SkipEpisodeMapStore(
+            read = {
+                storeThreads.add(Thread.currentThread())
+                file
+            },
+            write = {
+                storeThreads.add(Thread.currentThread())
+                file = it
+            }
+        )
+        val mapper = SkipEpisodeMapper(
+            store = store,
+            fetchTmdb = { listOf(ServiceSeason(1, 10)) },
+            fetchTvdb = { emptyList() },
+            now = { 1000L }
+        )
+        mapper.map(3, tmdbId = 7, tvdbId = null)
+        assertEquals(2, storeThreads.size)
+        assertTrue(storeThreads.none { it === caller })
+    }
+
+    @Test
     fun tmdbClientReadsSeasonCountsAndIgnoresSpecials() = runBlocking {
         Net.apiTransport = { url, _, _ ->
             assertTrue(url.contains("/3/tv/424242?"))

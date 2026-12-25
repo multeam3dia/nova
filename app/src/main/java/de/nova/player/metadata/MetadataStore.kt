@@ -1,6 +1,5 @@
 package de.nova.player.metadata
 
-import de.nova.player.core.Kind
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.encodeToString

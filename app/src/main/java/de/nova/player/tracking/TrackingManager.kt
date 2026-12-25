@@ -12,6 +12,8 @@ import de.nova.player.data.WriteSource
 import de.nova.player.source.Sources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -86,7 +88,17 @@ class TrackingManager(
         }
     }
 
-    suspend fun sync(profile: String): TrackingReport {
+    private val syncLocks = HashMap<String, Mutex>()
+
+    private fun syncLock(profile: String): Mutex = synchronized(syncLocks) {
+        syncLocks.getOrPut(profile) { Mutex() }
+    }
+
+    /** Only one sync per profile runs at a time. Other profiles stay free. */
+    suspend fun sync(profile: String): TrackingReport =
+        syncLock(profile).withLock { syncLocked(profile) }
+
+    private suspend fun syncLocked(profile: String): TrackingReport {
         val at = now()
         val config = configForProfile(profile)
         val plan = TrackingSelection.plan(config)

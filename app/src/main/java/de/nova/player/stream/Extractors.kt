@@ -4,6 +4,8 @@ import android.util.Log
 import de.nova.player.core.Net
 import de.nova.player.core.Stream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -27,38 +29,35 @@ object Extractors {
             """|location\.replace\(\s*['"]([^'"]+)['"]"""
     )
 
-    suspend fun resolve(hoster: String, embedUrl: String, referer: String?): Stream {
-        val name = hoster.lowercase()
-        if (name.contains("vidmoly")) {
-            vidmolyStream(embedUrl, referer)?.let { return it }
-            throw IllegalStateException("Kein Stream gefunden.")
+    suspend fun resolve(hoster: String, embedUrl: String, referer: String?): Stream =
+        withContext(Dispatchers.Default) {
+            val name = hoster.lowercase()
+            if (name.contains("vidmoly")) {
+                vidmolyStream(embedUrl, referer)?.let { return@withContext it }
+                throw IllegalStateException("Kein Stream gefunden.")
+            }
+            var (url, html) = Net.follow(embedUrl, referer)
+
+            // Some hosters answer with a tiny page that only bounces to their real
+            // embed domain. Follow those hops before reading the player code.
+            var hops = 0
+            while (hops < 4) {
+                val next = jsRedirect(html) ?: break
+                val abs = Net.absolute(url, next) ?: break
+                Log.d(TAG, "$name hop -> $abs")
+                url = abs
+                html = Net.text(url, url)
+                hops++
+            }
+
+            val stream = when {
+                name.contains("voe") -> decodeVoe(html)?.let { Stream(it, null) }
+                name.contains("filemoon") || name.contains("byse") -> Byse.resolve(url, referer)
+                else -> null
+            } ?: generic(html)?.let { Stream(it, if (name.contains("voe")) null else url) }
+
+            stream ?: throw IllegalStateException("Kein Stream gefunden.")
         }
-        var (url, html) = Net.follow(embedUrl, referer)
-
-        // Some hosters answer with a tiny page that only bounces to their real
-        // embed domain. Follow those hops before reading the player code.
-        var hops = 0
-        while (hops < 4) {
-            val next = jsRedirect(html) ?: break
-            val abs = Net.absolute(url, next) ?: break
-            Log.d(TAG, "$name hop -> $abs")
-            url = abs
-            html = Net.text(url, url)
-            hops++
-        }
-
-        val stream = when {
-            name.contains("voe") -> decodeVoe(html)?.let { Stream(it, null) }
-            name.contains("filemoon") || name.contains("byse") -> Byse.resolve(url, referer)
-            else -> null
-        } ?: generic(html)?.let { Stream(it, if (name.contains("voe")) null else url) }
-
-        if (stream == null) {
-            throw IllegalStateException("Kein Stream gefunden.")
-        }
-
-        return stream
-    }
 
     private fun jsRedirect(html: String): String? {
         if (html.length > 6000) return null

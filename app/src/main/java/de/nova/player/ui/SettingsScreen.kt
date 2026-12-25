@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -43,7 +44,6 @@ import de.nova.player.BuildConfig
 import de.nova.player.NovaApp
 import de.nova.player.data.BackupLogic
 import de.nova.player.data.ButtonHelpArea
-import de.nova.player.data.CheckInterval
 import de.nova.player.data.CheckMode
 import de.nova.player.data.Diagnose
 import de.nova.player.data.HomeOrder
@@ -66,6 +66,7 @@ import de.nova.player.skip.SkipType
 import de.nova.player.update.Updater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -969,6 +970,14 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
     var keyNote by remember { mutableStateOf<String?>(null) }
     var oauthBusy by remember { mutableStateOf(false) }
     var oauthNote by remember { mutableStateOf<String?>(null) }
+    var oauthJob by remember { mutableStateOf<Job?>(null) }
+    // The poll keeps running while the code is entered in the browser.
+    DisposableEffect(Unit) {
+        onDispose {
+            oauthJob?.cancel()
+            oauthJob = null
+        }
+    }
 
     SectionTitle("Metadaten")
     Text(
@@ -1081,7 +1090,7 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
                     if (!oauthBusy) {
                         oauthBusy = true
                         oauthNote = null
-                        scope.launch {
+                        oauthJob = scope.launch {
                             try {
                                 val oauth = MdbListOAuth(BuildConfig.MDBLIST_CLIENT_ID)
                                 val code = oauth.start()
@@ -1122,6 +1131,7 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
                                 oauthNote = "Anmeldung fehlgeschlagen."
                             } finally {
                                 oauthBusy = false
+                                oauthJob = null
                             }
                         }
                     }
@@ -1248,13 +1258,17 @@ private fun DataSettings(store: SettingsStore, settings: Settings, library: Libr
         val text = pendingExport.value
         pendingExport.value = null
         if (uri != null && text != null) {
-            val ok = runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(text.toByteArray(Charsets.UTF_8))
-                } ?: error("Kein Schreibkanal")
-            }.isSuccess
-            backupNote = if (ok) "Sicherung gespeichert."
-            else "Die Sicherung konnte nicht geschrieben werden."
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(text.toByteArray(Charsets.UTF_8))
+                        } ?: error("Kein Schreibkanal")
+                    }.isSuccess
+                }
+                backupNote = if (ok) "Sicherung gespeichert."
+                else "Die Sicherung konnte nicht geschrieben werden."
+            }
         }
     }
     val importLauncher = rememberLauncherForActivityResult(
@@ -1266,19 +1280,24 @@ private fun DataSettings(store: SettingsStore, settings: Settings, library: Libr
                     runCatching {
                         context.contentResolver.openInputStream(uri)?.use { input ->
                             val text = BackupLogic.readLimited(input)
-                            text to (text == null)
+                            (text == null) to text?.let { BackupLogic.parse(it) }
                         }
                     }.getOrNull()
                 }
-                val text = read?.first
-                val tooLarge = read?.second == true
-                val backup = text?.let { BackupLogic.parse(it) }
+                val tooLarge = read?.first == true
+                val backup = read?.second
                 if (tooLarge) {
                     backupNote = "Die Datei ist zu groß für eine Sicherung."
                 } else if (backup == null) {
                     backupNote = "Die Datei ist keine gültige Sicherung."
                 } else {
-                    backupNote = applyBackupToProfile(library, store, backup)
+                    backupNote = try {
+                        applyBackupToProfile(library, store, backup)
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (_: Throwable) {
+                        "Die Sicherung konnte nicht übernommen werden."
+                    }
                 }
             }
         }
@@ -1292,15 +1311,25 @@ private fun DataSettings(store: SettingsStore, settings: Settings, library: Libr
     ) {
         FilledTonalButton(
             onClick = {
-                val now = System.currentTimeMillis()
-                pendingExport.value =
-                    library.exportBackup(now, BackupLogic.settingsOf(settings))
                 backupNote = null
-                runCatching { exportLauncher.launch(BackupLogic.fileName(now)) }
-                    .onFailure {
-                        pendingExport.value = null
-                        backupNote = "Dieses Gerät hat keine Dateiauswahl."
+                scope.launch {
+                    val now = System.currentTimeMillis()
+                    val text = withContext(Dispatchers.IO) {
+                        runCatching {
+                            library.exportBackup(now, BackupLogic.settingsOf(settings))
+                        }.getOrNull()
                     }
+                    if (text == null) {
+                        backupNote = "Die Sicherung konnte nicht erstellt werden."
+                        return@launch
+                    }
+                    pendingExport.value = text
+                    runCatching { exportLauncher.launch(BackupLogic.fileName(now)) }
+                        .onFailure {
+                            pendingExport.value = null
+                            backupNote = "Dieses Gerät hat keine Dateiauswahl."
+                        }
+                }
             },
             modifier = Modifier
                 .focusRing(RoundedCornerShape(24.dp))
@@ -1483,9 +1512,17 @@ private fun FieldWithButton(
 @Composable
 private fun DiagnoseSection(metadata: MetadataStore) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var version by remember { mutableStateOf(0) }
     var note by remember { mutableStateOf<String?>(null) }
-    val dump = remember(version) { Diagnose.dump() }
+    val dump by produceState(initialValue = "", key1 = version) {
+        value = withContext(Dispatchers.IO) { Diagnose.dump() }
+    }
+    val hasReport by produceState(initialValue = false, key1 = version) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { metadata.reports().isNotEmpty() }.getOrDefault(false)
+        }
+    }
 
     SectionTitle("Diagnose")
     Text(
@@ -1504,18 +1541,21 @@ private fun DiagnoseSection(metadata: MetadataStore) {
     ) {
         FilledTonalButton(
             onClick = {
-                val text = Diagnose.dump().ifBlank { "Kein Protokoll vorhanden." }
-                val send = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "Nova Protokoll")
-                    putExtra(Intent.EXTRA_TEXT, text)
+                scope.launch {
+                    val text = withContext(Dispatchers.IO) { Diagnose.dump() }
+                        .ifBlank { "Kein Protokoll vorhanden." }
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "Nova Protokoll")
+                        putExtra(Intent.EXTRA_TEXT, text)
+                    }
+                    val pick = Intent.createChooser(send, "Protokoll teilen")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    note = runCatching { context.startActivity(pick) }.fold(
+                        onSuccess = { "Protokoll zum Teilen geöffnet." },
+                        onFailure = { "Teilen geht auf diesem Gerät nicht." }
+                    )
                 }
-                val pick = Intent.createChooser(send, "Protokoll teilen")
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                note = runCatching { context.startActivity(pick) }.fold(
-                    onSuccess = { "Protokoll zum Teilen geöffnet." },
-                    onFailure = { "Teilen geht auf diesem Gerät nicht." }
-                )
             },
             modifier = Modifier
                 .focusRing(RoundedCornerShape(24.dp))
@@ -1526,28 +1566,39 @@ private fun DiagnoseSection(metadata: MetadataStore) {
         ) { Text("Protokoll teilen", maxLines = 1, softWrap = false) }
         FilledTonalButton(
             onClick = {
-                Diagnose.clear()
-                version += 1
-                note = "Protokoll geleert."
+                scope.launch {
+                    withContext(Dispatchers.IO) { Diagnose.clear() }
+                    version += 1
+                    note = "Protokoll geleert."
+                }
             },
             modifier = Modifier
                 .focusRing(RoundedCornerShape(24.dp))
                 .buttonHint("Protokoll leeren", "Löscht das Fehlerprotokoll auf diesem Gerät.")
         ) { Text("Protokoll leeren", maxLines = 1, softWrap = false) }
-        if (metadata.reports().isNotEmpty()) {
+        if (hasReport) {
             FilledTonalButton(
                 onClick = {
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, "Nova Metadaten-Bericht")
-                        putExtra(Intent.EXTRA_TEXT, metadata.reportText())
+                    scope.launch {
+                        val text = withContext(Dispatchers.IO) {
+                            runCatching { metadata.reportText() }.getOrNull()
+                        }
+                        if (text == null) {
+                            note = "Der Metadaten-Bericht konnte nicht gelesen werden."
+                            return@launch
+                        }
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "Nova Metadaten-Bericht")
+                            putExtra(Intent.EXTRA_TEXT, text)
+                        }
+                        val pick = Intent.createChooser(send, "Metadaten-Bericht teilen")
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        note = runCatching { context.startActivity(pick) }.fold(
+                            onSuccess = { "Metadaten-Bericht zum Teilen geöffnet." },
+                            onFailure = { "Teilen geht auf diesem Gerät nicht." }
+                        )
                     }
-                    val pick = Intent.createChooser(send, "Metadaten-Bericht teilen")
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    note = runCatching { context.startActivity(pick) }.fold(
-                        onSuccess = { "Metadaten-Bericht zum Teilen geöffnet." },
-                        onFailure = { "Teilen geht auf diesem Gerät nicht." }
-                    )
                 },
                 modifier = Modifier
                     .focusRing(RoundedCornerShape(24.dp))

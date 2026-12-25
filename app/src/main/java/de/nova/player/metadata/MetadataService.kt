@@ -36,7 +36,7 @@ private const val RESOLVE_WAIT_MS = 20_000L
 class MetadataService(
     private val scope: CoroutineScope,
     private val store: MetadataStore,
-    private val corrections: () -> MetadataCorrections,
+    private val corrections: suspend () -> MetadataCorrections,
     private val loadDetails: suspend (Kind, SourceId, String) -> Details?,
     private val tmdbToken: suspend () -> String,
     private val mdbAuth: suspend () -> MdbListAuth?,

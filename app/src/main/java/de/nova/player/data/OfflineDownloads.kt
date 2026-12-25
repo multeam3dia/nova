@@ -5,6 +5,8 @@ import de.nova.player.core.HttpError
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
 import de.nova.player.core.SourceId
+import de.nova.player.core.readBytesLimited
+import de.nova.player.core.readTextLimited
 import de.nova.player.data.db.DownloadEntity
 import de.nova.player.data.db.DownloadQueueEntity
 import de.nova.player.data.db.NovaDatabase
@@ -755,21 +757,29 @@ class OfflineDownloads(
             // bytes follow, so a crash never leaves an unknown partial file.
             onPartial(DownloadPartial(output.partialUri, output.bytesWritten, done, tag))
             reportProgress()
+            var savedBytes = output.bytesWritten
+            var savedDone = done
+            var savedAt = System.currentTimeMillis()
             val keyCache = HashMap<String, ByteArray>()
             for (index in done until items.size) {
                 currentCoroutineContext().ensureActive()
                 val item = items[index]
-                var data = fetchBytes(item.url, headers)
                 val keyInfo = item.key
-                if (keyInfo != null) {
+                if (keyInfo == null) {
+                    // Clear segments go straight into the file, never fully into memory.
+                    streamSegment(item.url, headers, output)
+                } else {
                     val keyBytes = keyCache.getOrPut(keyInfo.uri) {
-                        fetchBytes(keyInfo.uri, headers)
+                        fetchBytes(keyInfo.uri, headers, MAX_KEY_BYTES)
                     }
                     if (keyBytes.size != 16) {
                         throw OfflineException("Die Datei ist geschützt und nicht speicherbar.")
                     }
+                    // Encrypted segments stay in memory twice (cipher and plain),
+                    // so they get a much lower limit than clear segments.
+                    val data = fetchBytes(item.url, headers, MAX_ENCRYPTED_SEGMENT_BYTES)
                     val iv = keyInfo.iv ?: DownloadLogic.sequenceIv(item.sequence)
-                    data = try {
+                    val plain = try {
                         DownloadLogic.decryptAes128(data, keyBytes, iv)
                     } catch (c: CancellationException) {
                         throw c
@@ -778,15 +788,31 @@ class OfflineDownloads(
                             "Der geschützte Abschnitt konnte nicht entschlüsselt werden."
                         )
                     }
+                    output.write(plain)
                 }
-                output.write(data)
                 output.flush()
                 done = index + 1
-                onPartial(DownloadPartial(output.partialUri, output.bytesWritten, done, tag))
                 reportProgress()
+                val now = System.currentTimeMillis()
+                // Save the resume state only after enough progress, not after
+                // every single segment. A checkpoint always ends at a full segment.
+                if (DownloadLogic.shouldSaveHlsCheckpoint(
+                        segmentsSince = done - savedDone,
+                        bytesSince = output.bytesWritten - savedBytes,
+                        elapsedMs = now - savedAt
+                    )
+                ) {
+                    onPartial(DownloadPartial(output.partialUri, output.bytesWritten, done, tag))
+                    savedBytes = output.bytesWritten
+                    savedDone = done
+                    savedAt = now
+                }
             }
             currentCoroutineContext().ensureActive()
             if (output.bytesWritten <= 0L) throw OfflineException("Die Datei ist leer.")
+            if (done != savedDone) {
+                onPartial(DownloadPartial(output.partialUri, output.bytesWritten, done, tag))
+            }
             return output.commit()
         } catch (c: CancellationException) {
             if (isTaskPaused(request.key)) output.keep() else output.abort()
@@ -910,7 +936,7 @@ class OfflineDownloads(
                     val head = if (headSize > 0) peek.readByteArray(headSize) else ByteArray(0)
                     if (HlsPlaylist.isPlaylist(String(head, Charsets.UTF_8))) {
                         useExisting?.uri?.let { PublicStorage.deletePartial(context, it) }
-                        val text = body.string()
+                        val text = readTextLimited(body, MAX_PLAYLIST_BYTES)
                         writeHls(
                             request,
                             headers,
@@ -1078,17 +1104,21 @@ class OfflineDownloads(
 
     private suspend fun fetchText(url: String, headers: Map<String, String>): Pair<String, String> =
         streamRequest(url, headers) { response ->
-            val text = response.body?.string().orEmpty()
+            val text = response.body?.let { readTextLimited(it, MAX_PLAYLIST_BYTES) }.orEmpty()
             if (!HlsPlaylist.isPlaylist(text)) throw OfflineException("Kein Stream gefunden.")
             response.request.url.toString() to text
         }
 
-    private suspend fun fetchBytes(url: String, headers: Map<String, String>): ByteArray {
+    private suspend fun fetchBytes(
+        url: String,
+        headers: Map<String, String>,
+        limitBytes: Long = MAX_SEGMENT_BYTES
+    ): ByteArray {
         var last: Throwable? = null
         for (attempt in 0..1) {
             try {
                 val bytes = streamRequest(url, headers) { response ->
-                    response.body?.bytes() ?: ByteArray(0)
+                    response.body?.let { readBytesLimited(it, limitBytes) } ?: ByteArray(0)
                 }
                 if (bytes.isEmpty()) throw OfflineException("Die Datei ist leer.")
                 return bytes
@@ -1096,6 +1126,49 @@ class OfflineDownloads(
                 throw c
             } catch (t: Throwable) {
                 last = t
+                if (attempt == 0) delay(500)
+            }
+        }
+        throw last ?: OfflineException("Download fehlgeschlagen.")
+    }
+
+    /** Streams one clear HLS segment into the output file with a size limit. */
+    private suspend fun streamSegment(
+        url: String,
+        headers: Map<String, String>,
+        output: PublicStorage.Output
+    ) {
+        var last: Throwable? = null
+        for (attempt in 0..1) {
+            var written = 0L
+            try {
+                streamRequest(url, headers) { response ->
+                    val body = response.body ?: throw OfflineException("Die Datei ist leer.")
+                    if (body.contentLength() > MAX_SEGMENT_BYTES) {
+                        throw OfflineException("Die Datei ist zu groß.")
+                    }
+                    body.byteStream().use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            written += read
+                            if (written > MAX_SEGMENT_BYTES) {
+                                throw OfflineException("Die Datei ist zu groß.")
+                            }
+                            output.write(buffer, 0, read)
+                        }
+                    }
+                    if (written <= 0L) throw OfflineException("Die Datei ist leer.")
+                }
+                return
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                last = t
+                // A retry after partial writes would append the segment twice.
+                if (written > 0L) throw t
                 if (attempt == 0) delay(500)
             }
         }
@@ -1282,6 +1355,10 @@ class OfflineDownloads(
     }
 
     companion object {
+        private const val MAX_PLAYLIST_BYTES = 4L * 1024 * 1024
+        private const val MAX_SEGMENT_BYTES = 64L * 1024 * 1024
+        private const val MAX_ENCRYPTED_SEGMENT_BYTES = 16L * 1024 * 1024
+        private const val MAX_KEY_BYTES = 64L
         private const val STATE_QUEUED = "QUEUED"
         private const val STATE_RUNNING = "RUNNING"
         private const val STATE_PAUSED = "PAUSED"

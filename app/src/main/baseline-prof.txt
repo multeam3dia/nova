@@ -1,0 +1,22 @@
+# Baseline Profile for a faster cold start.
+# Format: [flags]class->method(params)return
+# H = hot, S = startup, P = after startup. A class line preloads the class.
+# The libraries (Compose, Navigation, Media3, ...) bring their own rules.
+
+# App start
+Lde/nova/player/NovaApp;
+HSPLde/nova/player/NovaApp;->onCreate()V
+HSPLde/nova/player/NovaApp;->newImageLoader()Lcoil/ImageLoader;
+Lde/nova/player/MainActivity;
+HSPLde/nova/player/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLde/nova/player/MainActivity;->onStart()V
+
+# First screen and stores that load at start
+Lde/nova/player/ui/theme/ThemeKt;
+Lde/nova/player/ui/AppKt;
+Lde/nova/player/ui/HomeScreenKt;
+Lde/nova/player/data/SettingsStore;
+Lde/nova/player/data/Settings;
+Lde/nova/player/data/LibraryStore;
+Lde/nova/player/data/OfflineDownloads;
+Lde/nova/player/data/ContentCache;

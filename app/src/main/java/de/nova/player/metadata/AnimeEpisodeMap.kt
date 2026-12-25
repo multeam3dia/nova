@@ -7,6 +7,7 @@ import de.nova.player.core.Net
 import de.nova.player.core.Season
 import de.nova.player.core.SourceId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -14,6 +15,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -159,7 +161,7 @@ class AnimeEpisodeMapper(
         if (malId == null || season <= 0 || number <= 0) return null
         return lockFor(titleUrl).withLock {
             val ts = now()
-            var record = store.get(titleUrl)
+            var record = withContext(Dispatchers.IO) { store.get(titleUrl) }
                 ?.takeIf { it.source == source && it.malId == malId }
                 ?: AnimeEpisodeRecord(titleUrl, source, malId)
             val slug = titleUrl.substringAfterLast('/')
@@ -194,10 +196,12 @@ class AnimeEpisodeMapper(
             }
             if (missing.isNotEmpty()) {
                 val fetched = fetchCounts(source, missing) { n, url, count ->
-                    store.putSeason(
-                        titleUrl, source, malId,
-                        AnimeSeasonMap(n, url, count, start = 0, fetchedAt = ts)
-                    )
+                    withContext(Dispatchers.IO) {
+                        store.putSeason(
+                            titleUrl, source, malId,
+                            AnimeSeasonMap(n, url, count, start = 0, fetchedAt = ts)
+                        )
+                    }
                 }
                 for ((n, pair) in fetched) {
                     known[n] = AnimeSeasonMap(n, pair.first, pair.second, 0, ts)
@@ -226,7 +230,7 @@ class AnimeEpisodeMapper(
                 .sortedBy { it.season }
             if (merged != record.seasons) {
                 record = record.copy(seasons = merged)
-                store.put(record)
+                withContext(Dispatchers.IO) { store.put(record) }
             }
 
             val absolute = targetMap.start + number - 1
@@ -243,7 +247,7 @@ class AnimeEpisodeMapper(
                 }
                 if (fresh != null) {
                     record = record.copy(rules = fresh, rulesAt = ts)
-                    store.put(record)
+                    withContext(Dispatchers.IO) { store.put(record) }
                     fresh
                 } else record.rules
             }
@@ -341,7 +345,7 @@ class AnimeEpisodeMapper(
     private suspend fun fetchCounts(
         source: SourceId,
         seasons: List<Season>,
-        onCount: (Int, String, Int) -> Unit
+        onCount: suspend (Int, String, Int) -> Unit
     ): Map<Int, Pair<String, Int>> {
         return coroutineScope {
             val semaphore = Semaphore(4)

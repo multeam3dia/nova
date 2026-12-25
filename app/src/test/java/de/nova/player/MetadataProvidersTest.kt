@@ -37,7 +37,7 @@ class MetadataProvidersTest {
     @Test
     fun imdbSuggestionMapsTitlesAndSkipsPeople() = runBlocking {
         var seen = ""
-        Net.transport = { url ->
+        Net.apiTransport = { url, _, _ ->
             seen = url
             """{"d":[{"id":"tt5753856","l":"Dark","y":2017,"qid":"tvSeries"},{"id":"nm123","l":"Dark","qid":"name"},{"id":"tt0000002","l":"Dark","y":2020,"qid":"movie"}]}"""
         }
@@ -50,7 +50,7 @@ class MetadataProvidersTest {
     @Test
     fun imdbSuggestionRetriesWithoutParenthesizedYear() = runBlocking {
         val urls = mutableListOf<String>()
-        Net.transport = { url ->
+        Net.apiTransport = { url, _, _ ->
             urls += url
             if (url.contains("kanon_%282006%29")) """{"d":[]}"""
             else """{"d":[{"id":"tt0928093","l":"Kanon","y":2006,"qid":"tvSeries"}]}"""
@@ -62,7 +62,7 @@ class MetadataProvidersTest {
 
     @Test
     fun imdbSuggestionErrorIsNotTreatedAsEmpty() = runBlocking {
-        Net.transport = { url -> throw HttpError(500, url) }
+        Net.apiTransport = { url, _, _ -> throw HttpError(500, url) }
         val error = runCatching { ImdbSuggestionClient().search("Dark", 2017, Kind.SERIES) }.exceptionOrNull()
         assertTrue(error is HttpError)
     }

@@ -18,7 +18,7 @@ class ImdbSuggestionClient : MetadataProvider {
         for (query in MetadataMatcher.searchQueries(title)) {
             val slug = query.trim().lowercase(Locale.ROOT).replace(Regex("""\s+"""), "_")
             val url = "https://v3.sg.media-imdb.com/suggestion/titles/x/${enc(slug)}.json?includeVideos=0"
-            val root = Net.json.parseToJsonElement(Net.text(url)).jsonObject
+            val root = Net.json.parseToJsonElement(Net.apiText(url)).jsonObject
             val list = root["d"] as? JsonArray ?: continue
             for (el in list) {
                 val obj = el as? JsonObject ?: continue

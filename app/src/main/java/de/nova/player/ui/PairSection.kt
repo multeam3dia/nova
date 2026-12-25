@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -18,6 +20,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import de.nova.player.data.BackupLogic
 import de.nova.player.data.Diagnose
@@ -48,6 +51,7 @@ fun PairSection(store: SettingsStore, settings: Settings, library: LibraryStore)
     val listLabel = settings.savedList.label
     var busy by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf<String?>(null) }
+    var enteredCode by remember { mutableStateOf("") }
     var status by remember { mutableStateOf<String?>(null) }
     var host by remember { mutableStateOf<PairHost?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
@@ -65,16 +69,19 @@ fun PairSection(store: SettingsStore, settings: Settings, library: LibraryStore)
     Text(
         text = "Überträgt $listLabel, Fortschritt und Einstellungen des Profils " +
             "„${Profiles.label(settings.profile)}“ im gleichen WLAN auf ein anderes Gerät mit Nova. " +
-            "Zugangsdaten und Schlüssel bleiben auf diesem Gerät.",
+            "Zugangsdaten und Schlüssel bleiben auf diesem Gerät. Die Übertragung ist verschlüsselt.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
     )
     Text(
         text = if (isTv) {
-            "Am Handy „Ans TV senden“ wählen. Der Code gilt nur für diese Übertragung."
+            "Am Handy den oben angezeigten Code eingeben und „Ans TV senden“ wählen. " +
+                "Der Code gilt nur für diese Übertragung und wird nicht im WLAN gesendet. " +
+                "Beide Geräte brauchen die aktuelle Nova-Version."
         } else {
-            "Am TV zuerst „Vom Handy empfangen“ starten."
+            "Am TV zuerst „Vom Handy empfangen“ starten und den angezeigten Code hier eingeben. " +
+                "Beide Geräte brauchen die aktuelle Nova-Version."
         },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -83,11 +90,26 @@ fun PairSection(store: SettingsStore, settings: Settings, library: LibraryStore)
     val shownCode = code
     if (shownCode != null) {
         Text(
-            text = "Code: $shownCode",
+            text = "Code: ${shownCode.chunked(4).joinToString(" ")}",
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+    }
+    if (!isTv) {
+        OutlinedTextField(
+            value = enteredCode,
+            onValueChange = { input ->
+                enteredCode = input.filter { it.isDigit() }.take(PairProtocol.CODE_LENGTH)
+            },
+            label = { Text("Code vom TV") },
+            singleLine = true,
+            enabled = !busy,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 4.dp)
         )
     }
     FlowRow(
@@ -150,17 +172,32 @@ fun PairSection(store: SettingsStore, settings: Settings, library: LibraryStore)
             FilledTonalButton(
                 onClick = {
                     if (busy) return@FilledTonalButton
+                    if (!PairProtocol.isValidCode(enteredCode)) {
+                        status = "Bitte den 16-stelligen Code vom TV eingeben."
+                        return@FilledTonalButton
+                    }
+                    val transferCode = enteredCode
                     busy = true
                     status = "Suche TV im WLAN …"
-                    val bundle = library.exportBackup(
-                        System.currentTimeMillis(),
-                        BackupLogic.settingsOf(settings)
-                    )
                     job = scope.launch {
+                        val bundle = withContext(Dispatchers.IO) {
+                            runCatching {
+                                library.exportBackup(
+                                    System.currentTimeMillis(),
+                                    BackupLogic.settingsOf(settings)
+                                )
+                            }.getOrNull()
+                        }
+                        if (bundle == null) {
+                            busy = false
+                            status = "Sicherung konnte nicht erstellt werden."
+                            return@launch
+                        }
                         val result = withContext(Dispatchers.IO) {
                             val running = coroutineContext[Job]
                             PairClient.send(
                                 bundle = bundle,
+                                code = transferCode,
                                 onStatus = { text ->
                                     scope.launch { if (busy) status = text }
                                 },
@@ -169,8 +206,10 @@ fun PairSection(store: SettingsStore, settings: Settings, library: LibraryStore)
                         }
                         busy = false
                         status = when (result) {
-                            PairClient.Result.Sent ->
+                            PairClient.Result.Sent -> {
+                                enteredCode = ""
                                 "Fertig. Der TV hat die Daten übernommen."
+                            }
                             is PairClient.Result.Failed -> result.message
                         }
                         Diagnose.log(
@@ -186,7 +225,7 @@ fun PairSection(store: SettingsStore, settings: Settings, library: LibraryStore)
                     .focusRing(RoundedCornerShape(24.dp))
                     .buttonHint(
                         "Ans TV senden",
-                        "Sucht den TV im gleichen WLAN und sendet $listLabel, Fortschritt und Einstellungen."
+                        "Sucht den TV im gleichen WLAN und sendet $listLabel, Fortschritt und Einstellungen verschlüsselt. Dafür ist der Code vom TV nötig."
                     )
             ) {
                 Text(if (busy) "Suche TV …" else "Ans TV senden", maxLines = 1, softWrap = false)

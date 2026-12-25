@@ -1,6 +1,5 @@
 package de.nova.player.ui
 
-import android.view.KeyEvent
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,7 +44,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -53,17 +51,13 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -74,17 +68,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import de.nova.player.NovaApp
 import de.nova.player.core.Card
-import de.nova.player.core.Details
-import de.nova.player.core.Errors
 import de.nova.player.data.QuickInfoArea
-import de.nova.player.data.TitleInfoLogic
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.launch
 
 /** Result of one network call, shown by every screen. */
 sealed interface Load<out T> {
@@ -111,6 +97,7 @@ private fun posterTitleStyle(): TextStyle =
 fun PosterCard(
     card: Card,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null,
     /** A small label on the cover tells a film from a series and an anime. */
     showKind: Boolean = false,
@@ -119,8 +106,7 @@ fun PosterCard(
     /** Called when the cover takes or loses the focus. */
     onFocusState: ((Boolean) -> Unit)? = null,
     /** A long press opens the quick info instead of the title page. */
-    onLongPress: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    onLongPress: (() -> Unit)? = null
 ) {
     val isTv = LocalIsTv.current
     var wasFocused by remember { mutableStateOf(false) }
@@ -291,7 +277,11 @@ fun PosterGrid(
         ) {
             // A cover keeps its key when the list around it changes, so a filter
             // or a new page never throws the focus away.
-            gridItemsIndexed(items, key = { _, card -> card.url }) { index, card ->
+            gridItemsIndexed(
+                items,
+                key = { _, card -> card.url },
+                contentType = { _, _ -> "card" }
+            ) { index, card ->
                 val cardRequester = remember(card.url) { FocusRequester() }
                 Box(
                     modifier = Modifier.fillMaxWidth(),
@@ -313,7 +303,11 @@ fun PosterGrid(
             if (footer != null) {
                 // A fixed key keeps the button alive while covers arrive above it.
                 // Without it the remote loses the focus on "Mehr laden".
-                item(key = "footer", span = { GridItemSpan(maxLineSpan) }) { footer() }
+                item(
+                    key = "footer",
+                    span = { GridItemSpan(maxLineSpan) },
+                    contentType = "footer"
+                ) { footer() }
             }
         }
     }
@@ -463,7 +457,7 @@ fun ChipRow(
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        itemsIndexed(labels) { index, label ->
+        itemsIndexed(labels, contentType = { _, _ -> "chip" }) { index, label ->
             ChoiceChip(
                 label = label,
                 chosen = index == selected,

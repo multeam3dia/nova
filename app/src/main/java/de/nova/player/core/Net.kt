@@ -8,15 +8,20 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Dns
 import okhttp3.FormBody
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.JavaNetCookieJar
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.ResponseBody
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import org.jsoup.parser.Parser
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.CookieManager
 import java.net.CookiePolicy
@@ -41,6 +46,9 @@ object Net {
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
+    /** Upper limit for one text response, so a faulty server cannot exhaust the memory. */
+    const val MAX_BODY_BYTES = 16L * 1024 * 1024
+
     val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     private val cookies = JavaNetCookieJar(CookieManager(null, CookiePolicy.ACCEPT_ALL))
@@ -64,6 +72,17 @@ object Net {
             .callTimeout(0, TimeUnit.SECONDS)
             .build()
     }
+
+    /**
+     * API calls use HTTPS only. A redirect to plain HTTP is also blocked,
+     * so tokens and API keys never travel in clear text.
+     */
+    val apiClient: OkHttpClient = client.newBuilder()
+        .addNetworkInterceptor { chain ->
+            requireHttps(chain.request().url)
+            chain.proceed(chain.request())
+        }
+        .build()
 
     /** IPv4 goes first, so a broken IPv6 route cannot block the first connect. */
     internal fun ipv4First(addresses: List<InetAddress>): List<InetAddress> =
@@ -147,7 +166,7 @@ object Net {
                             )
                             return
                         }
-                        val body = resp.body?.string().orEmpty()
+                        val body = resp.body?.let { readTextLimited(it, MAX_BODY_BYTES) }.orEmpty()
                         trace("$target: HTTP ${resp.code} nach ${elapsedMs()} ms")
                         if (cont.isActive) cont.resume(HttpResult(resp.request.url.toString(), body))
                     }
@@ -177,19 +196,28 @@ object Net {
     /** Test seam for API calls with PUT/POST form or DELETE. */
     var apiSendTransport: (suspend (method: String, url: String, headers: Map<String, String>, form: Map<String, String>?) -> String)? = null
 
+    /** Rejects an API address that is not HTTPS before any request starts. */
+    private fun apiUrl(url: String): String {
+        val parsed = url.toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("API-Adresse ist ungültig.")
+        requireHttps(parsed)
+        return url
+    }
+
     suspend fun apiSend(
         method: String,
         url: String,
         headers: Map<String, String> = emptyMap(),
         form: Map<String, String>? = null
     ): String {
-        apiSendTransport?.let { return it(method, url, headers, form) }
+        val target = apiUrl(url)
+        apiSendTransport?.let { return it(method, target, headers, form) }
         val verb = method.uppercase(Locale.US)
         val body = form?.let { fields ->
             FormBody.Builder().apply { fields.forEach { (k, v) -> add(k, v) } }.build()
         }
         val builder = Request.Builder()
-            .url(url)
+            .url(target)
             .header("User-Agent", UA)
             .header("Accept", "application/json")
             .apply { headers.forEach { (k, v) -> header(k, v) } }
@@ -199,18 +227,19 @@ object Net {
             "DELETE" -> builder.delete()
             else -> builder.method(verb, body)
         }
-        return execute(builder.build()).body
+        return execute(builder.build(), apiClient).body
     }
 
     suspend fun apiText(url: String, headers: Map<String, String> = emptyMap()): String {
-        apiTransport?.let { return it(url, headers, null) }
+        val target = apiUrl(url)
+        apiTransport?.let { return it(target, headers, null) }
         val request = Request.Builder()
-            .url(url)
+            .url(target)
             .header("User-Agent", UA)
             .header("Accept", "application/json")
             .apply { headers.forEach { (k, v) -> header(k, v) } }
             .build()
-        return execute(request).body
+        return execute(request, apiClient).body
     }
 
     suspend fun apiPostJson(
@@ -218,16 +247,17 @@ object Net {
         json: String,
         headers: Map<String, String> = emptyMap()
     ): String {
-        jsonTransport?.let { return it(url, headers, json) }
+        val target = apiUrl(url)
+        jsonTransport?.let { return it(target, headers, json) }
         val request = Request.Builder()
-            .url(url)
+            .url(target)
             .post(json.toRequestBody("application/json".toMediaType()))
             .header("User-Agent", UA)
             .header("Accept", "application/json")
             .header("Content-Type", "application/json")
             .apply { headers.forEach { (k, v) -> header(k, v) } }
             .build()
-        return execute(request).body
+        return execute(request, apiClient).body
     }
 
     suspend fun apiPostForm(
@@ -235,16 +265,17 @@ object Net {
         fields: Map<String, String>,
         headers: Map<String, String> = emptyMap()
     ): String {
-        apiTransport?.let { return it(url, headers, fields) }
+        val target = apiUrl(url)
+        apiTransport?.let { return it(target, headers, fields) }
         val form = FormBody.Builder().apply { fields.forEach { (k, v) -> add(k, v) } }.build()
         val request = Request.Builder()
-            .url(url)
+            .url(target)
             .post(form)
             .header("User-Agent", UA)
             .header("Accept", "application/json")
             .apply { headers.forEach { (k, v) -> header(k, v) } }
             .build()
-        return execute(request).body
+        return execute(request, apiClient).body
     }
 
     suspend fun text(
@@ -404,7 +435,42 @@ object Net {
         }
     }
 
-    fun unescapeHtml(s: String): String = Jsoup.parse(s).text().ifBlank { s }
+    private val HTML_SCRIPT_STYLE = Regex(
+        """<(script|style)\b[^>]*>.*?(?:</\1\s*>|$)""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val HTML_BREAK = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
+    private val HTML_BLOCK = Regex(
+        """</?(?:p|div|li|ul|ol|h[1-6]|tr|td|th|section|article|blockquote|pre)\b[^>]*>""",
+        RegexOption.IGNORE_CASE
+    )
+    private val HTML_TAG = Regex("""<[^>]*>""")
+    private val HTML_SPACE = Regex("""\s+""")
+    private val HTML_ENTITY =
+        Regex("""&(#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z][a-zA-Z0-9]+);""")
+
+    /**
+     * Decodes HTML entities with Jsoup's entity decoder and drops tags and
+     * script/style blocks, like Jsoup's text() did, but without parsing a
+     * whole document for every link.
+     */
+    fun unescapeHtml(s: String): String {
+        if (s.indexOf('&') < 0 && s.indexOf('<') < 0) return s.trim().ifBlank { s }
+        var out = s
+        if ('<' in out) {
+            out = HTML_SCRIPT_STYLE.replace(out, " ")
+            out = HTML_BREAK.replace(out, " ")
+            out = HTML_BLOCK.replace(out, " ")
+            out = HTML_TAG.replace(out, "")
+        }
+        if ('&' in out) {
+            out = HTML_ENTITY.replace(out) { match ->
+                Parser.unescapeEntities(match.value, false)
+            }
+        }
+        out = HTML_SPACE.replace(out, " ").trim()
+        return out.ifBlank { s }
+    }
 
     private fun parseRetryAfter(raw: String?): Long? {
         val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -433,6 +499,38 @@ object Net {
         }
         return null
     }
+}
+
+/** Reads text with a size limit, so a faulty server cannot exhaust the memory. */
+internal fun readTextLimited(body: ResponseBody, limitBytes: Long): String {
+    val charset = body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+    return String(readBytesLimited(body, limitBytes), charset)
+}
+
+/** Reads bytes with a size limit; throws when the response is larger. */
+internal fun readBytesLimited(body: ResponseBody, limitBytes: Long): ByteArray {
+    val declared = body.contentLength()
+    if (declared > limitBytes) throw IOException("Antwort ist zu groß.")
+    val out = ByteArrayOutputStream(
+        if (declared in 1..limitBytes) declared.toInt() else 16 * 1024
+    )
+    body.byteStream().use { input ->
+        val buffer = ByteArray(16 * 1024)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > limitBytes) throw IOException("Antwort ist zu groß.")
+            out.write(buffer, 0, read)
+        }
+    }
+    return out.toByteArray()
+}
+
+/** API calls use HTTPS only, so secrets never travel without encryption. */
+internal fun requireHttps(url: HttpUrl) {
+    if (!url.isHttps) throw IOException("API-Aufruf nur über HTTPS erlaubt: ${url.host}")
 }
 
 class HttpError(

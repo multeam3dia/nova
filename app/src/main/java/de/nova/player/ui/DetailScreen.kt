@@ -99,9 +99,11 @@ import de.nova.player.tracking.TrackingPlan
 import de.nova.player.tracking.TrackingSelection
 import de.nova.player.tracking.TrackingService
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Download dialog state for one episode of the current season. */
 private data class PendingDownload(
@@ -133,10 +135,12 @@ fun DetailScreen(
     var activeUrl by remember(url) { mutableStateOf(url) }
     var activeSource by remember(url) { mutableStateOf(initialSource) }
     fun normalize(d: Details): Details = if (d.kind == kind) d else d.copy(kind = kind)
-    fun metaFor(d: Details) = metadata?.get(d.url) ?: metadata?.get(activeUrl)
-    fun detailsLine(d: Details, cached: Boolean): String =
+    suspend fun metaFor(d: Details) = withContext(Dispatchers.IO) {
+        metadata?.get(d.url) ?: metadata?.get(activeUrl)
+    }
+    suspend fun detailsLine(d: Details, cached: Boolean): String =
         TitleDiagnose.detailsLine(d, kind, activeSource.id, cached, metaFor(d))
-    fun episodesLine(d: Details, season: Season, list: List<Episode>, cached: Boolean): String =
+    suspend fun episodesLine(d: Details, season: Season, list: List<Episode>, cached: Boolean): String =
         TitleDiagnose.episodesLine(d, kind, activeSource.id, season, list, cached, metaFor(d))
     var details by remember(url) { mutableStateOf<Load<Details>>(Load.Loading) }
     var episodes by remember(url) { mutableStateOf<Load<List<Episode>>>(Load.Idle) }
@@ -271,10 +275,12 @@ fun DetailScreen(
             }
         }
         val loadUrl = activeUrl
-        val cached = cache.details(loadUrl)
+        val cached = withContext(Dispatchers.IO) { cache.details(loadUrl) }
         if (cached != null) {
             val normalized = normalize(cached)
-            if (normalized != cached) cache.putDetails(loadUrl, normalized)
+            if (normalized != cached) {
+                withContext(Dispatchers.IO) { cache.putDetails(loadUrl, normalized) }
+            }
             details = Load.Ok(normalized)
             if (logGate.takeDetails(loadUrl)) {
                 Diagnose.log("Details", detailsLine(normalized, cached = true))
@@ -284,7 +290,7 @@ fun DetailScreen(
         details = Load.Loading
         details = try {
             val fetched = normalize(activeSource.details(loadUrl))
-            cache.putDetails(loadUrl, fetched)
+            withContext(Dispatchers.IO) { cache.putDetails(loadUrl, fetched) }
             if (logGate.takeDetails(loadUrl)) {
                 Diagnose.log("Details", detailsLine(fetched, cached = false))
             }
@@ -356,7 +362,7 @@ fun DetailScreen(
         val d = loaded ?: return@LaunchedEffect
         val index = seasonIndex ?: return@LaunchedEffect
         val season = d.seasons.getOrNull(index) ?: return@LaunchedEffect
-        val cached = cache.episodes(season.url)
+        val cached = withContext(Dispatchers.IO) { cache.episodes(season.url) }
         if (cached != null) {
             episodes = Load.Ok(cached)
             if (logGate.takeEpisodes(season.url)) {
@@ -367,7 +373,7 @@ fun DetailScreen(
         episodes = Load.Loading
         episodes = try {
             val fetched = activeSource.episodes(season.url)
-            cache.putEpisodes(season.url, fetched)
+            withContext(Dispatchers.IO) { cache.putEpisodes(season.url, fetched) }
             if (logGate.takeEpisodes(season.url)) {
                 Diagnose.log("Folgen", episodesLine(d, season, fetched, cached = false))
             }
@@ -483,7 +489,7 @@ fun DetailScreen(
                     } else null
                 Box(Modifier.fillMaxSize()) {
                     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
-                    item(key = "header") {
+                    item(key = "header", contentType = "header") {
                         Header(
                             d = d,
                             posterFallback = posterFallback,
@@ -506,7 +512,7 @@ fun DetailScreen(
                         )
                     }
                     if (!d.single && d.seasons.isNotEmpty()) {
-                        item(key = "seasons") {
+                        item(key = "seasons", contentType = "seasons") {
                             if (chosenSeason == null) {
                                 Spacer(Modifier.height(48.dp))
                             } else {
@@ -532,8 +538,14 @@ fun DetailScreen(
                         }
                     }
                     when (val e = episodes) {
-                        Load.Idle, Load.Loading -> item(key = "episodes-loading") { InlineSpinner() }
-                        is Load.Fail -> item(key = "episodes-error") {
+                        Load.Idle, Load.Loading -> item(
+                            key = "episodes-loading",
+                            contentType = "episodes-loading"
+                        ) { InlineSpinner() }
+                        is Load.Fail -> item(
+                            key = "episodes-error",
+                            contentType = "episodes-error"
+                        ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -664,7 +676,7 @@ fun DetailScreen(
                             if (!d.single && list.isNotEmpty()) {
                                 val watched = LibraryLogic.watchedCount(list, progress)
                                 val next = LibraryLogic.nextUnwatched(list, progress)
-                                item(key = "episode-controls") {
+                                item(key = "episode-controls", contentType = "episode-controls") {
                                     EpisodeControls(
                                         watched = watched,
                                         total = list.size,
@@ -682,7 +694,7 @@ fun DetailScreen(
                                     )
                                 }
                                 if (blocks.size > 1) {
-                                    item(key = "episode-blocks") {
+                                    item(key = "episode-blocks", contentType = "episode-blocks") {
                                         ChipRow(
                                             labels = blocks.map { it.label },
                                             selected = activeBlock,
@@ -699,7 +711,7 @@ fun DetailScreen(
                                 }
                             }
                             if (!d.single && list.isNotEmpty() && shown.isEmpty()) {
-                                item(key = "all-watched") {
+                                item(key = "all-watched", contentType = "all-watched") {
                                     Text(
                                         text = if (seasonAllWatched) "Alle Folgen gesehen."
                                         else "In diesem Bereich sind alle Folgen gesehen.",
@@ -709,7 +721,7 @@ fun DetailScreen(
                                     )
                                 }
                             }
-                            items(shown, key = { it.url }) { episode ->
+                            items(shown, key = { it.url }, contentType = { "episode" }) { episode ->
                                 val entry = progress[episode.url]
                                 EpisodeRow(
                                     episode = episode,
@@ -749,7 +761,9 @@ fun DetailScreen(
                             }
                         }
                     }
-                    item(key = "bottom-space") { Spacer(Modifier.height(24.dp)) }
+                    item(key = "bottom-space", contentType = "bottom-space") {
+                        Spacer(Modifier.height(24.dp))
+                    }
                     }
                     // Busy and error notes stay visible at any scroll position.
                     if (markBusy || markNote != null) {

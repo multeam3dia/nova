@@ -42,6 +42,7 @@ class SkipStore(
 
     fun get(key: String, now: Long): List<SkipStamp>? = getCached(key, now)?.stamps
 
+    @Synchronized
     fun getCached(key: String, now: Long): Cached? {
         load()
         val entry = entries[key] ?: return null
@@ -50,6 +51,7 @@ class SkipStore(
         return if (age in 0..ttl) Cached(entry.stamps, entry.source) else null
     }
 
+    @Synchronized
     fun put(key: String, stamps: List<SkipStamp>, now: Long, source: String? = null) {
         load()
         entries[key] = Entry(key, stamps, now, source)

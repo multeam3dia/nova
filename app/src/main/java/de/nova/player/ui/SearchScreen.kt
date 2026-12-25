@@ -415,7 +415,7 @@ private fun HistoryRow(
     ) {
         // A key keeps a history chip in place when a new term comes on top,
         // so the remote does not lose the focus on it.
-        items(history, key = { "h_$it" }) { text ->
+        items(history, key = { "h_$it" }, contentType = { "history" }) { text ->
             FilterChip(
                 selected = false,
                 onClick = { onSelect(text) },
@@ -428,7 +428,7 @@ private fun HistoryRow(
                     )
             )
         }
-        item(key = "clear") {
+        item(key = "clear", contentType = "clear") {
             IconButton(
                 onClick = onClear,
                 modifier = Modifier

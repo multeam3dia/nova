@@ -2,11 +2,13 @@ package de.nova.player.metadata
 
 import de.nova.player.core.Net
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -117,7 +119,7 @@ class SkipEpisodeMapper(
         fetch: suspend (Int) -> List<ServiceSeason>
     ): List<ServiceSeason>? {
         val ts = now()
-        val cached = store.get(key)
+        val cached = withContext(Dispatchers.IO) { store.get(key) }
         if (cached != null && ts - cached.fetchedAt in 0..TTL_MS && cached.seasons.isNotEmpty()) {
             return cached.seasons
         }
@@ -130,7 +132,7 @@ class SkipEpisodeMapper(
             null
         }
         if (!fresh.isNullOrEmpty()) {
-            store.put(key, fresh, ts)
+            withContext(Dispatchers.IO) { store.put(key, fresh, ts) }
             return fresh
         }
         return cached?.seasons?.takeIf { it.isNotEmpty() }

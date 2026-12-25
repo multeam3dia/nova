@@ -8,7 +8,7 @@ import java.util.Locale
 
 /**
  * A small error log in the app. It keeps the last entries in memory, saves an
- * uncaught crash to a file and hides links and tokens before it stores them.
+ * uncaught crash to a file and hides links and tokens before it shares them.
  */
 object Diagnose {
 
@@ -20,6 +20,17 @@ object Diagnose {
     private var seq = 0L
     private var crashFile: File? = null
     private var installed = false
+
+    private val linkPattern = Regex("""https?://\S+""")
+    private val wwwPattern = Regex("""\bwww\.\S+""", RegexOption.IGNORE_CASE)
+    private val secretPattern = Regex(
+        """\b(?:bearer|token|password|passwort|secret|api[_-]?key|code)\s*[=:]?\s*\S+""",
+        RegexOption.IGNORE_CASE
+    )
+    // A lowercase page slug is no secret. Tokens with upper case, digits
+    // only or hex-like parts stay hidden.
+    private val tokenPattern =
+        Regex("""\b(?![a-z0-9-]*[g-z][a-z0-9-]*\b)[A-Za-z0-9_\-]{24,}\b""")
 
     /** Hooks into crashes once and names the file for the last crash. */
     fun init(app: Application) {
@@ -42,8 +53,9 @@ object Diagnose {
     }
 
     fun log(tag: String, message: String) {
+        // Lines stay raw in memory. scrub() runs only for shared output.
         synchronized(this) {
-            lines.addLast("${stampLocked()} $tag: ${scrub(message)}")
+            lines.addLast("${stampLocked()} $tag: $message")
             while (lines.size > MAX_LINES) lines.removeFirst()
         }
     }
@@ -63,7 +75,8 @@ object Diagnose {
         }.getOrNull().orEmpty()
         val entries = synchronized(this) { lines.toList() }
         val body = entries.joinToString("\n")
-        return listOf(crash, body).filter { it.isNotBlank() }.joinToString("\n\n")
+        val text = listOf(crash, body).filter { it.isNotBlank() }.joinToString("\n\n")
+        return if (text.isBlank()) "" else scrub(text)
     }
 
     fun hasCrash(): Boolean = runCatching {
@@ -97,16 +110,10 @@ object Diagnose {
      * line, so the log can be shared without private data.
      */
     fun scrub(text: String): String {
-        var out = Regex("""https?://\S+""").replace(text, "[Link]")
-        out = Regex("""\bwww\.\S+""", RegexOption.IGNORE_CASE).replace(out, "[Link]")
-        out = Regex(
-            """\b(?:bearer|token|password|passwort|secret|api[_-]?key|code)\s*[=:]?\s*\S+""",
-            RegexOption.IGNORE_CASE
-        ).replace(out, "[verborgen]")
-        // A lowercase page slug is no secret. Tokens with upper case, digits
-        // only or hex-like parts stay hidden.
-        out = Regex("""\b(?![a-z0-9-]*[g-z][a-z0-9-]*\b)[A-Za-z0-9_\-]{24,}\b""")
-            .replace(out, "[verborgen]")
+        var out = linkPattern.replace(text, "[Link]")
+        out = wwwPattern.replace(out, "[Link]")
+        out = secretPattern.replace(out, "[verborgen]")
+        out = tokenPattern.replace(out, "[verborgen]")
         return out
     }
 }

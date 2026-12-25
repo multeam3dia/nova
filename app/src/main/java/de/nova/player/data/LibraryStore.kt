@@ -68,6 +68,17 @@ data class LibrarySnapshot(
     val watchlist: Map<String, WatchEntry> = emptyMap()
 )
 
+/** Runs a library load and reports an error, but never swallows cancellation. */
+suspend fun runLibraryLoad(load: suspend () -> Unit, onError: (Throwable) -> Unit) {
+    try {
+        load()
+    } catch (c: CancellationException) {
+        throw c
+    } catch (t: Throwable) {
+        onError(t)
+    }
+}
+
 /** Reads the old JSON file. Kept separate so a test can check it without Android. */
 object LegacyLibrary {
 
@@ -198,6 +209,7 @@ class LibraryStore(
     /** Brings the old JSON file into the database, once. */
     suspend fun load() = withContext(Dispatchers.IO) {
         importLock.withLock {
+            if (profile != DEFAULT_PROFILE) return@withLock
             if (imported) return@withLock
             imported = true
             val legacy = File(context.filesDir, "library.json")
@@ -321,23 +333,37 @@ class LibraryStore(
      */
     suspend fun importBackup(backup: LibraryBackup): Pair<Int, Int> =
         withContext(Dispatchers.IO) {
-            val progress = backup.progress.filter { it.key.isNotBlank() && it.url.isNotBlank() }
-            val watchlist = backup.watchlist.filter { it.url.isNotBlank() && it.title.isNotBlank() }
-            val newerProgress = BackupLogic.mergeProgress(_progress.value, progress)
-            val newerWatch = BackupLogic.mergeWatchlist(_watchlist.value, watchlist)
-            if (newerProgress.isNotEmpty()) {
-                progressLock.withLock {
-                    dao.upsertProgress(newerProgress.map { it.toEntity(profile) })
+            // Old file first, then wait for both lists. A backup must merge with
+            // the stored rows, never with the empty start values of the flows.
+            load()
+            val counts = BackupLogic.afterLoaded(_progressLoaded, _loaded) {
+                importLock.withLock {
+                    val progress = backup.progress.filter {
+                        it.key.isNotBlank() && it.url.isNotBlank()
+                    }
+                    val watchlist = backup.watchlist.filter {
+                        it.url.isNotBlank() && it.title.isNotBlank()
+                    }
+                    val newerProgress = BackupLogic.mergeProgress(_progress.value, progress)
+                    val newerWatch = BackupLogic.mergeWatchlist(_watchlist.value, watchlist)
+                    if (newerProgress.isNotEmpty()) {
+                        progressLock.withLock {
+                            dao.upsertProgress(newerProgress.map { it.toEntity(profile) })
+                            _progress.value =
+                                _progress.value + newerProgress.associateBy { it.key }
+                        }
+                    }
+                    if (newerWatch.isNotEmpty()) {
+                        watchLock.withLock {
+                            dao.upsertWatch(newerWatch.map { it.toEntity(profile) })
+                            _watchlist.value =
+                                _watchlist.value + newerWatch.associateBy { it.url }
+                        }
+                    }
+                    newerProgress.size to newerWatch.size
                 }
-                _progress.value = _progress.value + newerProgress.associateBy { it.key }
-            }
-            if (newerWatch.isNotEmpty()) {
-                watchLock.withLock {
-                    dao.upsertWatch(newerWatch.map { it.toEntity(profile) })
-                    _watchlist.value = _watchlist.value + newerWatch.associateBy { it.url }
-                }
-            }
-            newerProgress.size to newerWatch.size
+            } ?: throw IllegalStateException("Die gespeicherten Listen sind noch nicht geladen.")
+            counts
         }
 
     companion object {

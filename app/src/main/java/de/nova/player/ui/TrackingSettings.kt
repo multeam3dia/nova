@@ -569,9 +569,12 @@ private fun DeviceCodeConnect(
     var note by remember(profile) { mutableStateOf<String?>(null) }
     var pollJob by remember(profile) { mutableStateOf<Job?>(null) }
     var starting by remember(profile) { mutableStateOf(false) }
-
+    // The poll keeps running while the code is entered in the browser.
     DisposableEffect(profile) {
-        onDispose { pollJob?.cancel() }
+        onDispose {
+            pollJob?.cancel()
+            pollJob = null
+        }
     }
 
     fun stopPolling() {

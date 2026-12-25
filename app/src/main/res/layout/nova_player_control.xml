@@ -1,99 +1,108 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Based on the Media3 PlayerControlView layout (Apache License 2.0).
      Added the aspect ratio button btn_aspect_ratio, the next-episode button
-     btn_next_episode, the phone lock button btn_lock and the TV skip button btn_skip. -->
+     btn_next_episode, the phone lock button btn_lock and the TV skip button btn_skip.
+     Colors and sizes are own copies, so no private Media3 resources are used. -->
 <merge xmlns:android="http://schemas.android.com/apk/res/android">
 
-  <View android:id="@id/exo_controls_background"
+  <View android:id="@+id/exo_controls_background"
       android:layout_width="0dp"
       android:layout_height="0dp"
-      android:background="@color/exo_black_opacity_60"/>
+      android:background="@color/nova_player_scrim"/>
 
-  <FrameLayout android:id="@id/exo_bottom_bar"
+  <FrameLayout android:id="@+id/exo_bottom_bar"
       android:layout_width="match_parent"
-      android:layout_height="@dimen/exo_styled_bottom_bar_height"
-      android:layout_marginTop="@dimen/exo_styled_bottom_bar_margin_top"
+      android:layout_height="@dimen/nova_player_bottom_bar_height"
+      android:layout_marginTop="@dimen/nova_player_bottom_bar_margin_top"
       android:layout_gravity="bottom"
-      android:background="@color/exo_bottom_bar_background"
+      android:background="@color/nova_player_bottom_bar_background"
       android:layoutDirection="ltr">
 
-    <LinearLayout android:id="@id/exo_time"
+    <LinearLayout android:id="@+id/exo_time"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:paddingStart="@dimen/exo_styled_bottom_bar_time_padding"
-        android:paddingEnd="@dimen/exo_styled_bottom_bar_time_padding"
-        android:paddingLeft="@dimen/exo_styled_bottom_bar_time_padding"
-        android:paddingRight="@dimen/exo_styled_bottom_bar_time_padding"
+        android:paddingStart="@dimen/nova_player_bottom_bar_time_padding"
+        android:paddingEnd="@dimen/nova_player_bottom_bar_time_padding"
+        android:paddingLeft="@dimen/nova_player_bottom_bar_time_padding"
+        android:paddingRight="@dimen/nova_player_bottom_bar_time_padding"
         android:layout_gravity="center_vertical|start"
         android:layoutDirection="ltr">
 
-      <TextView android:id="@id/exo_position"
+      <TextView android:id="@+id/exo_position"
           style="@style/ExoStyledControls.TimeText.Position"/>
 
       <TextView
           style="@style/ExoStyledControls.TimeText.Separator"/>
 
-      <TextView android:id="@id/exo_duration"
+      <TextView android:id="@+id/exo_duration"
           style="@style/ExoStyledControls.TimeText.Duration"/>
 
     </LinearLayout>
 
-    <LinearLayout android:id="@id/exo_basic_controls"
+    <LinearLayout android:id="@+id/exo_basic_controls"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="center_vertical|end"
         android:layoutDirection="ltr">
 
-      <ImageButton android:id="@id/exo_vr"
-          style="@style/ExoStyledControls.Button.Bottom.VR"/>
+      <ImageButton android:id="@+id/exo_vr"
+          style="@style/ExoStyledControls.Button.Bottom.VR"
+          android:contentDescription="@string/player_vr"/>
 
-      <ImageButton android:id="@id/exo_shuffle"
-          style="@style/ExoStyledControls.Button.Bottom.Shuffle"/>
+      <ImageButton android:id="@+id/exo_shuffle"
+          style="@style/ExoStyledControls.Button.Bottom.Shuffle"
+          android:contentDescription="@string/player_shuffle"/>
 
-      <ImageButton android:id="@id/exo_repeat_toggle"
-          style="@style/ExoStyledControls.Button.Bottom.RepeatToggle"/>
+      <ImageButton android:id="@+id/exo_repeat_toggle"
+          style="@style/ExoStyledControls.Button.Bottom.RepeatToggle"
+          android:contentDescription="@string/player_repeat"/>
 
-      <ImageButton android:id="@id/exo_subtitle"
-          style="@style/ExoStyledControls.Button.Bottom.CC"/>
+      <ImageButton android:id="@+id/exo_subtitle"
+          style="@style/ExoStyledControls.Button.Bottom.CC"
+          android:contentDescription="@string/player_subtitles"/>
 
       <ImageButton android:id="@+id/btn_lock"
           style="@style/ExoStyledControls.Button.Bottom"
           android:padding="12dp"
           android:src="@drawable/ic_lock"
           android:tint="@android:color/white"
-          android:contentDescription="Steuerung sperren"/>
+          android:contentDescription="@string/player_lock_controls"/>
 
       <ImageButton android:id="@+id/btn_aspect_ratio"
           style="@style/ExoStyledControls.Button.Bottom"
           android:padding="12dp"
           android:src="@drawable/ic_aspect_ratio"
           android:tint="@android:color/white"
-          android:contentDescription="Seitenverhältnis"/>
+          android:contentDescription="@string/player_aspect_ratio"/>
 
-      <ImageButton android:id="@id/exo_settings"
-          style="@style/ExoStyledControls.Button.Bottom.Settings"/>
+      <ImageButton android:id="@+id/exo_settings"
+          style="@style/ExoStyledControls.Button.Bottom.Settings"
+          android:contentDescription="@string/player_settings"/>
 
-      <ImageButton android:id="@id/exo_fullscreen"
-          style="@style/ExoStyledControls.Button.Bottom.FullScreen"/>
+      <ImageButton android:id="@+id/exo_fullscreen"
+          style="@style/ExoStyledControls.Button.Bottom.FullScreen"
+          android:contentDescription="@string/player_fullscreen"/>
 
-      <ImageButton android:id="@id/exo_overflow_show"
-          style="@style/ExoStyledControls.Button.Bottom.OverflowShow"/>
+      <ImageButton android:id="@+id/exo_overflow_show"
+          style="@style/ExoStyledControls.Button.Bottom.OverflowShow"
+          android:contentDescription="@string/player_more_show"/>
 
     </LinearLayout>
 
-    <HorizontalScrollView android:id="@id/exo_extra_controls_scroll_view"
+    <HorizontalScrollView android:id="@+id/exo_extra_controls_scroll_view"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="center_vertical|end"
         android:visibility="invisible">
 
-      <LinearLayout android:id="@id/exo_extra_controls"
+      <LinearLayout android:id="@+id/exo_extra_controls"
           android:layout_width="wrap_content"
           android:layout_height="wrap_content"
           android:layoutDirection="ltr">
 
-        <ImageButton android:id="@id/exo_overflow_hide"
-            style="@style/ExoStyledControls.Button.Bottom.OverflowHide"/>
+        <ImageButton android:id="@+id/exo_overflow_hide"
+            style="@style/ExoStyledControls.Button.Bottom.OverflowHide"
+            android:contentDescription="@string/player_more_hide"/>
 
       </LinearLayout>
 
@@ -101,46 +110,75 @@
 
   </FrameLayout>
 
-  <View android:id="@id/exo_progress_placeholder"
+  <View android:id="@+id/exo_progress_placeholder"
       android:layout_width="match_parent"
-      android:layout_height="@dimen/exo_styled_progress_layout_height"
+      android:layout_height="@dimen/nova_player_progress_layout_height"
       android:layout_gravity="bottom"
-      android:layout_marginBottom="@dimen/exo_styled_progress_margin_bottom"/>
+      android:layout_marginBottom="@dimen/nova_player_progress_margin_bottom"/>
 
-  <LinearLayout android:id="@id/exo_minimal_controls"
+  <LinearLayout android:id="@+id/exo_minimal_controls"
       android:layout_width="wrap_content"
       android:layout_height="wrap_content"
       android:layout_gravity="bottom|end"
-      android:layout_marginBottom="@dimen/exo_styled_minimal_controls_margin_bottom"
+      android:layout_marginBottom="@dimen/nova_player_minimal_controls_margin_bottom"
       android:orientation="horizontal"
       android:gravity="center_vertical"
       android:layoutDirection="ltr">
 
-    <ImageButton android:id="@id/exo_minimal_fullscreen"
-        style="@style/ExoStyledControls.Button.Bottom.FullScreen"/>
+    <ImageButton android:id="@+id/exo_minimal_fullscreen"
+        style="@style/ExoStyledControls.Button.Bottom.FullScreen"
+        android:contentDescription="@string/player_fullscreen"/>
 
   </LinearLayout>
 
   <LinearLayout
-      android:id="@id/exo_center_controls"
+      android:id="@+id/exo_center_controls"
       android:layout_width="wrap_content"
       android:layout_height="wrap_content"
       android:layout_gravity="center"
       android:background="@android:color/transparent"
       android:gravity="center"
-      android:padding="@dimen/exo_styled_controls_padding"
+      android:padding="@dimen/nova_player_controls_padding"
       android:clipToPadding="false"
       android:layoutDirection="ltr">
 
-    <ImageButton android:id="@id/exo_prev"
-        style="@style/ExoStyledControls.Button.Center.Previous"/>
+    <ImageButton android:id="@+id/exo_prev"
+        style="@style/ExoStyledControls.Button.Center.Previous"
+        android:contentDescription="@string/player_previous"/>
 
-    <include layout="@layout/exo_player_control_rewind_button" />
+    <!-- Rewind button, copied from the Media3 control layout. -->
+    <FrameLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_margin="0dp"
+        android:addStatesFromChildren="true"
+        style="@style/ExoStyledControls.Button.Center">
+      <Button android:id="@+id/exo_rew_with_amount"
+          android:background="@drawable/nova_player_rewind"
+          android:layout_marginLeft="0dp"
+          android:layout_marginRight="0dp"
+          android:singleLine="false"
+          style="@style/ExoStyledControls.Button.Center.RewWithAmount"/>
+    </FrameLayout>
 
-    <ImageButton android:id="@id/exo_play_pause"
-        style="@style/ExoStyledControls.Button.Center.PlayPause"/>
+    <ImageButton android:id="@+id/exo_play_pause"
+        style="@style/ExoStyledControls.Button.Center.PlayPause"
+        android:contentDescription="@string/player_play_pause"/>
 
-    <include layout="@layout/exo_player_control_ffwd_button" />
+    <!-- Fast-forward button, copied from the Media3 control layout. -->
+    <FrameLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_margin="0dp"
+        android:addStatesFromChildren="true"
+        style="@style/ExoStyledControls.Button.Center">
+      <Button android:id="@+id/exo_ffwd_with_amount"
+          android:background="@drawable/nova_player_fastforward"
+          android:layout_marginLeft="0dp"
+          android:layout_marginRight="0dp"
+          android:singleLine="false"
+          style="@style/ExoStyledControls.Button.Center.FfwdWithAmount"/>
+    </FrameLayout>
 
     <!-- The skip button sits in the same row as play/pause. Left/right reaches
          it without crossing the time bar, so the remote never seeks by accident
@@ -157,14 +195,14 @@
         android:minWidth="0dp"
         android:minHeight="48dp"
         android:nextFocusLeft="@id/exo_ffwd"
-        android:nextFocusRight="@+id/btn_next_episode"
+        android:nextFocusRight="@id/btn_next_episode"
         android:paddingStart="16dp"
         android:paddingTop="8dp"
         android:paddingEnd="16dp"
         android:paddingBottom="8dp"
         android:singleLine="true"
         android:stateListAnimator="@null"
-        android:text="Überspringen"
+        android:text="@string/player_skip"
         android:textAllCaps="false"
         android:textColor="@android:color/black"
         android:textSize="16sp"
@@ -174,7 +212,7 @@
     <!-- Own next button, so it can jump to the next Nova episode. -->
     <ImageButton android:id="@+id/btn_next_episode"
         style="@style/ExoStyledControls.Button.Center.Next"
-        android:contentDescription="Nächste Folge"
+        android:contentDescription="@string/player_next_episode"
         android:nextFocusLeft="@id/btn_skip"/>
 
   </LinearLayout>

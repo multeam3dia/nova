@@ -408,7 +408,6 @@ class MetadataServiceTest {
 
     @Test
     fun tmdbOnlyResolvesWithoutMdb() = runBlocking {
-        Net.transport = { """{"d":[]}""" }
         Net.apiTransport = { _, _, _ -> """{"results":[]}""" }
         val store = MetadataStore({ null }, {})
         var gotTmdb: MetadataProvider? = null

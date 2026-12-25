@@ -1,5 +1,6 @@
 package de.nova.player.ui
 
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -60,6 +61,43 @@ import java.io.File
 /** Which step "Erneut versuchen" repeats. */
 private enum class Retry { CHECK, DOWNLOAD, INSTALL }
 
+private const val WRONG_SIGNATURE_MESSAGE =
+    "Die neue APK passt nicht zu dieser App (anderer Schlüssel oder Paketname). " +
+        "Sie lässt sich nicht über diese App installieren."
+
+/** Result of the checks before the system installer opens. */
+private sealed interface InstallCheck {
+    data object Ok : InstallCheck
+    data object WrongSignature : InstallCheck
+    data object NotAllowed : InstallCheck
+}
+
+/**
+ * Checks the APK key and the install permission. The signature check runs on
+ * an IO thread; both "no" cases go into the diagnose log.
+ */
+private suspend fun checkInstall(context: Context, file: File): InstallCheck {
+    val matches = withContext(Dispatchers.IO) {
+        if (Updater.signaturesMatch(context, file)) true else {
+            Diagnose.log(
+                "Update",
+                "Signatur oder Paketname der APK passt nicht. " +
+                    Updater.signatureDetails(context, file)
+            )
+            false
+        }
+    }
+    if (!matches) return InstallCheck.WrongSignature
+    if (!Updater.canInstall(context)) {
+        Diagnose.log(
+            "Update",
+            "Installer nicht gestartet: Apps aus unbekannten Quellen sind nicht erlaubt."
+        )
+        return InstallCheck.NotAllowed
+    }
+    return InstallCheck.Ok
+}
+
 private sealed interface UpdateUi {
     data object Idle : UpdateUi
     data object Checking : UpdateUi
@@ -92,6 +130,7 @@ fun UpdateSection(
     var repo by remember(settings.updateRepo) { mutableStateOf(settings.updateRepo) }
     var state by remember { mutableStateOf<UpdateUi>(UpdateUi.Idle) }
     val busy = state is UpdateUi.Checking || state is UpdateUi.Downloading
+    var installChecking by remember { mutableStateOf(false) }
 
     // The texts change while a check or a download runs. A remote can lose the
     // focus when that happens, so the focus comes back to the button that had it.
@@ -138,40 +177,39 @@ fun UpdateSection(
         if (t is UpdateError) t.message ?: fallback else Errors.message(t)
 
     fun installFile(file: File, release: UpdateRelease) {
-        if (!Updater.signaturesMatch(context, file)) {
-            Diagnose.log(
-                "Update",
-                "Signatur oder Paketname der APK passt nicht. " +
-                    Updater.signatureDetails(context, file)
-            )
-            state = UpdateUi.Failed(
-                "Die neue APK passt nicht zu dieser App (anderer Schlüssel oder Paketname). " +
-                    "Sie lässt sich nicht über diese App installieren."
-            )
-            return
-        }
-        if (!Updater.canInstall(context)) {
-            Diagnose.log(
-                "Update",
-                "Installer nicht gestartet: Apps aus unbekannten Quellen sind nicht erlaubt."
-            )
-            state = UpdateUi.Blocked(release, file)
-            return
-        }
-        runCatching { Updater.install(context, file) }
-            .onSuccess {
-                state = UpdateUi.Ready(release, file)
-                app.markUpdateInstallStarted(release)
+        if (installChecking) return
+        installChecking = true
+        scope.launch {
+            try {
+                when (checkInstall(context, file)) {
+                    InstallCheck.WrongSignature -> {
+                        state = UpdateUi.Failed(WRONG_SIGNATURE_MESSAGE)
+                        return@launch
+                    }
+                    InstallCheck.NotAllowed -> {
+                        state = UpdateUi.Blocked(release, file)
+                        return@launch
+                    }
+                    InstallCheck.Ok -> Unit
+                }
+                runCatching { Updater.install(context, file) }
+                    .onSuccess {
+                        state = UpdateUi.Ready(release, file)
+                        app.markUpdateInstallStarted(release)
+                    }
+                    .onFailure { error ->
+                        Diagnose.record("Update", error)
+                        state = UpdateUi.Failed(
+                            error.message ?: "Installer nicht gestartet",
+                            Retry.INSTALL,
+                            release,
+                            file
+                        )
+                    }
+            } finally {
+                installChecking = false
             }
-            .onFailure { error ->
-                Diagnose.record("Update", error)
-                state = UpdateUi.Failed(
-                    error.message ?: "Installer nicht gestartet",
-                    Retry.INSTALL,
-                    release,
-                    file
-                )
-            }
+        }
     }
 
     fun load(release: UpdateRelease) {
@@ -493,6 +531,7 @@ fun UpdateDialog(
     val scope = rememberCoroutineScope()
     var state by remember(release.tag) { mutableStateOf<InstallUi>(InstallUi.Idle) }
     val busy = state is InstallUi.Downloading
+    var installChecking by remember(release.tag) { mutableStateOf(false) }
     val primaryFocus = remember { FocusRequester() }
     val summary = remember(release.tag, release.notes) { ReleaseNotes.summary(release.notes) }
     val preloadedTag by app.preloadedUpdate.collectAsState()
@@ -511,39 +550,40 @@ fun UpdateDialog(
         if (t is UpdateError) t.message ?: fallback else Errors.message(t)
 
     fun start(file: File) {
-        if (!Updater.signaturesMatch(context, file)) {
-            Diagnose.log(
-                "Update",
-                "Signatur oder Paketname der APK passt nicht. " +
-                    Updater.signatureDetails(context, file)
-            )
-            state = InstallUi.Failed(
-                "Die neue APK passt nicht zu dieser App (anderer Schlüssel oder Paketname). " +
-                    "Sie lässt sich nicht über diese App installieren.",
-                retryDownload = false
-            )
-            return
-        }
-        if (!Updater.canInstall(context)) {
-            Diagnose.log(
-                "Update",
-                "Installer nicht gestartet: Apps aus unbekannten Quellen sind nicht erlaubt."
-            )
-            state = InstallUi.Blocked(file)
-            return
-        }
-        // Start the installer before the dialog closes, like the update in
-        // Streamflix. The dialog closes right after the installer is open.
-        runCatching { Updater.install(context, file) }
-            .onSuccess { onInstallStarted() }
-            .onFailure { error ->
-                Diagnose.record("Update", error)
-                state = InstallUi.Failed(
-                    error.message ?: "Installer nicht gestartet",
-                    retryDownload = false,
-                    installFile = file
-                )
+        if (installChecking) return
+        installChecking = true
+        scope.launch {
+            try {
+                when (checkInstall(context, file)) {
+                    InstallCheck.WrongSignature -> {
+                        state = InstallUi.Failed(
+                            WRONG_SIGNATURE_MESSAGE,
+                            retryDownload = false
+                        )
+                        return@launch
+                    }
+                    InstallCheck.NotAllowed -> {
+                        state = InstallUi.Blocked(file)
+                        return@launch
+                    }
+                    InstallCheck.Ok -> Unit
+                }
+                // Start the installer before the dialog closes, like the update in
+                // Streamflix. The dialog closes right after the installer is open.
+                runCatching { Updater.install(context, file) }
+                    .onSuccess { onInstallStarted() }
+                    .onFailure { error ->
+                        Diagnose.record("Update", error)
+                        state = InstallUi.Failed(
+                            error.message ?: "Installer nicht gestartet",
+                            retryDownload = false,
+                            installFile = file
+                        )
+                    }
+            } finally {
+                installChecking = false
             }
+        }
     }
 
     fun load() {
