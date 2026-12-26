@@ -971,6 +971,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.101 (26.12.2026)
+
+- Stabilität: Die App startet wieder zuverlässig. Die 0.9.100 stürzte direkt nach dem Start ab, weil die Verkleinerung der Release-APK eine Compose-Klasse umbenannt hatte, die die App beim Start unter ihrem alten Namen sucht. Eine neue Schutzregel hält diese Klasse jetzt unverändert.
+- Hinweis: Wer 0.9.100 nicht starten kann, installiert die neue APK einmal von der Release-Seite. Die Signatur ist gleich, die Daten bleiben erhalten.
+- Hinweis: Der Start der Release-Version wurde im Android-Emulator geprüft. Echte Gerätetests für PiP, WLAN-Übertragung, Anmeldungen, Downloads und Update-Installation stehen weiter aus.
+
 ## Stand 0.9.100 (25.12.2026)
 
 - Player: Bild-im-Bild (PiP) auf Handys ab Android 8. Beim Verlassen der App läuft das Video im kleinen Fenster weiter; Steuerung und Folge-Hinweis sind dort ausgeblendet. Fire TV hat kein PiP und bleibt unverändert.

@@ -6,3 +6,11 @@
 # app/build/outputs/mapping/release/ restores the original names.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# lifecycle-runtime-compose 2.8 looks up the older Compose LocalLifecycleOwner by
+# reflection, so both Compose versions share one value. Without this rule R8
+# renames the class, the lookup fails, and the app crashes at start with
+# "CompositionLocal LocalLifecycleOwner not present".
+-keep class androidx.compose.ui.platform.AndroidCompositionLocals_androidKt {
+    public static androidx.compose.runtime.ProvidableCompositionLocal getLocalLifecycleOwner();
+}
