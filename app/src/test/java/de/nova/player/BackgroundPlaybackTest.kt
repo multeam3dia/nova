@@ -66,6 +66,46 @@ class BackgroundPlaybackTest {
     }
 
     @Test
+    fun cpuCanSleepWhileMissingTrackWaitsForTheUser() {
+        assertFalse(
+            BackgroundPlayback.keepsCpuAwake(
+                playingNow = false,
+                loadingNext = true,
+                playerMissing = true,
+                waitingForTrack = true
+            )
+        )
+        assertFalse(
+            BackgroundPlayback.keepsCpuAwake(
+                playingNow = false,
+                loadingNext = false,
+                playerMissing = true,
+                waitingForTrack = true
+            )
+        )
+    }
+
+    @Test
+    fun cpuStaysAwakeAgainAfterTheUserStartsTheEpisode() {
+        assertTrue(
+            BackgroundPlayback.keepsCpuAwake(
+                playingNow = true,
+                loadingNext = false,
+                playerMissing = false,
+                waitingForTrack = false
+            )
+        )
+        assertTrue(
+            BackgroundPlayback.keepsCpuAwake(
+                playingNow = false,
+                loadingNext = false,
+                playerMissing = true,
+                waitingForTrack = false
+            )
+        )
+    }
+
+    @Test
     fun seekStaysInsideTheVideo() {
         assertEquals(
             0L,

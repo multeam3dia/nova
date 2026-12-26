@@ -51,6 +51,7 @@ class PhonePlayback(context: Context) {
     private var host: Host? = null
     private var serviceStarted = false
     private var loadingNext = false
+    private var waitingForTrack = false
 
     private var primary = ""
     private var secondary = ""
@@ -112,6 +113,7 @@ class PhonePlayback(context: Context) {
         nextAvailable = hasNext
         onNext = onNextEpisode
         loadingNext = false
+        waitingForTrack = false
         lastDurationMs = 0L
         startServiceOnce()
         publish()
@@ -131,6 +133,13 @@ class PhonePlayback(context: Context) {
     fun setNextLoading(loading: Boolean) {
         if (loadingNext == loading) return
         loadingNext = loading
+        publish()
+    }
+
+    /** While the user decides about a missing track, the CPU may sleep. */
+    fun setWaitingForTrack(waiting: Boolean) {
+        if (waitingForTrack == waiting) return
+        waitingForTrack = waiting
         publish()
     }
 
@@ -163,6 +172,7 @@ class PhonePlayback(context: Context) {
         nextAvailable = false
         onNext = {}
         loadingNext = false
+        waitingForTrack = false
         lastDurationMs = 0L
         session?.let { current ->
             current.isActive = false
@@ -349,7 +359,8 @@ class PhonePlayback(context: Context) {
             keepAwake = BackgroundPlayback.keepsCpuAwake(
                 playingNow = playingNow,
                 loadingNext = loadingNext,
-                playerMissing = player == null
+                playerMissing = player == null,
+                waitingForTrack = waitingForTrack
             )
         )
     }

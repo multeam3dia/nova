@@ -475,6 +475,8 @@ fun PlayerScreen(
                         )
                         last?.let { Diagnose.record("Player", titleContext(), it) }
                         trackMissing = settings.track
+                        // Waiting for the user is no loading: the phone may sleep.
+                        if (!isTv) app.phonePlayback.setNextLoading(false)
                         return@LaunchedEffect
                     }
                     tracked
@@ -629,6 +631,11 @@ fun PlayerScreen(
     }
     LaunchedEffect(isTv, state is PlayState.Fail) {
         if (!isTv && state is PlayState.Fail) app.phonePlayback.stop()
+    }
+    // While the missing-track question waits, the phone may sleep. Starting
+    // the episode again wakes the CPU until the new player is ready.
+    LaunchedEffect(isTv, trackMissing) {
+        if (!isTv) app.phonePlayback.setWaitingForTrack(trackMissing != null)
     }
     // Android 13+ shows the media notification and lock-screen controls only
     // with notification permission. Ask once when the phone player opens.

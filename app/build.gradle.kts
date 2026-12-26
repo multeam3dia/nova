@@ -94,7 +94,7 @@ android {
         targetSdk = 34
         // The release workflow passes the version from the git tag.
         // The version code comes from the version name, never from a counter.
-        val appVersionName = (project.findProperty("VER_NAME") as String?) ?: "0.9.103"
+        val appVersionName = (project.findProperty("VER_NAME") as String?) ?: "0.9.104"
         versionName = appVersionName
         versionCode = versionCodeOf(appVersionName)
         // Leer → „Client-ID fehlt“ in der UI; Werte ohne Codeänderung konfigurierbar.
