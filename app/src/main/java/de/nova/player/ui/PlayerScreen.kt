@@ -113,6 +113,7 @@ import de.nova.player.NovaApp
 import de.nova.player.R
 import de.nova.player.core.Episode
 import de.nova.player.core.Errors
+import de.nova.player.core.Hoster
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
 import de.nova.player.core.SourceId
@@ -130,6 +131,8 @@ import de.nova.player.metadata.TitleMetadata
 import de.nova.player.player.DynamicRangeCompressor
 import de.nova.player.player.PictureInPicture
 import de.nova.player.player.PlaybackChoice
+import de.nova.player.player.FastHosterAction
+import de.nova.player.player.FastHosterDecision
 import de.nova.player.player.PlaybackFastStart
 import de.nova.player.player.PlaybackRecovery
 import de.nova.player.player.PlaybackStartGate
@@ -298,6 +301,8 @@ fun PlayerScreen(
     var playerFallback by remember(now.url) { mutableStateOf(false) }
     // Start time of the current playback attempt, for the time to the first picture.
     var attemptStartedAtMs by remember(now.url) { mutableStateOf(0L) }
+    // The provider stored as fast for this title before the current start.
+    var rememberedFastHoster by remember(now.url) { mutableStateOf("") }
     var skipSeek by remember(now.url) { mutableStateOf<SkipSeek?>(null) }
     var seekId by remember { mutableStateOf(0) }
     var hasNextEpisode by remember(now.url) { mutableStateOf(false) }
@@ -399,6 +404,7 @@ fun PlayerScreen(
         recovering = false
         recoveryPending = null
         attemptStartedAtMs = android.os.SystemClock.elapsedRealtime()
+        rememberedFastHoster = ""
         // A manual retry after a playback error continues at the last position.
         recoveryStartMs = playback.positionMs.takeIf { it > 0L }
         // Never start before the stored position is loaded.
@@ -423,6 +429,7 @@ fun PlayerScreen(
             } else {
                 val titleKey = source.titleUrl(now.url)
                 val fastHoster = app.settings.fastHoster(titleKey)
+                rememberedFastHoster = fastHoster
                 val failures = ArrayList<String>()
                 val failedHosters = mutableSetOf<String>()
                 val candidates = if (fallbackChosen) {
@@ -1210,17 +1217,29 @@ fun PlayerScreen(
                             }
                         },
                         onPlaybackStarted = { timing ->
-                            // Remember the provider only after the first picture and
-                            // only when the start was fast with little buffering.
-                            val rememberFast = !playerFallback &&
-                                active.offlineUri == null &&
-                                playerHoster.isNotBlank() &&
-                                timing.isFast
+                            // After the first picture: a fast start replaces the
+                            // remembered provider, a slow start of the remembered
+                            // provider itself drops the entry.
+                            val action = FastHosterDecision.decide(
+                                startedHoster = playerHoster,
+                                rememberedHoster = rememberedFastHoster,
+                                sameTrack = PlaybackChoice.matchesTrack(
+                                    prefs.track,
+                                    Hoster(playerHoster, playerTrack, "")
+                                ),
+                                fallback = playerFallback,
+                                offline = active.offlineUri != null,
+                                timing = timing
+                            )
+                            val titleKey = source.titleUrl(active.url)
+                            val rememberFast = action == FastHosterAction.REMEMBER
+                            val forgetFast = action == FastHosterAction.FORGET
                             if (rememberFast) {
-                                app.settings.recordFastHoster(
-                                    source.titleUrl(active.url),
-                                    playerHoster
-                                )
+                                rememberedFastHoster = playerHoster
+                                app.settings.recordFastHoster(titleKey, playerHoster)
+                            } else if (forgetFast) {
+                                rememberedFastHoster = ""
+                                app.settings.removeFastHoster(titleKey)
                             }
                             Diagnose.log(
                                 "Player",
@@ -1228,7 +1247,8 @@ fun PlayerScreen(
                                     TitleDiagnose.firstPictureLine(
                                         playerHoster,
                                         timing,
-                                        rememberFast
+                                        rememberFast,
+                                        forgetFast
                                     )
                             )
                             if (metadataServicesEnabled && active.offlineUri == null) {

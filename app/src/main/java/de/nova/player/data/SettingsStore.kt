@@ -24,6 +24,8 @@ import de.nova.player.tracking.parseTrackingAnimeMode
 import de.nova.player.tracking.parseTrackingImportService
 import de.nova.player.tracking.parseTrackingParallelTargets
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
@@ -937,6 +939,9 @@ class SettingsStore(private val context: Context) {
         writeScope.launch { runCatching { addGenreUse(profile, kind, slug) } }
     }
 
+    // One at a time, so a quick record and forget cannot overwrite each other.
+    private val fastHosterMutex = Mutex()
+
     /** Fastest working provider of a title, remembered for the next start. */
     suspend fun fastHoster(titleKey: String): String =
         FastHosterMemory.hoster(
@@ -956,6 +961,25 @@ class SettingsStore(private val context: Context) {
     /** Saves the fast provider in the background, so a start never waits for it. */
     fun recordFastHoster(titleKey: String, hoster: String) {
         if (titleKey.isBlank() || hoster.isBlank()) return
-        writeScope.launch { runCatching { rememberFastHoster(titleKey, hoster) } }
+        writeScope.launch {
+            fastHosterMutex.withLock { runCatching { rememberFastHoster(titleKey, hoster) } }
+        }
+    }
+
+    suspend fun forgetFastHoster(titleKey: String) {
+        if (titleKey.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val old = FastHosterMemory.decode(prefs[keyFastHosters])
+            val next = FastHosterMemory.forget(old, titleKey)
+            if (next != old) prefs[keyFastHosters] = FastHosterMemory.encode(next)
+        }
+    }
+
+    /** Drops a slow remembered provider in the background. */
+    fun removeFastHoster(titleKey: String) {
+        if (titleKey.isBlank()) return
+        writeScope.launch {
+            fastHosterMutex.withLock { runCatching { forgetFastHoster(titleKey) } }
+        }
     }
 }

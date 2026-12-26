@@ -44,6 +44,13 @@ class TitleDiagnoseTest {
         val skipped = TitleDiagnose.firstPictureLine("", timing, remembered = false)
         assertTrue(skipped.contains("Hoster=unbekannt"))
         assertTrue(skipped.contains("gemerkt=nein"))
+        val forgotten = TitleDiagnose.firstPictureLine(
+            "VOE",
+            timing,
+            remembered = false,
+            forgotten = true
+        )
+        assertTrue(forgotten.contains("gemerkt=entfernt"))
     }
 
     @Test

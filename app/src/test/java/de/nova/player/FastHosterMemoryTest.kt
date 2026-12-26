@@ -27,6 +27,18 @@ class FastHosterMemoryTest {
     }
 
     @Test
+    fun forgetRemovesOnlyTheGivenTitle() {
+        val stored = mapOf(
+            "https://aniworld.to/anime/a" to "VOE",
+            "https://serienstream.to/serie/b" to "Filemoon"
+        )
+        val next = FastHosterMemory.forget(stored, "https://aniworld.to/anime/a")
+        assertEquals(mapOf("https://serienstream.to/serie/b" to "Filemoon"), next)
+        assertEquals(stored, FastHosterMemory.forget(stored, "https://aniworld.to/anime/c"))
+        assertEquals(emptyMap<String, String>(), FastHosterMemory.forget(emptyMap(), "a"))
+    }
+
+    @Test
     fun encodeDecodeRoundTripAndBrokenLines() {
         val stored = mapOf(
             "https://aniworld.to/anime/a" to "Filemoon",

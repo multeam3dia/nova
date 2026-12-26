@@ -30,6 +30,13 @@ object FastHosterMemory {
         return out
     }
 
+    /** Removes the remembered provider of [titleKey], e.g. after a slow start. */
+    fun forget(stored: Map<String, String>, titleKey: String): Map<String, String> {
+        val key = titleKey.trim()
+        if (key.isEmpty() || key !in stored) return stored
+        return stored.filterKeys { it != key }
+    }
+
     fun encode(stored: Map<String, String>): String =
         stored.entries.joinToString("\n") { (key, hoster) -> "$key\t$hoster" }
 

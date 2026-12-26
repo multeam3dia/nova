@@ -168,14 +168,19 @@ object TitleDiagnose {
         "Fallback=${if (fallback) "ja" else "nein"}, " +
         "Fehlversuche=${failures.joinToString("; ").ifEmpty { "keine" }}"
 
-    /** Time to the first picture and whether the provider was remembered. */
+    /** Time to the first picture and what happened to the remembered provider. */
     fun firstPictureLine(
         hoster: String,
         timing: PlaybackStartTiming,
-        remembered: Boolean
+        remembered: Boolean,
+        forgotten: Boolean = false
     ): String = "Erstes Bild: Hoster=${hoster.ifBlank { "unbekannt" }}, " +
         "Zeit=${timing.toFirstPictureMs} ms, Puffer=${timing.bufferedMs} ms, " +
-        "gemerkt=${if (remembered) "ja" else "nein"}"
+        "gemerkt=" + when {
+            remembered -> "ja"
+            forgotten -> "entfernt"
+            else -> "nein"
+        }
 
     fun playerLine(
         title: String,
