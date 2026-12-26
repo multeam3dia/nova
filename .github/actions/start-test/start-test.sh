@@ -55,15 +55,14 @@ ALIVE="$("$ADB" shell pidof "$PACKAGE" 2>/dev/null | tr -d '\r' || true)"
 
 if [ -n "$CRASH" ]; then
   echo "::error::Nova ist beim Start abgestürzt."
-  printf '%s\n' "$CRASH"
-  echo "--- letzte Zeilen ---"
-  "$ADB" logcat -d -t 120 | grep -E "$PACKAGE|AndroidRuntime|FATAL" || true
+  "$ADB" logcat -d -b crash | tail -80 || true
   exit 1
 fi
 
 if [ -z "$ALIVE" ]; then
   echo "::error::Nova läuft nach dem Start nicht mehr."
-  "$ADB" logcat -d -t 120 | grep -E "$PACKAGE|AndroidRuntime|FATAL" || true
+  "$ADB" logcat -d -b crash | tail -80 || true
+  "$ADB" logcat -d -t 120 | grep -E "AndroidRuntime|FATAL|$PACKAGE" | tail -30 || true
   exit 1
 fi
 
