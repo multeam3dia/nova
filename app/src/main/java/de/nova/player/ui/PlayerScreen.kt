@@ -12,6 +12,8 @@ import android.widget.Button as AndroidButton
 import android.widget.ImageButton
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -57,6 +59,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -83,6 +86,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
+import de.nova.player.player.BackgroundPlayback
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
@@ -550,7 +554,9 @@ fun PlayerScreen(
                 // In PiP the activity is paused, not stopped, so ON_PAUSE alone
                 // is no pause. A real pause comes from ON_STOP or from the player.
                 Lifecycle.Event.ON_STOP -> {
-                    if (trackingPlan.active && playbackStarted && !playbackEnded &&
+                    // A locked phone keeps playing, so this is not a pause.
+                    if (!BackgroundPlayback.continuesOnStop(context, isTv) &&
+                        trackingPlan.active && playbackStarted && !playbackEnded &&
                         playback.durationMs > 0L && !lifecyclePauseReported &&
                         !PipSession.inPip
                     ) {
@@ -607,6 +613,35 @@ fun PlayerScreen(
     // Coming back from the small window shows the title and buttons again.
     LaunchedEffect(inPip) {
         if (!inPip) chrome = true
+    }
+
+    // Phones show the playing title and cover in the media notification and on
+    // the lock screen. Leaving the player ends the background playback.
+    LaunchedEffect(isTv, now.url, now.title, showTitle, poster) {
+        if (!isTv) {
+            val text = BackgroundPlayback.notificationText(showTitle, now.title)
+            app.phonePlayback.updateMedia(text.first, text.second, poster)
+        }
+    }
+    DisposableEffect(isTv) {
+        if (isTv) return@DisposableEffect onDispose {}
+        onDispose { app.phonePlayback.stop() }
+    }
+    LaunchedEffect(isTv, state is PlayState.Fail) {
+        if (!isTv && state is PlayState.Fail) app.phonePlayback.stop()
+    }
+    // Android 13+ shows the media notification and lock-screen controls only
+    // with notification permission. Ask once when the phone player opens.
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+    LaunchedEffect(isTv) {
+        if (!isTv && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     fun saveProgress(play: NowPlaying, position: Long, duration: Long, force: Boolean) {
@@ -1971,13 +2006,32 @@ private fun VideoSurface(
             }
     }
 
+    // Phones steer this player from the notification, the lock screen and
+    // headset buttons through the shared media session. A TV never binds.
+    val latestOnNext = rememberUpdatedState(onNextEpisode)
+    DisposableEffect(player, isTv) {
+        if (isTv) return@DisposableEffect onDispose {}
+        val playback = (context.applicationContext as NovaApp).phonePlayback
+        playback.bind(player, hasNextEpisode, { latestOnNext.value() })
+        onDispose { playback.unbind(player) }
+    }
+    LaunchedEffect(isTv, hasNextEpisode) {
+        if (!isTv) {
+            (context.applicationContext as NovaApp).phonePlayback
+                .setNextAvailable(hasNextEpisode)
+        }
+    }
+
     // In PiP the activity is only paused, not stopped, so the video keeps
-    // running there. When the small window is closed or the app goes away
-    // without PiP, Android calls onStop first, so playback pauses then.
+    // running there. When the user leaves with the screen on, the phone
+    // pauses here; while the screen is locked or off, the sound keeps playing.
+    // A TV pauses on stop as before.
     val playerLifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(playerLifecycleOwner, player) {
+    DisposableEffect(playerLifecycleOwner, player, isTv) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
+            if (event == Lifecycle.Event.ON_STOP &&
+                !BackgroundPlayback.continuesOnStop(context, isTv)
+            ) {
                 player.pause()
             }
         }

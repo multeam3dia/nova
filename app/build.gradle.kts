@@ -94,7 +94,7 @@ android {
         targetSdk = 34
         // The release workflow passes the version from the git tag.
         // The version code comes from the version name, never from a counter.
-        val appVersionName = (project.findProperty("VER_NAME") as String?) ?: "0.9.101"
+        val appVersionName = (project.findProperty("VER_NAME") as String?) ?: "0.9.102"
         versionName = appVersionName
         versionCode = versionCodeOf(appVersionName)
         // Leer → „Client-ID fehlt“ in der UI; Werte ohne Codeänderung konfigurierbar.
@@ -209,6 +209,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.3.1")
     implementation("androidx.media3:media3-ui:1.3.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.3.1")
+    // Media session and lock-screen controls on phones.
+    implementation("androidx.media:media:1.7.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 

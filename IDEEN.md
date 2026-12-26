@@ -971,6 +971,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.102 (26.12.2026)
+
+- Player (Handy): Bei gesperrtem oder ausgeschaltetem Bildschirm läuft der Ton weiter. In der Benachrichtigung und auf dem Sperrbildschirm gibt es Pause, 10 Sekunden zurück, 10 Sekunden vor und „Nächste Folge“; Kopfhörer- und Bluetooth-Tasten steuern die Wiedergabe ebenfalls. Die Steuerung erscheint auch während der Wiedergabe in der App. Fire TV bleibt unverändert.
+- Hinweis: Echte Gerätetests für Sperrbildschirm, Benachrichtigungen und Kopfhörertasten stehen aus.
+
 ## Stand 0.9.101 (26.12.2026)
 
 - Stabilität: Die App startet wieder zuverlässig. Die 0.9.100 stürzte direkt nach dem Start ab, weil die Verkleinerung der Release-APK eine Compose-Klasse umbenannt hatte, die die App beim Start unter ihrem alten Namen sucht. Eine neue Schutzregel hält diese Klasse jetzt unverändert.

@@ -43,6 +43,7 @@ import de.nova.player.metadata.SkipEpisodeMapStore
 import de.nova.player.metadata.SkipEpisodeMapper
 import de.nova.player.metadata.TitleMetadata
 import de.nova.player.metadata.TmdbClient
+import de.nova.player.player.PhonePlayback
 import de.nova.player.metadata.completeEpisodeCount
 import de.nova.player.metadata.fetchTvdbSeasons
 import de.nova.player.skip.AniSkipProvider
@@ -124,6 +125,9 @@ class NovaApp : Application(), ImageLoaderFactory {
 
     lateinit var downloads: OfflineDownloads
         private set
+
+    /** Media session and notification for phone playback; Fire TV never uses it. */
+    val phonePlayback: PhonePlayback by lazy { PhonePlayback(this) }
 
     private lateinit var metadataService: MetadataService
     private lateinit var animeEpisodeMapper: AnimeEpisodeMapper
