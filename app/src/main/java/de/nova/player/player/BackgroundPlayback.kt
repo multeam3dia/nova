@@ -30,6 +30,10 @@ object BackgroundPlayback {
         return continuesOnStop(isTv = false, screenOn = screenOn, keyguardLocked = locked)
     }
 
+    /** True when the CPU must stay awake: playing, loading the next episode, or between players. */
+    fun keepsCpuAwake(playingNow: Boolean, loadingNext: Boolean, playerMissing: Boolean): Boolean =
+        playingNow || loadingNext || playerMissing
+
     /** Target of a seek by [deltaMs], kept inside the video when its length is known. */
     fun seekTarget(positionMs: Long, durationMs: Long, deltaMs: Long): Long {
         val target = (positionMs + deltaMs).coerceAtLeast(0L)

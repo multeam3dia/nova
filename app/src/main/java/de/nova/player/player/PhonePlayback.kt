@@ -38,7 +38,7 @@ import kotlinx.coroutines.launch
 class PhonePlayback(context: Context) {
     /** The running notification service. It receives every new notification. */
     interface Host {
-        /** [keepAwake] is true while playing and while the next episode loads. */
+        /** [keepAwake] is true while playing, while the next episode loads and between players. */
         fun update(notification: Notification, keepAwake: Boolean)
     }
 
@@ -50,6 +50,7 @@ class PhonePlayback(context: Context) {
     private var boundPlayer: Player? = null
     private var host: Host? = null
     private var serviceStarted = false
+    private var loadingNext = false
 
     private var primary = ""
     private var secondary = ""
@@ -110,6 +111,7 @@ class PhonePlayback(context: Context) {
         }
         nextAvailable = hasNext
         onNext = onNextEpisode
+        loadingNext = false
         lastDurationMs = 0L
         startServiceOnce()
         publish()
@@ -122,6 +124,13 @@ class PhonePlayback(context: Context) {
         boundPlayer = null
         nextAvailable = false
         onNext = {}
+        publish()
+    }
+
+    /** Keeps the CPU awake while the next episode is looked up and starts. */
+    fun setNextLoading(loading: Boolean) {
+        if (loadingNext == loading) return
+        loadingNext = loading
         publish()
     }
 
@@ -153,6 +162,7 @@ class PhonePlayback(context: Context) {
         boundPlayer = null
         nextAvailable = false
         onNext = {}
+        loadingNext = false
         lastDurationMs = 0L
         session?.let { current ->
             current.isActive = false
@@ -332,9 +342,16 @@ class PhonePlayback(context: Context) {
         current.setPlaybackState(stateBuilder.build())
         current.setMetadata(buildMetadata(duration))
         val notification = buildNotification() ?: return
-        // Without a bound player the next episode is loading, so the CPU must
-        // stay awake even though the notification shows a pause for now.
-        host?.update(notification, keepAwake = playingNow || player == null)
+        // The CPU stays awake while playing, while the next episode loads and
+        // between players. After a real end only the short linger remains.
+        host?.update(
+            notification,
+            keepAwake = BackgroundPlayback.keepsCpuAwake(
+                playingNow = playingNow,
+                loadingNext = loadingNext,
+                playerMissing = player == null
+            )
+        )
     }
 
     private fun playbackActions(): Long {

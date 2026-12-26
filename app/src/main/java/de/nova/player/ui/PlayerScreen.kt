@@ -669,6 +669,10 @@ fun PlayerScreen(
         if (advancing) return
         advancing = true
         scope.launch {
+            var moved = false
+            // Keep the CPU awake from the end of this episode until the next
+            // player binds, even when the next episode takes long to load.
+            if (!isTv) app.phonePlayback.setNextLoading(true)
             try {
                 val current = now
                 val settings = if (automatic) app.settings.flow.first() else null
@@ -697,6 +701,7 @@ fun PlayerScreen(
                             nextOffline.localUri
                         )
                         chrome = true
+                        moved = nextOffline.pageUrl != current.url
                     } else {
                         Diagnose.log(
                             "Skip",
@@ -717,6 +722,7 @@ fun PlayerScreen(
                     )
                     now = NowPlaying(next.url, next.title, next.season, next.number)
                     chrome = true
+                    moved = next.url != current.url
                 } else {
                     Diagnose.log(
                         "Skip",
@@ -729,6 +735,10 @@ fun PlayerScreen(
                 Diagnose.record("Skip", "${titleContext()}; Aktion=Nächste Folge", t)
             } finally {
                 advancing = false
+                // A real end (no next episode, autoplay off or an error) lets
+                // the phone sleep again. When a next episode was selected, the
+                // flag stays until its player binds or the player is left.
+                if (!isTv && !moved) app.phonePlayback.setNextLoading(false)
             }
         }
     }

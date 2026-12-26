@@ -971,6 +971,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.103 (26.12.2026)
+
+- Player (Handy): Beim Folgenwechsel bleibt die CPU jetzt wach, bis die nächste Folge startet. Das gilt auch bei gesperrtem Bildschirm, wenn die nächste Folge lange lädt. Endet die Wiedergabe ohne nächste Folge, wird die CPU nicht mehr wach gehalten und das Gerät kann schlafen. Fire TV bleibt unverändert.
+- Hinweis: Echte Gerätetests für Sperrbildschirm und Folgenwechsel im Hintergrund stehen aus.
+
 ## Stand 0.9.102 (26.12.2026)
 
 - Player (Handy): Bei gesperrtem oder ausgeschaltetem Bildschirm läuft der Ton weiter. In der Benachrichtigung und auf dem Sperrbildschirm gibt es Pause, 10 Sekunden zurück, 10 Sekunden vor und „Nächste Folge“; Kopfhörer- und Bluetooth-Tasten steuern die Wiedergabe ebenfalls. Die Steuerung erscheint auch während der Wiedergabe in der App. Fire TV bleibt unverändert.
