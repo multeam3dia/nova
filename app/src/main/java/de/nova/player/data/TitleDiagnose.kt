@@ -146,11 +146,13 @@ object TitleDiagnose {
         order: List<Hoster>,
         preferred: String,
         track: String,
-        fallback: Boolean
+        fallback: Boolean,
+        fastHoster: String = ""
     ): String = "Anbieterwahl: bevorzugt=$preferred, Spur=${quoted(track)}, " +
         "Fallback=${if (fallback) "ja" else "nein"}, " +
         "Seite=[${hostersText(hosters)}], " +
-        "Reihenfolge=[${order.joinToString(", ") { it.name }.ifEmpty { "keine" }}]"
+        "Reihenfolge=[${order.joinToString(", ") { it.name }.ifEmpty { "keine" }}]" +
+        if (fastHoster.isBlank()) "" else ", schnell=$fastHoster"
 
     /** Chosen hoster and the failed attempts before it. */
     fun hosterReadyLine(

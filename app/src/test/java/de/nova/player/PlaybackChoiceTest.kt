@@ -86,4 +86,46 @@ class PlaybackChoiceTest {
         val result = PlaybackChoice.fallbackHosters(hosters, "VOE")
         assertEquals(listOf("VOE", "Filemoon", "Doodstream"), result.map { it.name })
     }
+
+    @Test
+    fun rememberedFastHosterComesFirstWithinTheSelectedTrack() {
+        val hosters = listOf(
+            hoster("Filemoon", "Deutsch · Synchron"),
+            hoster("VOE", "Deutsch · Synchron"),
+            hoster("Vidmoly", "Deutsch · Synchron")
+        )
+        val result = PlaybackChoice.trackHosters(
+            hosters,
+            "Deutsch",
+            "VOE",
+            fastHoster = "Vidmoly"
+        )
+        assertEquals(listOf("Vidmoly", "VOE", "Filemoon"), result.map { it.name })
+    }
+
+    @Test
+    fun rememberedFastHosterOfAnotherTrackIsNotUsed() {
+        val hosters = listOf(
+            hoster("Filemoon", "Englisch"),
+            hoster("VOE", "Deutsch · Synchron")
+        )
+        val result = PlaybackChoice.trackHosters(
+            hosters,
+            "Deutsch",
+            "VOE",
+            fastHoster = "Filemoon"
+        )
+        assertEquals(listOf("VOE"), result.map { it.name })
+    }
+
+    @Test
+    fun fallbackPutsRememberedFastHosterBeforeThePreferredOne() {
+        val hosters = listOf(
+            hoster("Filemoon", "Englisch"),
+            hoster("VOE", "Deutsch · Untertitel"),
+            hoster("Doodstream", "Deutsch · Synchron")
+        )
+        val result = PlaybackChoice.fallbackHosters(hosters, "VOE", fastHoster = "Doodstream")
+        assertEquals(listOf("Doodstream", "VOE", "Filemoon"), result.map { it.name })
+    }
 }

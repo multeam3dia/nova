@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import de.nova.player.core.DnsProviders
 import de.nova.player.core.DnsResolver
+import de.nova.player.player.FastHosterMemory
 import de.nova.player.player.PlayerResize
 import de.nova.player.skip.SkipType
 import de.nova.player.tracking.AnimeTrackingMode
@@ -179,6 +180,7 @@ class SettingsStore(private val context: Context) {
     private val keyButtonHelpAreas = stringPreferencesKey("button_help_areas")
     private val keySavedListName = stringPreferencesKey("saved_list_name")
     private val keyGenreUsage = stringPreferencesKey("genre_usage")
+    private val keyFastHosters = stringPreferencesKey("fast_hosters")
     private val keyTmdbToken = stringPreferencesKey("tmdb_token")
     private val keyMdbListKey = stringPreferencesKey("mdblist_key")
     private val keyMdbListAccess = stringPreferencesKey("mdblist_access_token")
@@ -933,5 +935,27 @@ class SettingsStore(private val context: Context) {
      */
     fun recordGenreUse(profile: String, kind: String, slug: String) {
         writeScope.launch { runCatching { addGenreUse(profile, kind, slug) } }
+    }
+
+    /** Fastest working provider of a title, remembered for the next start. */
+    suspend fun fastHoster(titleKey: String): String =
+        FastHosterMemory.hoster(
+            FastHosterMemory.decode(context.dataStore.data.first()[keyFastHosters]),
+            titleKey
+        )
+
+    suspend fun rememberFastHoster(titleKey: String, hoster: String) {
+        if (titleKey.isBlank() || hoster.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val old = FastHosterMemory.decode(prefs[keyFastHosters])
+            val next = FastHosterMemory.remember(old, titleKey, hoster)
+            if (next != old) prefs[keyFastHosters] = FastHosterMemory.encode(next)
+        }
+    }
+
+    /** Saves the fast provider in the background, so a start never waits for it. */
+    fun recordFastHoster(titleKey: String, hoster: String) {
+        if (titleKey.isBlank() || hoster.isBlank()) return
+        writeScope.launch { runCatching { rememberFastHoster(titleKey, hoster) } }
     }
 }

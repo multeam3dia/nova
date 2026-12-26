@@ -971,6 +971,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.105 (26.12.2026)
+
+- Player: Der Start prüft die Anbieter der gewählten Tonspur jetzt gleichzeitig und beginnt mit dem ersten brauchbaren Stream. Die anderen Prüfungen werden dann abgebrochen. Fehlt die gewählte Tonspur überall, bleibt die Frage nach einer anderen Spur wie bisher.
+- Player: Der schnellste funktionierende Anbieter wird pro Titel gemerkt und beim nächsten Start zuerst geprüft. „Trotzdem abspielen“ mit einer anderen Spur ändert den gemerkten Anbieter nicht.
+- Hinweis: Echte Gerätetests für den schnellen Player-Start stehen aus.
+
 ## Stand 0.9.104 (26.12.2026)
 
 - Player (Handy): Fehlt beim Folgenwechsel die bevorzugte Tonspur, hält die App die CPU nicht mehr wach, während die Frage nach einer anderen Spur offen ist. Das Gerät kann schlafen, bis der Nutzer die Folge startet oder abbricht. Beim Start hält die App die CPU wieder wach, bis der neue Player läuft. Fire TV bleibt unverändert.

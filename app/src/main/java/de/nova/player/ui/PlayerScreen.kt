@@ -130,6 +130,7 @@ import de.nova.player.metadata.TitleMetadata
 import de.nova.player.player.DynamicRangeCompressor
 import de.nova.player.player.PictureInPicture
 import de.nova.player.player.PlaybackChoice
+import de.nova.player.player.PlaybackFastStart
 import de.nova.player.player.PlaybackRecovery
 import de.nova.player.player.PlaybackStartGate
 import de.nova.player.player.PlayerResize
@@ -416,41 +417,20 @@ fun PlayerScreen(
                 Diagnose.log("Player", "${titleContext()}; keine Hoster auf der Seite")
                 PlayState.Fail("Kein Anbieter auf dieser Seite.")
             } else {
-                var last: Throwable? = null
-                var chosen: de.nova.player.core.Hoster? = null
+                val titleKey = source.titleUrl(now.url)
+                val fastHoster = app.settings.fastHoster(titleKey)
                 val failures = ArrayList<String>()
                 val failedHosters = mutableSetOf<String>()
-                suspend fun tryAll(candidates: List<de.nova.player.core.Hoster>): PlayState.Ready? {
-                    for (hoster in candidates) {
-                        try {
-                            val stream = source.resolve(hoster, now.url)
-                            chosen = hoster
-                            return PlayState.Ready(
-                                stream,
-                                hoster.name,
-                                PlaybackRecovery.hosterKey(hoster)
-                            )
-                        } catch (c: kotlinx.coroutines.CancellationException) {
-                            throw c
-                        } catch (t: Throwable) {
-                            last = t
-                            failedHosters.add(PlaybackRecovery.hosterKey(hoster))
-                            failures.add(
-                                "${hoster.name}: ${t.javaClass.simpleName}: ${t.message.orEmpty()}"
-                            )
-                        }
-                    }
-                    return null
-                }
                 val candidates = if (fallbackChosen) {
-                    PlaybackChoice.fallbackHosters(hosters, settings.hoster)
+                    PlaybackChoice.fallbackHosters(hosters, settings.hoster, fastHoster)
                 } else {
                     // The selected track comes first. Other hosters are checked
                     // before the preferred hoster with a different track.
                     PlaybackChoice.trackHosters(
                         hosters,
                         settings.track,
-                        settings.hoster
+                        settings.hoster,
+                        fastHoster
                     )
                 }
                 Diagnose.log(
@@ -460,45 +440,59 @@ fun PlayerScreen(
                         candidates,
                         settings.hoster,
                         settings.track,
-                        fallbackChosen
+                        fallbackChosen,
+                        fastHoster
                     )
                 )
-                val ready = if (fallbackChosen) {
-                    tryAll(candidates)
-                } else {
-                    val tracked = tryAll(candidates)
-                    if (tracked == null) {
-                        Diagnose.log(
-                            "Player",
-                            "${titleContext()}; Spur=${TitleDiagnose.quoted(settings.track)} " +
-                                "nicht verfügbar; Fehlversuche=${failures.joinToString("; ").ifEmpty { "keine" }}"
-                        )
-                        last?.let { Diagnose.record("Player", titleContext(), it) }
-                        trackMissing = settings.track
-                        // Waiting for the user is no loading: the phone may sleep.
-                        if (!isTv) app.phonePlayback.setNextLoading(false)
-                        return@LaunchedEffect
-                    }
-                    tracked
+                // Check all providers at the same time; the first usable stream wins.
+                val outcome = PlaybackFastStart.check(candidates) { hoster ->
+                    source.resolve(hoster, now.url)
                 }
-                if (ready != null) {
-                    recovery.startFresh(ready.hosterKey, failedHosters)
-                    playerHoster = ready.hoster
-                    playerTrack = chosen?.trackLabel?.ifBlank { settings.track }
-                        ?: settings.track
+                outcome.failures.forEach { failure ->
+                    failedHosters.add(PlaybackRecovery.hosterKey(failure.hoster))
+                    failures.add(
+                        "${failure.hoster.name}: ${failure.error.javaClass.simpleName}: " +
+                            failure.error.message.orEmpty()
+                    )
+                }
+                val last = outcome.failures.lastOrNull()?.error
+                val ready = outcome.start?.let { started ->
+                    val hoster = started.hoster
+                    recovery.startFresh(PlaybackRecovery.hosterKey(hoster), failedHosters)
+                    playerHoster = hoster.name
+                    playerTrack = hoster.trackLabel.ifBlank { settings.track }
                     playerFailures = failures
                     playerFallback = fallbackChosen
+                    // A fallback of another track is no fast provider of the title.
+                    if (!fallbackChosen) app.settings.recordFastHoster(titleKey, hoster.name)
                     Diagnose.log(
                         "Player",
                         "${titleContext()}; " + TitleDiagnose.hosterReadyLine(
-                            ready.hoster,
-                            chosen?.trackLabel.orEmpty(),
+                            hoster.name,
+                            hoster.trackLabel,
                             settings.hoster,
                             settings.track,
                             fallbackChosen,
                             failures
                         )
                     )
+                    PlayState.Ready(
+                        started.stream,
+                        hoster.name,
+                        PlaybackRecovery.hosterKey(hoster)
+                    )
+                }
+                if (ready == null && !fallbackChosen) {
+                    Diagnose.log(
+                        "Player",
+                        "${titleContext()}; Spur=${TitleDiagnose.quoted(settings.track)} " +
+                            "nicht verfügbar; Fehlversuche=${failures.joinToString("; ").ifEmpty { "keine" }}"
+                    )
+                    last?.let { Diagnose.record("Player", titleContext(), it) }
+                    trackMissing = settings.track
+                    // Waiting for the user is no loading: the phone may sleep.
+                    if (!isTv) app.phonePlayback.setNextLoading(false)
+                    return@LaunchedEffect
                 }
                 ready ?: last?.let { error ->
                     Diagnose.record(
