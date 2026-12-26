@@ -9,6 +9,7 @@ import de.nova.player.core.Season
 import de.nova.player.core.SourceId
 import de.nova.player.metadata.ExternalIds
 import de.nova.player.metadata.TitleMetadata
+import de.nova.player.player.PlaybackStartTiming
 import java.util.Locale
 
 /** Readable title, origin and ID text for the diagnose log. */
@@ -166,6 +167,15 @@ object TitleDiagnose {
         "Spur=${quoted(track)}, bevorzugt=$preferred, " +
         "Fallback=${if (fallback) "ja" else "nein"}, " +
         "Fehlversuche=${failures.joinToString("; ").ifEmpty { "keine" }}"
+
+    /** Time to the first picture and whether the provider was remembered. */
+    fun firstPictureLine(
+        hoster: String,
+        timing: PlaybackStartTiming,
+        remembered: Boolean
+    ): String = "Erstes Bild: Hoster=${hoster.ifBlank { "unbekannt" }}, " +
+        "Zeit=${timing.toFirstPictureMs} ms, Puffer=${timing.bufferedMs} ms, " +
+        "gemerkt=${if (remembered) "ja" else "nein"}"
 
     fun playerLine(
         title: String,

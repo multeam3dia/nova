@@ -12,6 +12,7 @@ import de.nova.player.metadata.ExternalIds
 import de.nova.player.metadata.MetadataOrigin
 import de.nova.player.metadata.MetadataStatus
 import de.nova.player.metadata.TitleMetadata
+import de.nova.player.player.PlaybackStartTiming
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,6 +32,19 @@ class TitleDiagnoseTest {
         checkedAt = 1000L,
         note = "matched"
     )
+
+    @Test
+    fun firstPictureLineShowsTimeBufferingAndWhetherTheProviderWasRemembered() {
+        val timing = PlaybackStartTiming(toFirstPictureMs = 2_450L, bufferedMs = 800L)
+        val remembered = TitleDiagnose.firstPictureLine("VOE", timing, remembered = true)
+        assertTrue(remembered.contains("Hoster=VOE"))
+        assertTrue(remembered.contains("Zeit=2450 ms"))
+        assertTrue(remembered.contains("Puffer=800 ms"))
+        assertTrue(remembered.contains("gemerkt=ja"))
+        val skipped = TitleDiagnose.firstPictureLine("", timing, remembered = false)
+        assertTrue(skipped.contains("Hoster=unbekannt"))
+        assertTrue(skipped.contains("gemerkt=nein"))
+    }
 
     @Test
     fun detailsLineShowsSourceImdbAndMetadataIds() {

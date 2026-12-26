@@ -133,6 +133,7 @@ import de.nova.player.player.PlaybackChoice
 import de.nova.player.player.PlaybackFastStart
 import de.nova.player.player.PlaybackRecovery
 import de.nova.player.player.PlaybackStartGate
+import de.nova.player.player.PlaybackStartTiming
 import de.nova.player.player.PlayerResize
 import de.nova.player.player.RecoveryAttempt
 import de.nova.player.player.playbackBufferEndLine
@@ -295,6 +296,8 @@ fun PlayerScreen(
     var playerTrack by remember(now.url) { mutableStateOf("") }
     var playerFailures by remember(now.url) { mutableStateOf(emptyList<String>()) }
     var playerFallback by remember(now.url) { mutableStateOf(false) }
+    // Start time of the current playback attempt, for the time to the first picture.
+    var attemptStartedAtMs by remember(now.url) { mutableStateOf(0L) }
     var skipSeek by remember(now.url) { mutableStateOf<SkipSeek?>(null) }
     var seekId by remember { mutableStateOf(0) }
     var hasNextEpisode by remember(now.url) { mutableStateOf(false) }
@@ -395,6 +398,7 @@ fun PlayerScreen(
         state = PlayState.Loading
         recovering = false
         recoveryPending = null
+        attemptStartedAtMs = android.os.SystemClock.elapsedRealtime()
         // A manual retry after a playback error continues at the last position.
         recoveryStartMs = playback.positionMs.takeIf { it > 0L }
         // Never start before the stored position is loaded.
@@ -463,8 +467,6 @@ fun PlayerScreen(
                     playerTrack = hoster.trackLabel.ifBlank { settings.track }
                     playerFailures = failures
                     playerFallback = fallbackChosen
-                    // A fallback of another track is no fast provider of the title.
-                    if (!fallbackChosen) app.settings.recordFastHoster(titleKey, hoster.name)
                     Diagnose.log(
                         "Player",
                         "${titleContext()}; " + TitleDiagnose.hosterReadyLine(
@@ -1045,10 +1047,12 @@ fun PlayerScreen(
             )
             recoveryPending = recoveryAttempt
             recoveryStartMs = lastPosition
+            attemptStartedAtMs = android.os.SystemClock.elapsedRealtime()
             playbackReloadToken += 1
             return
         }
         recovering = true
+        attemptStartedAtMs = android.os.SystemClock.elapsedRealtime()
         scope.launch {
             try {
                 val settings = app.settings.flow.first()
@@ -1188,6 +1192,7 @@ fun PlayerScreen(
                     VideoSurface(
                         stream = current.stream,
                         startMs = startAt,
+                        startedAtMs = attemptStartedAtMs,
                         startPercent = startPercent,
                         onPlayingChanged = { isPlaying, buffering ->
                             // Buffering is not a pause; the controls and the skip
@@ -1204,7 +1209,28 @@ fun PlayerScreen(
                                 TrackingEventSink.report { reporter.paused(context, position, duration) }
                             }
                         },
-                        onPlaybackStarted = {
+                        onPlaybackStarted = { timing ->
+                            // Remember the provider only after the first picture and
+                            // only when the start was fast with little buffering.
+                            val rememberFast = !playerFallback &&
+                                active.offlineUri == null &&
+                                playerHoster.isNotBlank() &&
+                                timing.isFast
+                            if (rememberFast) {
+                                app.settings.recordFastHoster(
+                                    source.titleUrl(active.url),
+                                    playerHoster
+                                )
+                            }
+                            Diagnose.log(
+                                "Player",
+                                "${titleContext(active)}; " +
+                                    TitleDiagnose.firstPictureLine(
+                                        playerHoster,
+                                        timing,
+                                        rememberFast
+                                    )
+                            )
                             if (metadataServicesEnabled && active.offlineUri == null) {
                                 app.ensureMetadata(kind, active.url, showTitle, source.id)
                             }
@@ -1863,6 +1889,7 @@ private fun isFocusInside(view: View, focused: View? = view.rootView.findFocus()
 private fun VideoSurface(
     stream: Stream,
     startMs: Long,
+    startedAtMs: Long = 0L,
     startPercent: Int? = null,
     onProgress: (Long, Long) -> Unit,
     /** Last report before the player closes. Not throttled. */
@@ -1873,7 +1900,7 @@ private fun VideoSurface(
     onSeek: (Long) -> Unit = {},
     skipSeek: SkipSeek? = null,
     onPlayingChanged: (isPlaying: Boolean, buffering: Boolean) -> Unit = { _, _ -> },
-    onPlaybackStarted: () -> Unit = {},
+    onPlaybackStarted: (PlaybackStartTiming) -> Unit = {},
     onUserInteraction: () -> Unit = {},
     onEnded: (Long, Long) -> Unit = { _, _ -> },
     /** Size of the subtitles in sp. */
@@ -2079,6 +2106,8 @@ private fun VideoSurface(
             private var lastPlayWhenReady = player.playWhenReady
             private var buffering = player.playbackState == Player.STATE_BUFFERING
             private var bufferStartedAtMs: Long? = if (buffering) nowMs() else null
+            // Buffering time until the first picture, for the fast provider choice.
+            private var bufferedUntilStartMs = 0L
 
             init {
                 onVideoSize(player.videoSize.width, player.videoSize.height)
@@ -2108,7 +2137,15 @@ private fun VideoSurface(
                         )
                     )
                 }
-                if (gate.onPlayingChanged(isPlaying)) onPlaybackStarted()
+                if (gate.onPlayingChanged(isPlaying)) {
+                    onPlaybackStarted(
+                        PlaybackStartTiming.between(
+                            startedAtMs,
+                            nowMs(),
+                            bufferedUntilStartMs
+                        )
+                    )
+                }
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -2165,6 +2202,7 @@ private fun VideoSurface(
                     val bufferedMs = if (since != null) (nowMs() - since).coerceAtLeast(0L) else 0L
                     buffering = false
                     bufferStartedAtMs = null
+                    bufferedUntilStartMs += bufferedMs
                     onPlaybackEvent(
                         playbackBufferEndLine(
                             positionMs(),

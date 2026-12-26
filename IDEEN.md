@@ -971,6 +971,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.106 (26.12.2026)
+
+- Player: Der schnelle Anbieter pro Titel wird nicht mehr nach der Zeit bis zum Abspiel-Link gemerkt. Nova misst jetzt die Zeit bis zum ersten Bild und die Pufferzeit bis dahin. Der Anbieter wird erst gemerkt, wenn das erste Bild erscheint, und nur bei einem schnellen Start: höchstens 15 Sekunden bis zum ersten Bild und höchstens 5 Sekunden Puffer. Sonst bleibt der bisherige Eintrag.
+- Hinweis: Echte Gerätetests für die Messung bis zum ersten Bild stehen aus.
+
 ## Stand 0.9.105 (26.12.2026)
 
 - Player: Der Start prüft die Anbieter der gewählten Tonspur jetzt gleichzeitig und beginnt mit dem ersten brauchbaren Stream. Die anderen Prüfungen werden dann abgebrochen. Fehlt die gewählte Tonspur überall, bleibt die Frage nach einer anderen Spur wie bisher.
