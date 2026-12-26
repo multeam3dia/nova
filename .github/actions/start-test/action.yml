@@ -1,0 +1,27 @@
+name: Starttest der Release-APK
+description: Startet die Release-APK in einem Android-Emulator und schlägt bei einem Absturz direkt nach dem Start fehl.
+
+inputs:
+  apk:
+    description: Pfad zur Release-APK, relativ zum Repository
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Hardware acceleration for the Android emulator on Ubuntu runners.
+    - name: KVM freigeben
+      shell: bash
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+          | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+
+    - name: Emulator starten und Start prüfen
+      uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+      with:
+        api-level: 34
+        target: default
+        arch: x86_64
+        script: bash "${{ github.action_path }}/start-test.sh" "${{ inputs.apk }}"

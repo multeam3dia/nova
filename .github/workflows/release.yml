@@ -70,6 +70,13 @@ jobs:
       - name: APK umbenennen
         run: cp app/build/outputs/apk/release/app-release.apk "Nova-${{ steps.v.outputs.name }}.apk"
 
+      # Start the finished APK before it is uploaded or published. A crash right
+      # after launch (like 0.9.100) stops the release here.
+      - name: Starttest der Release-APK
+        uses: ./.github/actions/start-test
+        with:
+          apk: Nova-${{ steps.v.outputs.name }}.apk
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: apk

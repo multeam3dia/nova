@@ -58,6 +58,14 @@ jobs:
         if: github.event_name == 'push'
         run: ./gradlew assembleRelease --console=plain --no-daemon
 
+      # A release that crashes right after the start (like 0.9.100) must fail
+      # here, before a tag can publish it.
+      - name: Starttest der Release-APK
+        if: github.event_name == 'push'
+        uses: ./.github/actions/start-test
+        with:
+          apk: app/build/outputs/apk/release/app-release.apk
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
@@ -75,8 +83,9 @@ jobs:
           name: apk-debug
           path: app/build/outputs/apk/debug/*.apk
 
+      # Also upload the mapping when the start test fails, to read the crash.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.event_name == 'push' && success()
+        if: github.event_name == 'push' && !cancelled()
         with:
           name: r8-mapping
           path: app/build/outputs/mapping/release/mapping.txt
