@@ -971,6 +971,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.109 (27.12.2026)
+
+- Player: Scheitert der gemerkte schnelle Anbieter eines Titels beim Auflösen und startet kein Anbieter, weil die gewählte Spur fehlt, wird der Eintrag jetzt ebenfalls entfernt. War der gemerkte Anbieter nicht im Angebot, bleibt er.
+- Hinweis: Echte Gerätetests für das Entfernen des gemerkten Anbieters stehen aus.
+
 ## Stand 0.9.108 (27.12.2026)
 
 - Player: Scheitert der gemerkte schnelle Anbieter eines Titels beim Auflösen oder verliert er die parallele Prüfung und startet ein anderer Anbieter langsam (mehr als 15 Sekunden bis zum ersten Bild oder mehr als 5 Sekunden Puffer), wird der Eintrag jetzt ebenfalls entfernt. Das gilt auch nach „Trotzdem abspielen“ oder einer Wiederaufnahme auf einer anderen Spur; ein schneller Start auf einer anderen Spur merkt weiterhin nichts. War der gemerkte Anbieter gar nicht im Angebot, bleibt er.

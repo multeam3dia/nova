@@ -501,6 +501,26 @@ fun PlayerScreen(
                         PlaybackRecovery.hosterKey(hoster)
                     )
                 }
+                if (ready == null &&
+                    FastHosterDecision.decideWithoutStart(
+                        rememberedHoster = rememberedFastHoster,
+                        rememberedTried = fastHoster.isNotBlank() && candidates.any {
+                            it.name.equals(fastHoster, ignoreCase = true) &&
+                                PlaybackChoice.matchesTrack(settings.track, it)
+                        }
+                    ) == FastHosterAction.FORGET
+                ) {
+                    // No provider started and the remembered one was offered
+                    // for the selected track, so it failed to resolve.
+                    rememberedFastHoster = ""
+                    rememberedFastTried = false
+                    app.settings.removeFastHoster(titleKey)
+                    Diagnose.log(
+                        "Player",
+                        "${titleContext()}; Gemerkter Anbieter entfernt: " +
+                            "Hoster=$fastHoster, Grund=kein Anbieter gestartet"
+                    )
+                }
                 if (ready == null && !fallbackChosen) {
                     Diagnose.log(
                         "Player",

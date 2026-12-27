@@ -31,4 +31,16 @@ object FastHosterDecision {
             FastHosterAction.FORGET
         else -> FastHosterAction.KEEP
     }
+
+    /**
+     * Decides when no provider starts, for example because the selected track
+     * is missing. If the remembered provider was offered, [rememberedTried],
+     * every offered provider failed to resolve, so its entry is dropped.
+     */
+    fun decideWithoutStart(
+        rememberedHoster: String,
+        rememberedTried: Boolean
+    ): FastHosterAction =
+        if (rememberedHoster.isNotBlank() && rememberedTried) FastHosterAction.FORGET
+        else FastHosterAction.KEEP
 }

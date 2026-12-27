@@ -130,6 +130,22 @@ class FastHosterDecisionTest {
     }
 
     @Test
+    fun noStartDropsTheRememberedProviderOnlyWhenItWasOffered() {
+        assertEquals(
+            FastHosterAction.FORGET,
+            FastHosterDecision.decideWithoutStart(rememberedHoster = "VOE", rememberedTried = true)
+        )
+        assertEquals(
+            FastHosterAction.KEEP,
+            FastHosterDecision.decideWithoutStart(rememberedHoster = "VOE", rememberedTried = false)
+        )
+        assertEquals(
+            FastHosterAction.KEEP,
+            FastHosterDecision.decideWithoutStart(rememberedHoster = "", rememberedTried = true)
+        )
+    }
+
+    @Test
     fun offlinePlaybackAndBlankInputsChangeNothing() {
         assertEquals(
             FastHosterAction.KEEP,
