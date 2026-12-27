@@ -1,5 +1,7 @@
 package de.nova.player.player
 
+import de.nova.player.core.Hoster
+
 /** What happens to the remembered fast provider after the first picture. */
 enum class FastHosterAction { REMEMBER, FORGET, KEEP }
 
@@ -30,6 +32,16 @@ object FastHosterDecision {
         rememberedHoster.equals(startedHoster, ignoreCase = true) && sameTrack ->
             FastHosterAction.FORGET
         else -> FastHosterAction.KEEP
+    }
+
+    /** True when [rememberedHoster] is offered in [candidates] for the selected [track]. */
+    fun offeredForTrack(
+        candidates: List<Hoster>,
+        rememberedHoster: String,
+        track: String
+    ): Boolean = rememberedHoster.isNotBlank() && candidates.any {
+        it.name.equals(rememberedHoster, ignoreCase = true) &&
+            PlaybackChoice.matchesTrack(track, it)
     }
 
     /**

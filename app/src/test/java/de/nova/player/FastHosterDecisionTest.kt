@@ -1,5 +1,6 @@
 package de.nova.player
 
+import de.nova.player.core.Hoster
 import de.nova.player.player.FastHosterAction
 import de.nova.player.player.FastHosterDecision
 import de.nova.player.player.PlaybackStartTiming
@@ -127,6 +128,19 @@ class FastHosterDecisionTest {
             FastHosterAction.FORGET,
             decide(started = "VOE", remembered = "VOE", fallback = true, timing = slow)
         )
+    }
+
+    @Test
+    fun offeredForTrackNeedsTheNameOnTheSelectedTrack() {
+        val candidates = listOf(
+            Hoster("VOE", "Deutsch", "u1"),
+            Hoster("Filemoon", "Englisch", "u2")
+        )
+        assertEquals(true, FastHosterDecision.offeredForTrack(candidates, "voe", "Deutsch"))
+        assertEquals(false, FastHosterDecision.offeredForTrack(candidates, "Filemoon", "Deutsch"))
+        assertEquals(true, FastHosterDecision.offeredForTrack(candidates, "Filemoon", "Englisch"))
+        assertEquals(false, FastHosterDecision.offeredForTrack(candidates, "", "Deutsch"))
+        assertEquals(false, FastHosterDecision.offeredForTrack(emptyList(), "VOE", "Deutsch"))
     }
 
     @Test

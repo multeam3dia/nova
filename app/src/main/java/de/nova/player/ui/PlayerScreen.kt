@@ -474,12 +474,12 @@ fun PlayerScreen(
                 val ready = outcome.start?.let { started ->
                     val hoster = started.hoster
                     recovery.startFresh(PlaybackRecovery.hosterKey(hoster), failedHosters)
-                    rememberedFastTried = fastHoster.isNotBlank() &&
-                        !hoster.name.equals(fastHoster, ignoreCase = true) &&
-                        candidates.any {
-                            it.name.equals(fastHoster, ignoreCase = true) &&
-                                PlaybackChoice.matchesTrack(settings.track, it)
-                        }
+                    rememberedFastTried = !hoster.name.equals(fastHoster, ignoreCase = true) &&
+                        FastHosterDecision.offeredForTrack(
+                            candidates,
+                            fastHoster,
+                            settings.track
+                        )
                     playerHoster = hoster.name
                     playerTrack = hoster.trackLabel.ifBlank { settings.track }
                     playerFailures = failures
@@ -504,10 +504,11 @@ fun PlayerScreen(
                 if (ready == null &&
                     FastHosterDecision.decideWithoutStart(
                         rememberedHoster = rememberedFastHoster,
-                        rememberedTried = fastHoster.isNotBlank() && candidates.any {
-                            it.name.equals(fastHoster, ignoreCase = true) &&
-                                PlaybackChoice.matchesTrack(settings.track, it)
-                        }
+                        rememberedTried = FastHosterDecision.offeredForTrack(
+                            candidates,
+                            fastHoster,
+                            settings.track
+                        )
                     ) == FastHosterAction.FORGET
                 ) {
                     // No provider started and the remembered one was offered
@@ -1167,6 +1168,27 @@ fun PlayerScreen(
                         "Player",
                         "${titleContext(current)}; ${recoveryExhaustedLine(reason, activeTrack)}"
                     )
+                    if (FastHosterDecision.decideWithoutStart(
+                            rememberedHoster = rememberedFastHoster,
+                            rememberedTried = FastHosterDecision.offeredForTrack(
+                                candidates,
+                                rememberedFastHoster,
+                                settings.track
+                            )
+                        ) == FastHosterAction.FORGET
+                    ) {
+                        // Recovery failed at every provider and the remembered
+                        // one was offered for the selected track.
+                        val forgotten = rememberedFastHoster
+                        rememberedFastHoster = ""
+                        rememberedFastTried = false
+                        app.settings.removeFastHoster(source.titleUrl(current.url))
+                        Diagnose.log(
+                            "Player",
+                            "${titleContext(current)}; Gemerkter Anbieter entfernt: " +
+                                "Hoster=$forgotten, Grund=Wiederaufnahme ohne Start"
+                        )
+                    }
                     state = PlayState.Fail(
                         "Kein weiterer Anbieter hat funktioniert.",
                         "Wiedergabe fehlgeschlagen"
