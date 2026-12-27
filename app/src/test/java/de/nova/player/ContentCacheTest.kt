@@ -3,6 +3,7 @@ package de.nova.player
 import de.nova.player.core.Details
 import de.nova.player.core.Episode
 import de.nova.player.core.Kind
+import de.nova.player.core.Season
 import de.nova.player.core.SourceId
 import de.nova.player.data.ContentCache
 import org.junit.Assert.assertEquals
@@ -85,6 +86,72 @@ class ContentCacheTest {
     fun oldDetailsWithoutImdbStillLoad() {
         file = """{"details":{"u":{"details":{"title":"T","url":"u","source":"ANIWORLD","kind":"ANIME"},"savedAt":1000}}}"""
         assertNull(cache().savedDetails("u")?.imdbId)
+    }
+
+    @Test
+    fun pinnedTitleSurvivesTtlAndUnpinRemovesItsPages() {
+        val cache = cache()
+        cache.putDetails("u", details("Titel").copy(seasons = listOf(Season("Staffel 1", "s1", 1))))
+        cache.putEpisodes("s1", listOf(episode(1)))
+        cache.setPinnedTitles(mapOf("u" to listOf("s1")))
+        clock += ContentCache.TTL_MS * 10
+        // Online the pages load fresh again, offline the saved pages stay.
+        assertNull(cache.details("u"))
+        assertNull(cache.episodes("s1"))
+        assertEquals("Titel", cache.savedDetails("u")?.title)
+        assertEquals(1, cache.savedEpisodes("s1")?.size)
+        val again = cache()
+        assertEquals("Titel", again.savedDetails("u")?.title)
+        again.setPinnedTitles(emptyMap())
+        assertNull(again.savedDetails("u"))
+        assertNull(again.savedEpisodes("s1"))
+    }
+
+    @Test
+    fun unpinOnlyRemovesTitlesWithoutADownload() {
+        val cache = cache()
+        cache.putDetails("u", details("Titel").copy(seasons = listOf(Season("Staffel 1", "s1", 1))))
+        cache.putDetails("o", details("Andere").copy(seasons = listOf(Season("Staffel 1", "s2", 1))))
+        cache.putEpisodes("s1", listOf(episode(1)))
+        cache.putEpisodes("s2", listOf(episode(2)))
+        cache.setPinnedTitles(mapOf("u" to listOf("s1"), "o" to listOf("s2")))
+        cache.setPinnedTitles(mapOf("o" to listOf("s2")))
+        assertNull(cache.savedDetails("u"))
+        assertNull(cache.savedEpisodes("s1"))
+        assertEquals("Andere", cache.savedDetails("o")?.title)
+        assertEquals(1, cache.savedEpisodes("s2")?.size)
+    }
+
+    @Test
+    fun pinnedEntriesAreNotEvictedWhenCacheIsFull() {
+        val cache = cache()
+        cache.setPinnedTitles(mapOf("u" to listOf("s1")))
+        cache.putDetails("u", details("Titel"))
+        cache.putEpisodes("s1", listOf(episode(1)))
+        for (i in 1..ContentCache.MAX_ENTRIES + 5) {
+            clock += 1
+            cache.putDetails("other$i", details("Titel $i"))
+            cache.putEpisodes("other-season-$i", listOf(episode(i)))
+        }
+        assertEquals("Titel", cache.savedDetails("u")?.title)
+        assertEquals(1, cache.savedEpisodes("s1")?.size)
+        assertNull(cache.savedDetails("other1"))
+        assertNull(cache.savedEpisodes("other-season-1"))
+        assertNotNull(cache.savedDetails("other${ContentCache.MAX_ENTRIES + 5}"))
+    }
+
+    @Test
+    fun pinnedTitleTakesOverNewSeasonsFromDetails() {
+        val cache = cache()
+        cache.setPinnedTitles(mapOf("u" to listOf("s1")))
+        cache.putDetails("u", details("Titel").copy(seasons = listOf(
+            Season("Staffel 1", "s1", 1),
+            Season("Staffel 2", "s2", 2)
+        )))
+        cache.putEpisodes("s2", listOf(episode(2)))
+        clock += ContentCache.TTL_MS * 10
+        assertEquals(setOf("s1", "s2"), cache.pinnedTitles()["u"]?.toSet())
+        assertEquals(1, cache.savedEpisodes("s2")?.size)
     }
 
     @Test

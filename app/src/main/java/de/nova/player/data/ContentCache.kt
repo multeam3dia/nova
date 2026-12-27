@@ -14,7 +14,9 @@ data class CachedEpisodes(val episodes: List<Episode>, val savedAt: Long)
 @Serializable
 data class CacheFile(
     val details: Map<String, CachedDetails> = emptyMap(),
-    val episodes: Map<String, CachedEpisodes> = emptyMap()
+    val episodes: Map<String, CachedEpisodes> = emptyMap(),
+    /** Title URL to the season URLs that stay while downloads exist. */
+    val pins: Map<String, List<String>> = emptyMap()
 )
 
 /**
@@ -93,11 +95,17 @@ class ContentCache(
         val next = file.details.toMutableMap()
         next[url] = CachedDetails(details, now())
         if (next.size > MAX_ENTRIES) {
-            next.entries.sortedBy { it.value.savedAt }
-                .take(next.size - MAX_ENTRIES)
+            val excess = next.size - MAX_ENTRIES
+            next.entries.filter { it.key !in file.pins }
+                .sortedBy { it.value.savedAt }
+                .take(excess)
                 .forEach { next.remove(it.key) }
         }
-        data = file.copy(details = next)
+        val pins = if (url in file.pins) {
+            val seasons = file.pins[url].orEmpty() + details.seasons.map { it.url }
+            file.pins + (url to seasons.distinct())
+        } else file.pins
+        data = file.copy(details = next, pins = pins)
         store()
     }
 
@@ -107,11 +115,46 @@ class ContentCache(
         val next = file.episodes.toMutableMap()
         next[seasonUrl] = CachedEpisodes(episodes, now())
         if (next.size > MAX_ENTRIES) {
-            next.entries.sortedBy { it.value.savedAt }
-                .take(next.size - MAX_ENTRIES)
+            val pinned = file.pins.values.flatten().toSet()
+            val excess = next.size - MAX_ENTRIES
+            next.entries.filter { it.key !in pinned }
+                .sortedBy { it.value.savedAt }
+                .take(excess)
                 .forEach { next.remove(it.key) }
         }
         data = file.copy(episodes = next)
+        store()
+    }
+
+    /**
+     * Holds the cached details and episode lists of [pins] (title URL to
+     * season URLs) against removal until the title is no longer listed.
+     * Pinned pages still expire for online refresh after the TTL, but stay for
+     * offline use. A title that is no longer in [pins] loses its cached details
+     * and episode lists at once.
+     */
+    @Synchronized
+    fun setPinnedTitles(pins: Map<String, Collection<String>>) {
+        val file = load()
+        val next = pins.mapValues { it.value.distinct() }
+        if (next == file.pins) return
+        val removed = file.pins.keys - next.keys
+        if (removed.isEmpty()) {
+            data = file.copy(pins = next)
+            store()
+            return
+        }
+        val details = file.details.toMutableMap()
+        val episodes = file.episodes.toMutableMap()
+        for (titleUrl in removed) {
+            val seasons = buildSet {
+                addAll(file.pins[titleUrl].orEmpty())
+                details[titleUrl]?.details?.seasons?.forEach { add(it.url) }
+            }
+            details.remove(titleUrl)
+            seasons.forEach { episodes.remove(it) }
+        }
+        data = file.copy(details = details, episodes = episodes, pins = next)
         store()
     }
 
@@ -121,6 +164,9 @@ class ContentCache(
         data = CacheFile()
         store()
     }
+
+    @Synchronized
+    fun pinnedTitles(): Map<String, List<String>> = load().pins
 
     private fun store() {
         runCatching { write(json.encodeToString(CacheFile.serializer(), data)) }

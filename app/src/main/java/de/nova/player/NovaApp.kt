@@ -205,7 +205,16 @@ class NovaApp : Application(), ImageLoaderFactory {
         DnsResolver.onTrace = { Diagnose.log("DNS", it) }
         SourceDomains.onTrace = { Diagnose.log("Domain", it) }
         settings = SettingsStore(this)
-        downloads = OfflineDownloads(this, settings)
+        val cacheFile = File(filesDir, "content_cache.json")
+        cache = ContentCache(
+            read = {
+                runCatching {
+                    if (cacheFile.exists()) cacheFile.readText() else null
+                }.getOrNull()
+            },
+            write = { text -> fileWriter.submit("content_cache.json", text) }
+        )
+        downloads = OfflineDownloads(this, settings, cache)
         val homeFile = File(filesDir, "home_cache.json")
         homeSnapshot = HomeSnapshot(
             read = {
@@ -220,15 +229,6 @@ class NovaApp : Application(), ImageLoaderFactory {
         scope.launch {
             _lastUpdateResult.value = quietly { settings.updateLastResult() }.orEmpty()
         }
-        val cacheFile = File(filesDir, "content_cache.json")
-        cache = ContentCache(
-            read = {
-                runCatching {
-                    if (cacheFile.exists()) cacheFile.readText() else null
-                }.getOrNull()
-            },
-            write = { text -> fileWriter.submit("content_cache.json", text) }
-        )
         val newFile = File(filesDir, "new_episodes.json")
         newEpisodes = NewEpisodesStore(
             read = {

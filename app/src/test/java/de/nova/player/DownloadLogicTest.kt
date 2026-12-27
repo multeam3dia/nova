@@ -3,6 +3,7 @@ package de.nova.player
 import de.nova.player.core.Details
 import de.nova.player.core.Episode
 import de.nova.player.core.Kind
+import de.nova.player.core.Season
 import de.nova.player.core.SourceId
 import de.nova.player.data.DownloadChoice
 import de.nova.player.data.DownloadEntry
@@ -174,6 +175,59 @@ class DownloadLogicTest {
         assertEquals(0, movie.season)
         assertEquals("", movie.seasonLabel)
         assertEquals("https://example.test/film", movie.key)
+    }
+
+    @Test
+    fun pinnedTitlesGroupDownloadsByTitleAndSeason() {
+        val series = entry("s1e1").copy(
+            pageUrl = "https://serienstream.to/serie/dark/staffel-1/episode-1",
+            season = 1,
+            seasonLabel = "Staffel 1"
+        )
+        val seriesSeason2 = series.copy(
+            key = "s2e1",
+            pageUrl = "https://serienstream.to/serie/dark/staffel-2/episode-1",
+            season = 2,
+            seasonLabel = "Staffel 2"
+        )
+        val movie = entry("m1").copy(
+            kind = Kind.MOVIE,
+            source = SourceId.FILMO,
+            season = 0,
+            seasonLabel = "",
+            pageUrl = "https://filmo.to/movies/bad-day"
+        )
+        val title = "https://serienstream.to/serie/dark"
+        val details = details().copy(
+            seasons = listOf(
+                Season("Staffel 1", "https://serienstream.to/serie/dark/staffel-1", 1),
+                Season("Staffel 2", "https://serienstream.to/serie/dark/staffel-2", 2),
+                Season("Staffel 3", "https://serienstream.to/serie/dark/staffel-3", 3)
+            )
+        )
+        val pins = DownloadLogic.pinnedTitles(listOf(series, seriesSeason2, movie)) { url ->
+            if (url == title) details else null
+        }
+        assertEquals(setOf(title, "https://filmo.to/movies/bad-day"), pins.keys)
+        assertEquals(
+            setOf(
+                "https://serienstream.to/serie/dark/staffel-1",
+                "https://serienstream.to/serie/dark/staffel-2",
+                "https://serienstream.to/serie/dark/staffel-3"
+            ),
+            pins[title]?.toSet()
+        )
+        assertEquals(
+            listOf("https://filmo.to/movies/bad-day"),
+            pins["https://filmo.to/movies/bad-day"]
+        )
+        // Without cached details the season URL still comes from the episode URL.
+        val fallback = DownloadLogic.pinnedTitles(listOf(series)) { null }
+        assertEquals(
+            mapOf(title to listOf("https://serienstream.to/serie/dark/staffel-1")),
+            fallback
+        )
+        assertTrue(DownloadLogic.pinnedTitles(emptyList()) { null }.isEmpty())
     }
 
     @Test

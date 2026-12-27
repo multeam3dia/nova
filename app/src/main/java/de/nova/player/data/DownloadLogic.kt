@@ -5,6 +5,7 @@ import de.nova.player.core.Episode
 import de.nova.player.core.Errors
 import de.nova.player.core.Kind
 import de.nova.player.core.SourceId
+import de.nova.player.source.Sources
 import java.text.Collator
 import java.util.Locale
 
@@ -212,6 +213,44 @@ object DownloadLogic {
                 if (index >= 0) episodes.drop(index) else listOf(picked)
             DownloadChoice.WHOLE_SEASON -> episodes
         }
+    }
+
+    /**
+     * Cache pins for saved downloads: title URL to the season URLs whose
+     * details and episode lists stay. A title without a download is not in
+     * the result, so its cached pages can be removed.
+     */
+    fun pinnedTitles(
+        entries: Collection<DownloadEntry>,
+        savedDetails: (String) -> Details?
+    ): Map<String, List<String>> {
+        val result = LinkedHashMap<String, LinkedHashSet<String>>()
+        for (entry in entries) {
+            val titleUrl = runCatching { Sources.byId(entry.source).titleUrl(entry.pageUrl) }
+                .getOrDefault(entry.pageUrl)
+            val seasons = result.getOrPut(titleUrl) { LinkedHashSet() }
+            val details = runCatching { savedDetails(titleUrl) }.getOrNull()
+            details?.seasons?.forEach { seasons.add(it.url) }
+            seasons.add(seasonUrlOf(entry, titleUrl, details))
+        }
+        return result.mapValues { it.value.toList() }
+    }
+
+    private fun seasonUrlOf(entry: DownloadEntry, titleUrl: String, details: Details?): String {
+        details?.seasons?.firstOrNull { entry.pageUrl.startsWith(it.url) }?.let { return it.url }
+        if (entry.kind == Kind.MOVIE || entry.pageUrl == titleUrl) return titleUrl
+        if (entry.seasonLabel.isNotBlank()) {
+            details?.seasons?.firstOrNull { it.label == entry.seasonLabel }?.let { return it.url }
+        }
+        if (entry.season > 0) {
+            details?.seasons?.firstOrNull { it.number == entry.season }?.let { return it.url }
+        }
+        val marker = "/episode-"
+        if (entry.pageUrl.contains(marker)) {
+            val seasonUrl = entry.pageUrl.substringBeforeLast(marker)
+            if (seasonUrl.isNotBlank()) return seasonUrl
+        }
+        return titleUrl
     }
 
     /** Requests for [episodes] of one season, skipping already saved files. */

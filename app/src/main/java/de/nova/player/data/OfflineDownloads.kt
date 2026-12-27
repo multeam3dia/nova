@@ -42,7 +42,8 @@ import okhttp3.Response
  */
 class OfflineDownloads(
     private val context: Context,
-    private val settings: SettingsStore
+    private val settings: SettingsStore,
+    private val cache: ContentCache? = null
 ) {
 
     private val dao = NovaDatabase.get(context).downloadDao()
@@ -67,7 +68,9 @@ class OfflineDownloads(
     init {
         scope.launch {
             dao.downloads().collect { rows ->
-                _entries.value = rows.associate { it.key to it.toDomain() }
+                val entries = rows.associate { it.key to it.toDomain() }
+                _entries.value = entries
+                syncPinnedTitles(entries)
             }
         }
         // One consumer keeps the order of saved queue changes. It starts at
@@ -124,6 +127,7 @@ class OfflineDownloads(
             }
             if (removed) {
                 _entries.value = _entries.value.filterValues { PublicStorage.exists(context, it) }
+                syncPinnedTitles(_entries.value)
             }
         }
     }
@@ -271,11 +275,22 @@ class OfflineDownloads(
                 }
                 runCatching { dao.delete(key) }
                 _entries.value = _entries.value - key
+                syncPinnedTitles(_entries.value)
                 Diagnose.log(
                     "Download",
                     "Gelöscht: Art=${entry.kind.name}, Staffel=${entry.season}, Folge=${entry.number}"
                 )
             }
+        }
+    }
+
+    /** Keeps the cached title pages of the saved downloads until the last one is removed. */
+    private fun syncPinnedTitles(entries: Map<String, DownloadEntry>) {
+        val contentCache = cache ?: return
+        runCatching {
+            contentCache.setPinnedTitles(
+                DownloadLogic.pinnedTitles(entries.values) { contentCache.savedDetails(it) }
+            )
         }
     }
 
