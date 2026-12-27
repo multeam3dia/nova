@@ -1,5 +1,7 @@
 package de.nova.player.data
 
+import de.nova.player.core.Details
+import de.nova.player.core.Episode
 import de.nova.player.core.Kind
 
 /** Pure decisions for the offline start. Unit tests can check them without Android. */
@@ -7,6 +9,25 @@ object OfflineStartLogic {
 
     /** Without a start page after this time, Nova offers the offline mode. */
     const val SLOW_START_MS = 6_000L
+
+    /** Hint in offline mode when a "Weiterschauen" title has no saved download. */
+    const val CONTINUE_MISSING_NOTICE =
+        "Nicht offline verfügbar. Für diesen Titel ist kein Download gespeichert."
+
+    /** Hint in offline mode when a title page has no saved details. */
+    const val DETAIL_MISSING_NOTICE =
+        "Nicht offline gespeichert. Öffne diesen Titel, wenn du wieder online bist."
+
+    /** Hint in offline mode when the saved title has no saved episode list. */
+    const val EPISODES_MISSING_NOTICE =
+        "Die Folgen sind nicht offline gespeichert. Öffne diesen Titel, wenn du wieder online bist."
+
+    /** Saved title details for an offline title page, also when they are old. */
+    fun offlineDetails(cache: ContentCache, url: String): Details? = cache.savedDetails(url)
+
+    /** Saved episode list for an offline title page, also when it is old. */
+    fun offlineEpisodes(cache: ContentCache, seasonUrl: String): List<Episode>? =
+        cache.savedEpisodes(seasonUrl)
 
     /**
      * True when Nova should offer the offline mode: no connection, a failed

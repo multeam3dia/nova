@@ -1,7 +1,10 @@
 package de.nova.player
 
+import de.nova.player.core.Details
+import de.nova.player.core.Episode
 import de.nova.player.core.Kind
 import de.nova.player.core.SourceId
+import de.nova.player.data.ContentCache
 import de.nova.player.data.DownloadEntry
 import de.nova.player.data.OfflineStartLogic
 import de.nova.player.data.ProgressEntry
@@ -142,6 +145,38 @@ class OfflineStartLogicTest {
             mapOf("e1" to progress("e1", "Serie", finished = true))
         )
         assertEquals("e2", found?.key)
+    }
+
+    private var cacheFile: String? = null
+    private var clock = 1_000_000L
+
+    private fun cache() = ContentCache(
+        read = { cacheFile },
+        write = { cacheFile = it },
+        now = { clock }
+    )
+
+    @Test
+    fun offlineDetailsUseTheSavedStateAlsoWhenItIsOld() {
+        val cache = cache()
+        assertNull(OfflineStartLogic.offlineDetails(cache, "u"))
+        cache.putDetails(
+            "u",
+            Details(title = "Titel", url = "u", source = SourceId.ANIWORLD, kind = Kind.ANIME)
+        )
+        clock += ContentCache.TTL_MS * 10
+        assertNull(cache.details("u"))
+        assertEquals("Titel", OfflineStartLogic.offlineDetails(cache, "u")?.title)
+    }
+
+    @Test
+    fun offlineEpisodesUseTheSavedStateAlsoWhenItIsOld() {
+        val cache = cache()
+        assertNull(OfflineStartLogic.offlineEpisodes(cache, "s1"))
+        cache.putEpisodes("s1", listOf(Episode("Folge 1", "ep1", 1, 1)))
+        clock += ContentCache.TTL_MS * 10
+        assertNull(cache.episodes("s1"))
+        assertEquals(1, OfflineStartLogic.offlineEpisodes(cache, "s1")?.size)
     }
 
     @Test

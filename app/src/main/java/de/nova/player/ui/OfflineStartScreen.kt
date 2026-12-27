@@ -2,6 +2,7 @@ package de.nova.player.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,6 +24,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +45,7 @@ import de.nova.player.core.Card
 import de.nova.player.core.Kind
 import de.nova.player.core.PopularRow
 import de.nova.player.core.SourceId
+import de.nova.player.data.ContentCache
 import de.nova.player.data.Diagnose
 import de.nova.player.data.DownloadEntry
 import de.nova.player.data.HomeOrder
@@ -50,12 +54,13 @@ import de.nova.player.data.LibraryLogic
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.OfflineDownloads
 import de.nova.player.data.OfflineStartLogic
-import de.nova.player.data.ProgressEntry
 import de.nova.player.data.Settings
 import de.nova.player.data.SettingsStore
 import de.nova.player.source.Sources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -109,10 +114,10 @@ fun OfflineStartScreen(
     downloads: OfflineDownloads,
     settingsStore: SettingsStore,
     snapshot: HomeSnapshot,
+    cache: ContentCache,
     online: Boolean,
     onBack: () -> Unit,
     onOpenTitle: (String, Kind, SourceId) -> Unit,
-    onPlayEpisode: (ProgressEntry) -> Unit,
     onPlayOffline: (DownloadEntry) -> Unit,
     onOpenCard: (Card) -> Unit
 ) {
@@ -123,6 +128,34 @@ fun OfflineStartScreen(
     val settings by settingsStore.flow.collectAsState(initial = Settings())
     val listLabel = settings.savedList.label
     val orderedKinds = remember(settings.kindOrder) { HomeOrder.orderedKinds(settings.kindOrder) }
+    val scope = rememberCoroutineScope()
+    // A tap on something that is not on the device shows this note instead of an error page.
+    var notice by remember { mutableStateOf<String?>(null) }
+    // A double tap on a title must not open the title page twice.
+    var openingTitle by remember { mutableStateOf(false) }
+    LaunchedEffect(notice) {
+        if (notice != null) {
+            delay(6000)
+            notice = null
+        }
+    }
+    // Opens a title page from its saved details, else explains why it stays closed.
+    fun openTitleOrNotice(url: String, open: () -> Unit) {
+        if (openingTitle) return
+        openingTitle = true
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                OfflineStartLogic.offlineDetails(cache, url) != null
+            }
+            openingTitle = false
+            if (saved) {
+                notice = null
+                open()
+            } else {
+                notice = OfflineStartLogic.DETAIL_MISSING_NOTICE
+            }
+        }
+    }
 
     val continueList = remember(progress) { LibraryLogic.started(progress) }
     val watchList = remember(watchlist) { LibraryLogic.watchlist(watchlist, null) }
@@ -198,163 +231,192 @@ fun OfflineStartScreen(
         }
     }
 
-    LazyColumn(Modifier.fillMaxSize()) {
-        item(key = "offline-header", contentType = "header") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 4.dp, top = 4.dp, end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.buttonHint(
-                        "Zurück",
-                        "Schließt den Offline-Modus und kehrt zur vorherigen Ansicht zurück."
-                    )
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize()) {
+            item(key = "offline-header", contentType = "header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 4.dp, top = 4.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Zurück")
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = "Offline-Modus",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = when {
-                            refreshing -> "Verbindung ist da. Wird im Hintergrund aktualisiert …"
-                            refreshDone -> "Wieder online. Der Stand wurde aktualisiert."
-                            refreshFailed -> "Aktualisierung fehlgeschlagen. Bitte nochmal versuchen."
-                            online -> "Verbindung ist da. Wird im Hintergrund aktualisiert."
-                            else -> "Kein Netz. Du siehst deinen letzten Stand, Weiterschauen, " +
-                                "Merkliste und Downloads."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (refreshFailed) {
-                    TextButton(
-                        onClick = { refreshAttempt++ },
-                        modifier = Modifier
-                            .focusRing(RoundedCornerShape(24.dp))
-                            .buttonHint(
-                                "Erneut versuchen",
-                                "Lädt den gespeicherten Stand noch einmal im Hintergrund."
-                            )
-                    ) { Text("Erneut versuchen") }
-                } else if (refreshDone) {
-                    TextButton(
+                    IconButton(
                         onClick = onBack,
-                        modifier = Modifier
-                            .focusRing(RoundedCornerShape(24.dp))
-                            .buttonHint(
-                                "Zur Startseite",
-                                "Öffnet die Startseite mit den frisch geladenen Inhalten."
-                            )
-                    ) { Text("Zur Startseite") }
-                }
-            }
-        }
-
-        item(key = "offline-continue-title", contentType = "title") {
-            SectionTitle("Weiterschauen")
-        }
-        if (continueList.isEmpty()) {
-            item(key = "offline-continue-empty", contentType = "empty") {
-                EmptyNote("Noch nichts angefangen.")
-            }
-        } else {
-            items(
-                items = continueList,
-                key = { "offline-continue-${it.key}" },
-                contentType = { "offline-continue" }
-            ) { entry ->
-                val local = OfflineStartLogic.offlineForContinue(
-                    savedDownloads.values,
-                    entry,
-                    progress
-                )
-                OfflineStartRow(
-                    poster = entry.poster,
-                    title = entry.showTitle.ifBlank { entry.title },
-                    subtitle = LibraryLogic.episodeLine(entry),
-                    onClick = { if (local != null) onPlayOffline(local) else onPlayEpisode(entry) }
-                )
-            }
-        }
-
-        item(key = "offline-watch-title", contentType = "title") {
-            SectionTitle(listLabel)
-        }
-        if (watchList.isEmpty()) {
-            item(key = "offline-watch-empty", contentType = "empty") {
-                EmptyNote("Noch nichts in der $listLabel.")
-            }
-        } else {
-            items(
-                items = watchList,
-                key = { "offline-watch-${it.url}" },
-                contentType = { "offline-watch" }
-            ) { entry ->
-                val kind = LibraryStore.kindOf(entry.kind)
-                OfflineStartRow(
-                    poster = entry.poster,
-                    title = entry.title,
-                    subtitle = kind.label,
-                    onClick = { onOpenTitle(entry.url, kind, LibraryStore.sourceOf(entry.source)) }
-                )
-            }
-        }
-
-        item(key = "offline-downloads-title", contentType = "title") {
-            SectionTitle("Downloads")
-        }
-        offlineItems(
-            downloads = downloads,
-            entries = savedDownloads,
-            tasks = downloadTasks,
-            restoreKey = null,
-            onRestoreRequest = {},
-            onRestored = {},
-            onPlay = onPlayOffline,
-            header = false
-        )
-
-        item(key = "offline-snapshot-title", contentType = "title") {
-            SectionTitle(
-                if (snapshotKind != null) "Letzter Stand · ${snapshotKind.label}"
-                else "Letzter Stand"
-            )
-        }
-        if (snapshotCards.isEmpty()) {
-            item(key = "offline-snapshot-empty", contentType = "empty") {
-                EmptyNote("Noch kein gespeicherter Stand.")
-            }
-        } else {
-            item(key = "offline-snapshot-row", contentType = "snapshot") {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(
-                        items = snapshotCards,
-                        key = { it.url },
-                        contentType = { "snapshot-card" }
-                    ) { card ->
-                        PosterCard(
-                            card = card,
-                            onClick = { onOpenCard(card) },
-                            modifier = Modifier.width(112.dp)
+                        modifier = Modifier.buttonHint(
+                            "Zurück",
+                            "Schließt den Offline-Modus und kehrt zur vorherigen Ansicht zurück."
                         )
+                    ) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Zurück")
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Offline-Modus",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = when {
+                                refreshing -> "Verbindung ist da. Wird im Hintergrund aktualisiert …"
+                                refreshDone -> "Wieder online. Der Stand wurde aktualisiert."
+                                refreshFailed -> "Aktualisierung fehlgeschlagen. Bitte nochmal versuchen."
+                                online -> "Verbindung ist da. Wird im Hintergrund aktualisiert."
+                                else -> "Kein Netz. Du siehst deinen letzten Stand, Weiterschauen, " +
+                                    "Merkliste und Downloads."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (refreshFailed) {
+                        TextButton(
+                            onClick = { refreshAttempt++ },
+                            modifier = Modifier
+                                .focusRing(RoundedCornerShape(24.dp))
+                                .buttonHint(
+                                    "Erneut versuchen",
+                                    "Lädt den gespeicherten Stand noch einmal im Hintergrund."
+                                )
+                        ) { Text("Erneut versuchen") }
+                    } else if (refreshDone) {
+                        TextButton(
+                            onClick = onBack,
+                            modifier = Modifier
+                                .focusRing(RoundedCornerShape(24.dp))
+                                .buttonHint(
+                                    "Zur Startseite",
+                                    "Öffnet die Startseite mit den frisch geladenen Inhalten."
+                                )
+                        ) { Text("Zur Startseite") }
                     }
                 }
             }
+
+            item(key = "offline-continue-title", contentType = "title") {
+                SectionTitle("Weiterschauen")
+            }
+            if (continueList.isEmpty()) {
+                item(key = "offline-continue-empty", contentType = "empty") {
+                    EmptyNote("Noch nichts angefangen.")
+                }
+            } else {
+                items(
+                    items = continueList,
+                    key = { "offline-continue-${it.key}" },
+                    contentType = { "offline-continue" }
+                ) { entry ->
+                    val local = OfflineStartLogic.offlineForContinue(
+                        savedDownloads.values,
+                        entry,
+                        progress
+                    )
+                    OfflineStartRow(
+                        poster = entry.poster,
+                        title = entry.showTitle.ifBlank { entry.title },
+                        subtitle = LibraryLogic.episodeLine(entry),
+                        onClick = {
+                            if (local != null) {
+                                notice = null
+                                onPlayOffline(local)
+                            } else {
+                                notice = OfflineStartLogic.CONTINUE_MISSING_NOTICE
+                            }
+                        }
+                    )
+                }
+            }
+
+            item(key = "offline-watch-title", contentType = "title") {
+                SectionTitle(listLabel)
+            }
+            if (watchList.isEmpty()) {
+                item(key = "offline-watch-empty", contentType = "empty") {
+                    EmptyNote("Noch nichts in der $listLabel.")
+                }
+            } else {
+                items(
+                    items = watchList,
+                    key = { "offline-watch-${it.url}" },
+                    contentType = { "offline-watch" }
+                ) { entry ->
+                    val kind = LibraryStore.kindOf(entry.kind)
+                    OfflineStartRow(
+                        poster = entry.poster,
+                        title = entry.title,
+                        subtitle = kind.label,
+                        onClick = {
+                            openTitleOrNotice(entry.url) {
+                                onOpenTitle(entry.url, kind, LibraryStore.sourceOf(entry.source))
+                            }
+                        }
+                    )
+                }
+            }
+
+            item(key = "offline-downloads-title", contentType = "title") {
+                SectionTitle("Downloads")
+            }
+            offlineItems(
+                downloads = downloads,
+                entries = savedDownloads,
+                tasks = downloadTasks,
+                restoreKey = null,
+                onRestoreRequest = {},
+                onRestored = {},
+                onPlay = onPlayOffline,
+                header = false
+            )
+
+            item(key = "offline-snapshot-title", contentType = "title") {
+                SectionTitle(
+                    if (snapshotKind != null) "Letzter Stand · ${snapshotKind.label}"
+                    else "Letzter Stand"
+                )
+            }
+            if (snapshotCards.isEmpty()) {
+                item(key = "offline-snapshot-empty", contentType = "empty") {
+                    EmptyNote("Noch kein gespeicherter Stand.")
+                }
+            } else {
+                item(key = "offline-snapshot-row", contentType = "snapshot") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(
+                            items = snapshotCards,
+                            key = { it.url },
+                            contentType = { "snapshot-card" }
+                        ) { card ->
+                            PosterCard(
+                                card = card,
+                                onClick = { openTitleOrNotice(card.url) { onOpenCard(card) } },
+                                modifier = Modifier.width(112.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            item(key = "offline-bottom", contentType = "bottom") {
+                Spacer(Modifier.height(24.dp))
+            }
         }
-        item(key = "offline-bottom", contentType = "bottom") {
-            Spacer(Modifier.height(24.dp))
+        notice?.let { message ->
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(16.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.inverseSurface,
+                contentColor = MaterialTheme.colorScheme.inverseOnSurface
+            ) {
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
         }
     }
 }

@@ -80,6 +80,7 @@ import de.nova.player.data.DownloadLogic
 import de.nova.player.data.DownloadState
 import de.nova.player.data.DownloadTask
 import de.nova.player.data.OfflineDownloads
+import de.nova.player.data.OfflineStartLogic
 import de.nova.player.data.PublicStorage
 import de.nova.player.data.LibraryLogic
 import de.nova.player.data.LibraryStore
@@ -123,6 +124,7 @@ fun DetailScreen(
     cache: ContentCache,
     downloads: OfflineDownloads,
     metadata: MetadataStore? = null,
+    offline: Boolean = false,
     posterFallback: String? = null,
     onSeen: (String) -> Unit = {},
     onBack: () -> Unit,
@@ -265,8 +267,8 @@ fun DetailScreen(
     // Opening the title counts as seen, so it leaves the "Neue Folgen" list.
     LaunchedEffect(url) { onSeen(url) }
 
-    LaunchedEffect(url, attempt) {
-        if (attempt == 0 && kind == Kind.ANIME && activeSource.id == SourceId.SERIENSTREAM) {
+    LaunchedEffect(url, attempt, offline) {
+        if (!offline && attempt == 0 && kind == Kind.ANIME && activeSource.id == SourceId.SERIENSTREAM) {
             val redirect = SeriesAnimeFilter.resolveDoubtfulOnOpen(url)
             if (redirect != null) {
                 activeUrl = redirect
@@ -275,7 +277,10 @@ fun DetailScreen(
             }
         }
         val loadUrl = activeUrl
-        val cached = withContext(Dispatchers.IO) { cache.details(loadUrl) }
+        val cached = withContext(Dispatchers.IO) {
+            if (offline) OfflineStartLogic.offlineDetails(cache, loadUrl)
+            else cache.details(loadUrl)
+        }
         if (cached != null) {
             val normalized = normalize(cached)
             if (normalized != cached) {
@@ -285,6 +290,10 @@ fun DetailScreen(
             if (logGate.takeDetails(loadUrl)) {
                 Diagnose.log("Details", detailsLine(normalized, cached = true))
             }
+            return@LaunchedEffect
+        }
+        if (offline) {
+            details = Load.Fail(OfflineStartLogic.DETAIL_MISSING_NOTICE)
             return@LaunchedEffect
         }
         details = Load.Loading
@@ -358,16 +367,23 @@ fun DetailScreen(
         seasonIndex = WatchLogic.startSeasonIndex(d, progress)
     }
 
-    LaunchedEffect(loaded?.url, seasonIndex, episodeAttempt) {
+    LaunchedEffect(loaded?.url, seasonIndex, episodeAttempt, offline) {
         val d = loaded ?: return@LaunchedEffect
         val index = seasonIndex ?: return@LaunchedEffect
         val season = d.seasons.getOrNull(index) ?: return@LaunchedEffect
-        val cached = withContext(Dispatchers.IO) { cache.episodes(season.url) }
+        val cached = withContext(Dispatchers.IO) {
+            if (offline) OfflineStartLogic.offlineEpisodes(cache, season.url)
+            else cache.episodes(season.url)
+        }
         if (cached != null) {
             episodes = Load.Ok(cached)
             if (logGate.takeEpisodes(season.url)) {
                 Diagnose.log("Folgen", episodesLine(d, season, cached, cached = true))
             }
+            return@LaunchedEffect
+        }
+        if (offline) {
+            episodes = Load.Fail(OfflineStartLogic.EPISODES_MISSING_NOTICE)
             return@LaunchedEffect
         }
         episodes = Load.Loading
@@ -418,7 +434,7 @@ fun DetailScreen(
 
         when (val s = details) {
             Load.Idle, Load.Loading -> LoadingBox()
-            is Load.Fail -> ErrorBox(s.message) { attempt++ }
+            is Load.Fail -> if (offline) ErrorBox(s.message) else ErrorBox(s.message) { attempt++ }
             is Load.Ok -> {
                 val d = s.value
                 val listState = rememberLazyListState()
@@ -556,16 +572,18 @@ fun DetailScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Row(modifier = Modifier.padding(top = 6.dp)) {
-                                    FilledTonalButton(
-                                        onClick = { episodeAttempt++ },
-                                        modifier = Modifier
-                                            .focusRing(RoundedCornerShape(24.dp))
-                                            .buttonHint(
-                                                "Nochmal versuchen",
-                                                "Lädt die Folgenliste der Staffel noch einmal."
-                                            )
-                                    ) { Text("Nochmal versuchen") }
+                                if (!offline) {
+                                    Row(modifier = Modifier.padding(top = 6.dp)) {
+                                        FilledTonalButton(
+                                            onClick = { episodeAttempt++ },
+                                            modifier = Modifier
+                                                .focusRing(RoundedCornerShape(24.dp))
+                                                .buttonHint(
+                                                    "Nochmal versuchen",
+                                                    "Lädt die Folgenliste der Staffel noch einmal."
+                                                )
+                                        ) { Text("Nochmal versuchen") }
+                                    }
                                 }
                             }
                         }

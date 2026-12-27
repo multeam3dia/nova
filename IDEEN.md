@@ -971,6 +971,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.113 (27.12.2026)
+
+- Offline-Modus: Ein Tipp auf „Weiterschauen“ ohne passenden Download öffnet keinen Fehler mehr. Stattdessen erscheint der Hinweis „Nicht offline verfügbar. Für diesen Titel ist kein Download gespeichert.“
+- Offline-Modus: Ein Tipp auf einen Merkliste-Titel öffnet die Titelseite aus den gespeicherten Details, auch wenn sie älter als sechs Stunden sind. Ohne gespeicherte Details erscheint ein klarer Hinweis statt einer Fehlerseite. Das gilt auch für Titel im gespeicherten Stand. Fehlen offline gespeicherte Folgen, sagt die Titelseite das jetzt ohne Fehlertext.
+- Titelseite: Ohne Netz und im Offline-Modus versucht Nova nicht mehr, Details und Folgen neu zu laden. Sie nutzt den gespeicherten Stand und lädt neu, sobald wieder eine Verbindung da ist.
+- Hinweis: Echte Gerätetests für den Offline-Modus stehen aus.
+
 ## Stand 0.9.112 (27.12.2026)
 
 - Start: Ohne Netz oder bei langsamem Netz erscheint beim Start ein Dialog, ob Nova in den Offline-Modus wechseln soll. Der Offline-Modus zeigt Weiterschauen, Merkliste, Downloads und den zuletzt geladenen Stand der Startseite. Im Hintergrund wird alles aktualisiert, sobald eine Verbindung da ist.

@@ -80,9 +80,10 @@ private fun detailRoute(
     url: String,
     kind: String,
     poster: String? = null,
-    source: String = ""
+    source: String = "",
+    offline: Boolean = false
 ) = "detail?url=${Uri.encode(url)}&kind=$kind&poster=${Uri.encode(poster.orEmpty())}" +
-    "&source=${Uri.encode(source)}"
+    "&source=${Uri.encode(source)}&offline=${if (offline) "1" else "0"}"
 
 private fun personRoute(person: PersonHit): String =
     "person?url=${Uri.encode(person.url)}&name=${Uri.encode(person.name)}" +
@@ -345,15 +346,25 @@ private fun AppNavHost(
                 downloads = app.downloads,
                 settingsStore = app.settings,
                 snapshot = app.homeSnapshot,
+                cache = app.cache,
                 online = online,
                 onBack = { nav.popBackStack() },
                 onOpenTitle = { url, kind, source ->
-                    nav.navigate(detailRoute(url, kind.name, source = source.name))
+                    nav.navigate(
+                        detailRoute(url, kind.name, source = source.name, offline = true)
+                    )
                 },
-                onPlayEpisode = { entry -> nav.openContinue(entry) },
                 onPlayOffline = { entry -> nav.navigate(offlinePlayerRoute(entry)) },
                 onOpenCard = { card ->
-                    nav.navigate(detailRoute(card.url, card.kind.name, card.poster, card.source.name))
+                    nav.navigate(
+                        detailRoute(
+                            card.url,
+                            card.kind.name,
+                            card.poster,
+                            card.source.name,
+                            offline = true
+                        )
+                    )
                 }
             )
         }
@@ -376,7 +387,9 @@ private fun AppNavHost(
                 metadata = app.metadata
             )
         }
-        composable("detail?url={url}&kind={kind}&poster={poster}&source={source}") { entry ->
+        composable(
+            "detail?url={url}&kind={kind}&poster={poster}&source={source}&offline={offline}"
+        ) { entry ->
             DetailScreen(
                 url = entry.arguments?.getString("url").orEmpty(),
                 kindName = entry.arguments?.getString("kind").orEmpty(),
@@ -386,6 +399,7 @@ private fun AppNavHost(
                 cache = app.cache,
                 downloads = app.downloads,
                 metadata = app.metadata,
+                offline = entry.arguments?.getString("offline") == "1" || !online,
                 posterFallback = entry.arguments?.getString("poster")?.takeIf { it.isNotBlank() },
                 onSeen = onSeenTitle,
                 onBack = { nav.popBackStack() },
