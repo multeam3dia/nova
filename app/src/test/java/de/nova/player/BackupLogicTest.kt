@@ -142,7 +142,9 @@ class BackupLogicTest {
             skipServicesEnabled = true,
             externalMetadataEnabled = true,
             dnsProvider = "cloudflare",
-            savedListName = "FAVORITEN"
+            savedListName = "FAVORITEN",
+            continueLimitList = 40,
+            continueLimitPopular = 20
         )
         val text = BackupLogic.encode(
             listOf(progress("e1")),

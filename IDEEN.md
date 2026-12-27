@@ -971,6 +971,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.116 (27.12.2026)
+
+- Meine Liste: Der Knopf „Was schaue ich?“ wählt einen zufälligen, noch nicht gesehenen Titel aus der Merkliste und öffnet ihn. Optional begrenzt auf Filme, Serien, Anime oder ein Genre. Genres lassen sich bei Bedarf für Titel ohne gespeicherte Details nachladen.
+- Einstellungen: Unter „Allgemein → Weiterschauen“ lässt sich die Höchstzahl getrennt einstellen: für „Meine Liste“ (Standard 50) und für „Beliebt“ (Standard 25).
+- Meine Liste: Titel, die über das Limit in „Weiterschauen“ hinausgehen, wandern in die Merkliste. Ihr Fortschritt bleibt erhalten. Die Einstellungen werden in Sicherungen übernommen.
+- Hinweis: Echte Gerätetests für die Zufallsauswahl, den Genre-Filter und die Umwandlung stehen aus.
+
 ## Stand 0.9.115 (27.12.2026)
 
 - Offline: Nova hält die gespeicherte Detailseite und die Folgenlisten eines Titels fest, solange mindestens ein Download von ihm besteht. Die Einträge werden beim Auffüllen des Caches nicht mehr verdrängt. Erst wenn der letzte Download des Titels entfernt ist, löscht Nova diese Seiten.

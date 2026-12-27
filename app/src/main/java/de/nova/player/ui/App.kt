@@ -372,6 +372,7 @@ private fun AppNavHost(
             LibraryScreen(
                 library = library,
                 downloads = app.downloads,
+                cache = app.cache,
                 newEntries = newEntries,
                 onOpenTitle = { url, kind, source ->
                     nav.navigate(detailRoute(url, kind.name, source = source.name))

@@ -7,6 +7,7 @@ import de.nova.player.data.db.LibraryDao
 import de.nova.player.data.db.NovaDatabase
 import de.nova.player.data.db.ProgressEntity
 import de.nova.player.data.db.WatchEntity
+import de.nova.player.source.Sources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -318,6 +319,42 @@ class LibraryStore(
             if (key in wanted) entry.copy(hidden = true) else entry
         }
         scope.launch { progressLock.withLock { dao.hideProgress(profile, unique) } }
+    }
+
+    /**
+     * When "Weiterschauen" in "Meine Liste" has more than [limit] titles,
+     * the oldest ones leave it and become saved-list titles. Their watched
+     * history stays, the progress entries are only hidden.
+     */
+    suspend fun enforceContinueLimit(limit: Int) = withContext(Dispatchers.IO) {
+        progressLock.withLock {
+            watchLock.withLock inner@ {
+                val current = _progress.value
+                val existing = _watchlist.value
+                val plan = LibraryLogic.convertContinueOverflow(
+                    progress = current,
+                    limit = limit,
+                    inWatchlist = existing.keys,
+                    titleUrlOf = { entry ->
+                        runCatching {
+                            Sources.byId(LibraryStore.sourceOf(entry.source)).titleUrl(entry.url)
+                        }.getOrDefault(entry.url)
+                    },
+                    now = System.currentTimeMillis()
+                )
+                if (plan.hideKeys.isEmpty() && plan.add.isEmpty()) return@inner
+                if (plan.hideKeys.isNotEmpty()) {
+                    dao.hideProgress(profile, plan.hideKeys.toList())
+                    _progress.value = current.mapValues { (key, item) ->
+                        if (key in plan.hideKeys) item.copy(hidden = true) else item
+                    }
+                }
+                if (plan.add.isNotEmpty()) {
+                    dao.upsertWatch(plan.add.map { it.toEntity(profile) })
+                    _watchlist.value = existing + plan.add.associateBy { it.url }
+                }
+            }
+        }
     }
 
     fun isWatched(url: String): Boolean = _watchlist.value.containsKey(url)

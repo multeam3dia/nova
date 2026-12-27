@@ -96,6 +96,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
@@ -604,6 +605,18 @@ class NovaApp : Application(), ImageLoaderFactory {
             runLibraryLoad({ libraryFor(LibraryStore.DEFAULT_PROFILE).load() }) { t ->
                 Diagnose.record("Altdatei", t)
             }
+        }
+        // Titles beyond the limit of "Weiterschauen" in "Meine Liste" move to
+        // the saved list. Watches the stored settings, so the first run uses
+        // the stored profile and limit, also while no screen is open.
+        scope.launch {
+            settings.flow
+                .map { it.profile to it.continueLimitList }
+                .distinctUntilChanged()
+                .collectLatest { (profile, limit) ->
+                    val library = libraryFor(profile)
+                    library.progress.collect { library.enforceContinueLimit(limit) }
+                }
         }
         // Update APKs from an earlier run are not needed anymore.
         scope.launch { quietly { StorageInfo.clearOldUpdates(this@NovaApp) } }

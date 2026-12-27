@@ -250,16 +250,25 @@ class LibraryLogicTest {
     }
 
     @Test
-    fun homeRowShowsUpToThirty() {
+    fun homeRowShowsUpToTwentyFiveByDefault() {
         val map = (1..35).associate { n ->
             "e$n" to progress("e$n", 60_000, 1_440_000, n.toLong())
         }
         val row = LibraryLogic.homeRow(map)
-        assertEquals(30, LibraryLogic.HOME_CONTINUE_LIMIT)
-        assertEquals(LibraryLogic.HOME_CONTINUE_LIMIT, row.size)
+        assertEquals(25, LibraryLogic.HOME_CONTINUE_LIMIT)
+        assertEquals(25, row.size)
         assertEquals("e35", row.first().key)
         assertTrue(row.none { it.key == "e1" })
         assertTrue(LibraryLogic.homeRow(emptyMap()).isEmpty())
+    }
+
+    @Test
+    fun homeRowUsesChosenLimit() {
+        val map = (1..35).associate { n ->
+            "e$n" to progress("e$n", 60_000, 1_440_000, n.toLong())
+        }
+        assertEquals(10, LibraryLogic.homeRow(map, limit = 10).size)
+        assertTrue(LibraryLogic.homeRow(map, limit = 0).isEmpty())
     }
 
     @Test

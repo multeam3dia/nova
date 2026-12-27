@@ -438,7 +438,9 @@ internal fun HomeScreen(
         )
         // The short "Weiterschauen" row sits on the landing view. So the user
         // does not need to open "Meine Liste" to continue.
-        if (section == POPULAR) ContinueSection(progress, kind, onPlayEpisode)
+        if (section == POPULAR) {
+            ContinueSection(progress, kind, prefs.continueLimitPopular, onPlayEpisode)
+        }
         when (section) {
             POPULAR -> PopularSection(
                 kind = kind,
@@ -493,18 +495,19 @@ internal fun HomeScreen(
 private fun ContinueSection(
     progress: Map<String, ProgressEntry>,
     kind: Kind,
+    limit: Int,
     onPlay: (ProgressEntry) -> Unit
 ) {
     val quickInfo = rememberQuickInfo(QuickInfoArea.CONTINUE)
     // Series hide anime titles everywhere, also in the local continue row.
     // The row waits for the filter, so no anime entry flashes up first.
-    var entries by remember(kind) {
+    var entries by remember(kind, limit) {
         mutableStateOf<List<ProgressEntry>?>(
-            if (kind == Kind.SERIES) null else LibraryLogic.homeRow(progress, kind)
+            if (kind == Kind.SERIES) null else LibraryLogic.homeRow(progress, kind, limit)
         )
     }
-    LaunchedEffect(kind, progress) {
-        val all = LibraryLogic.homeRow(progress, kind)
+    LaunchedEffect(kind, progress, limit) {
+        val all = LibraryLogic.homeRow(progress, kind, limit)
         entries = if (kind == Kind.SERIES) {
             try {
                 SeriesAnimeFilter.filterProgress(all)

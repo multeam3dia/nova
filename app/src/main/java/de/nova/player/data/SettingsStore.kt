@@ -72,6 +72,10 @@ data class Settings(
     val buttonHelpAreas: Set<String> = ButtonHelpLogic.defaultAreas,
     /** Stored name of the saved-title list: Merkliste or Favoritenliste. */
     val savedListName: String = WatchlistLabel.DEFAULT.name,
+    /** Maximum titles in "Weiterschauen" in "Meine Liste". */
+    val continueLimitList: Int = ContinueLimit.DEFAULT_LIST,
+    /** Maximum titles in the "Weiterschauen" row on "Beliebt". */
+    val continueLimitPopular: Int = ContinueLimit.DEFAULT_POPULAR,
     val tmdbToken: String = "",
     val mdbListKey: String = "",
     val mdbListAccessToken: String = "",
@@ -181,6 +185,8 @@ class SettingsStore(private val context: Context) {
     private val keyButtonHelp = booleanPreferencesKey("button_help")
     private val keyButtonHelpAreas = stringPreferencesKey("button_help_areas")
     private val keySavedListName = stringPreferencesKey("saved_list_name")
+    private val keyContinueLimitList = intPreferencesKey("continue_limit_list")
+    private val keyContinueLimitPopular = intPreferencesKey("continue_limit_popular")
     private val keyGenreUsage = stringPreferencesKey("genre_usage")
     private val keyFastHosters = stringPreferencesKey("fast_hosters")
     private val keyTmdbToken = stringPreferencesKey("tmdb_token")
@@ -278,6 +284,12 @@ class SettingsStore(private val context: Context) {
                 ButtonHelpLogic.parseLegacy(prefs[keyButtonHelp])
             },
             savedListName = WatchlistLabel.parse(prefs[keySavedListName]).name,
+            continueLimitList = ContinueLimit.parse(
+                prefs[keyContinueLimitList], ContinueLimit.DEFAULT_LIST
+            ),
+            continueLimitPopular = ContinueLimit.parse(
+                prefs[keyContinueLimitPopular], ContinueLimit.DEFAULT_POPULAR
+            ),
             tmdbToken = prefs[keyTmdbToken].orEmpty(),
             mdbListKey = prefs[keyMdbListKey].orEmpty(),
             mdbListAccessToken = prefs[keyMdbListAccess].orEmpty(),
@@ -465,6 +477,14 @@ class SettingsStore(private val context: Context) {
                     prefs[keySavedListName] = it.name
                     applied++
                 }
+            }
+            backup.continueLimitList?.takeIf { it in ContinueLimit.choices }?.let {
+                prefs[keyContinueLimitList] = it
+                applied++
+            }
+            backup.continueLimitPopular?.takeIf { it in ContinueLimit.choices }?.let {
+                prefs[keyContinueLimitPopular] = it
+                applied++
             }
             backup.skipServicesEnabled?.let {
                 prefs[keySkipServices] = it
@@ -682,6 +702,16 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setSavedListName(value: String) {
         context.dataStore.edit { it[keySavedListName] = WatchlistLabel.parse(value).name }
+    }
+
+    suspend fun setContinueLimitList(value: Int) {
+        if (value !in ContinueLimit.choices) return
+        context.dataStore.edit { it[keyContinueLimitList] = value }
+    }
+
+    suspend fun setContinueLimitPopular(value: Int) {
+        if (value !in ContinueLimit.choices) return
+        context.dataStore.edit { it[keyContinueLimitPopular] = value }
     }
 
     suspend fun setTmdbToken(value: String) {

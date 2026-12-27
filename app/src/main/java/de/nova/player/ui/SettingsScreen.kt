@@ -45,6 +45,7 @@ import de.nova.player.NovaApp
 import de.nova.player.data.BackupLogic
 import de.nova.player.data.ButtonHelpArea
 import de.nova.player.data.CheckMode
+import de.nova.player.data.ContinueLimit
 import de.nova.player.data.Diagnose
 import de.nova.player.data.HomeOrder
 import de.nova.player.data.LayoutMode
@@ -450,6 +451,58 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
         order = settings.sectionOrder,
         label = { HomeOrder.sectionLabel(it) },
         onMove = { next -> scope.launch { store.setSectionOrder(next) } }
+    )
+
+    SettingsDivider()
+
+    SectionTitle("Weiterschauen")
+    Text(
+        text = "Legt fest, wie viele Titel in „Weiterschauen“ erscheinen. " +
+            "In „Meine Liste“ wandern Titel, die über das Limit hinausgehen, " +
+            "in die ${settings.savedList.label}. Auf der Startseite begrenzt " +
+            "das Limit nur die Reihe bei „Beliebt“.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    val continueChoices = ContinueLimit.choices
+    Text(
+        text = "Meine Liste: höchstens ${settings.continueLimitList} Titel",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp)
+    )
+    ChipRow(
+        labels = continueChoices.map { it.toString() },
+        selected = continueChoices.indexOf(settings.continueLimitList).coerceAtLeast(0),
+        onSelect = { index ->
+            val value = continueChoices.getOrNull(index) ?: return@ChipRow
+            scope.launch { store.setContinueLimitList(value) }
+        },
+        hint = { _, label ->
+            "Zeigt höchstens $label Titel in „Weiterschauen“ in Meine Liste. " +
+                "Weitere Titel wandern in die ${settings.savedList.label}."
+        },
+        markSelected = true
+    )
+    Text(
+        text = "Beliebt: höchstens ${settings.continueLimitPopular} Titel",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp)
+    )
+    ChipRow(
+        labels = continueChoices.map { it.toString() },
+        selected = continueChoices.indexOf(settings.continueLimitPopular).coerceAtLeast(0),
+        onSelect = { index ->
+            val value = continueChoices.getOrNull(index) ?: return@ChipRow
+            scope.launch { store.setContinueLimitPopular(value) }
+        },
+        hint = { _, label ->
+            "Zeigt höchstens $label Titel in der Weiterschauen-Reihe auf der " +
+                "Startseite bei Beliebt."
+        },
+        markSelected = true
     )
 
     SettingsDivider()

@@ -15,8 +15,8 @@ object LibraryLogic {
     /** One threshold for saving and resuming progress: 10 seconds. */
     const val MIN_PROGRESS_MS = 10_000L
 
-    /** The home screen row shows 30 titles. "Meine Liste" shows all of them. */
-    const val HOME_CONTINUE_LIMIT = 30
+    /** The home screen row shows at most this many titles by default. */
+    const val HOME_CONTINUE_LIMIT = ContinueLimit.DEFAULT_POPULAR
 
     /** Episodes per block in a long season list. */
     const val EPISODE_BLOCK_SIZE = 20
@@ -119,10 +119,70 @@ object LibraryLogic {
      * The short "Weiterschauen" row on the start screen, newest first.
      * With [kind] set, only titles of that category are shown.
      */
-    fun homeRow(progress: Map<String, ProgressEntry>, kind: Kind? = null): List<ProgressEntry> =
+    fun homeRow(
+        progress: Map<String, ProgressEntry>,
+        kind: Kind? = null,
+        limit: Int = HOME_CONTINUE_LIMIT
+    ): List<ProgressEntry> =
         started(progress)
             .filter { kind == null || LibraryStore.kindOf(it.kind) == kind }
-            .take(HOME_CONTINUE_LIMIT)
+            .take(limit.coerceAtLeast(0))
+
+    /**
+     * Started titles beyond [limit], newest list order. These leave
+     * "Weiterschauen" in "Meine Liste" and become saved-list titles.
+     */
+    fun continueOverflow(progress: Map<String, ProgressEntry>, limit: Int): List<ProgressEntry> =
+        if (limit <= 0) emptyList() else started(progress).drop(limit)
+
+    /** A saved-list entry for a title that fell out of "Weiterschauen". */
+    fun watchEntryFromContinue(
+        entry: ProgressEntry,
+        titleUrl: String,
+        now: Long
+    ): WatchEntry = WatchEntry(
+        url = titleUrl,
+        title = entry.showTitle.ifBlank { entry.title },
+        poster = entry.poster,
+        source = entry.source,
+        kind = entry.kind,
+        addedAt = now
+    )
+
+    /** Progress keys to hide and saved-list entries to add for one limit run. */
+    data class ContinueConversion(
+        val hideKeys: Set<String>,
+        val add: List<WatchEntry>
+    )
+
+    /**
+     * Plan for the limit of "Weiterschauen" in "Meine Liste": titles beyond
+     * [limit] leave the list, every visible progress key of theirs is hidden and
+     * each title becomes a saved-list entry unless it is already there.
+     */
+    fun convertContinueOverflow(
+        progress: Map<String, ProgressEntry>,
+        limit: Int,
+        inWatchlist: Set<String>,
+        titleUrlOf: (ProgressEntry) -> String,
+        now: Long
+    ): ContinueConversion {
+        val overflow = continueOverflow(progress, limit)
+        if (overflow.isEmpty()) return ContinueConversion(emptySet(), emptyList())
+        val hide = LinkedHashSet<String>()
+        val add = LinkedHashMap<String, WatchEntry>()
+        for (entry in overflow) {
+            hide += entry.key
+            hide += sameShowKeys(progress, entry)
+            hide += sameShowFinishedKeys(progress, entry)
+            val titleUrl = titleUrlOf(entry)
+            if (titleUrl !in inWatchlist && !add.containsKey(titleUrl)) {
+                add[titleUrl] = watchEntryFromContinue(entry, titleUrl, now)
+            }
+        }
+        val visible = hide.filter { progress[it]?.hidden == false }.toSet()
+        return ContinueConversion(visible, add.values.toList())
+    }
 
     /**
      * Watchlist entries of one category, or all when [kind] is null.

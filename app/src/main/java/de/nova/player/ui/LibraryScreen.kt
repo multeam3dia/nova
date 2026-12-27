@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -27,7 +28,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -47,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import de.nova.player.core.Kind
 import de.nova.player.core.SourceId
+import de.nova.player.data.ContentCache
 import de.nova.player.data.DownloadEntry
 import de.nova.player.data.HomeOrder
 import de.nova.player.data.LibraryLogic
@@ -57,12 +61,19 @@ import de.nova.player.data.OfflineDownloads
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.QuickInfoArea
 import de.nova.player.data.WatchEntry
+import de.nova.player.data.WatchlistPickLogic
 import de.nova.player.source.Letters
+import de.nova.player.source.Sources
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun LibraryScreen(
     library: LibraryStore,
     downloads: OfflineDownloads,
+    cache: ContentCache,
     newEntries: Map<String, NewEpisodeInfo> = emptyMap(),
     onOpenTitle: (String, Kind, SourceId) -> Unit,
     onPlayEpisode: (ProgressEntry) -> Unit,
@@ -95,6 +106,15 @@ fun LibraryScreen(
     var letter by rememberSaveable { mutableStateOf<String?>(null) }
     var byTitle by rememberSaveable { mutableStateOf(false) }
 
+    // "Was schaue ich?": optional kind and genre filter for the random pick.
+    var pickKindName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pickGenre by rememberSaveable { mutableStateOf<String?>(null) }
+    var pickMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var picking by remember { mutableStateOf(false) }
+    var loadingGenres by remember { mutableStateOf(false) }
+    var genreReload by remember { mutableStateOf(0) }
+    val pickScope = rememberCoroutineScope()
+
     val pickedContinueKind = continueFilterKind?.let { name ->
         orderedKinds.firstOrNull { it.name == name }
     }
@@ -114,6 +134,26 @@ fun LibraryScreen(
     )
     val list = LibraryLogic.watchlist(watchlist, kind, byTitle = byTitle, letter = pickedLetter)
     val counts = LibraryLogic.watchCounts(watchlist)
+    val pickKind = pickKindName?.let { name -> orderedKinds.firstOrNull { it.name == name } }
+    val pickGenres by produceState(
+        initialValue = PickGenres(),
+        watchlist,
+        cache,
+        genreReload
+    ) {
+        value = withContext(Dispatchers.IO) {
+            PickGenres(
+                genres = WatchlistPickLogic.genres(watchlist.values) { entry ->
+                    cache.savedDetails(entry.url)?.genres.orEmpty()
+                },
+                missing = watchlist.values.count { cache.savedDetails(it.url) == null }
+            )
+        }
+    }
+    val pickGenreNames = pickGenres.genres
+    val activePickGenre = pickGenre?.takeIf { chosen ->
+        pickGenreNames.any { it.equals(chosen, ignoreCase = true) }
+    }
     val newRows = watchlist.values
         .filter { newEntries.containsKey(it.url) }
         .sortedByDescending { newEntries[it.url]?.updatedAt ?: 0L }
@@ -194,6 +234,195 @@ fun LibraryScreen(
                 }
             }
             1 -> {
+                if (watchlist.isNotEmpty()) {
+                    item(key = "random-pick", contentType = "random-pick") {
+                        Column(Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, top = 4.dp, end = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FilledTonalButton(
+                                    enabled = !picking,
+                                    onClick = {
+                                        picking = true
+                                        pickMessage = null
+                                        pickScope.launch {
+                                            val chosen = withContext(Dispatchers.IO) {
+                                                val genre = activePickGenre
+                                                val genresByUrl = HashMap<String, List<String>>()
+                                                if (genre != null) {
+                                                    val pool = watchlist.values.filter { entry ->
+                                                        (pickKind == null ||
+                                                            LibraryStore.kindOf(entry.kind) == pickKind) &&
+                                                            WatchlistPickLogic.isUnwatched(entry, progress)
+                                                    }
+                                                    for (entry in pool) {
+                                                        val cached = cache.savedDetails(entry.url)?.genres
+                                                        if (cached != null) {
+                                                            genresByUrl[entry.url] = cached
+                                                            continue
+                                                        }
+                                                        try {
+                                                            val source = Sources.byId(
+                                                                LibraryStore.sourceOf(entry.source)
+                                                            )
+                                                            val details = source.details(entry.url)
+                                                            cache.putDetails(entry.url, details)
+                                                            genresByUrl[entry.url] = details.genres
+                                                        } catch (c: CancellationException) {
+                                                            throw c
+                                                        } catch (_: Throwable) {
+                                                            // Without details the genre is unknown.
+                                                        }
+                                                    }
+                                                }
+                                                val candidates = WatchlistPickLogic.candidates(
+                                                    watchlist = watchlist.values,
+                                                    progress = progress,
+                                                    kind = pickKind,
+                                                    genre = genre,
+                                                    genresOf = { entry ->
+                                                        genresByUrl[entry.url].orEmpty()
+                                                    }
+                                                )
+                                                WatchlistPickLogic.pick(candidates)
+                                            }
+                                            picking = false
+                                            if (chosen != null) {
+                                                pickMessage = null
+                                                onOpenTitle(
+                                                    chosen.url,
+                                                    LibraryStore.kindOf(chosen.kind),
+                                                    LibraryStore.sourceOf(chosen.source)
+                                                )
+                                            } else {
+                                                pickMessage = "Kein passender, noch nicht " +
+                                                    "gesehener Titel in deiner $listLabel."
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .focusRing(RoundedCornerShape(24.dp))
+                                        .buttonHint(
+                                            "Was schaue ich?",
+                                            "Wählt einen zufälligen, noch nicht gesehenen Titel " +
+                                                "aus deiner $listLabel und öffnet ihn."
+                                        )
+                                ) {
+                                    Text(
+                                        if (picking) "Wird gesucht …" else "Was schaue ich?",
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                            val message = pickMessage
+                            if (message != null) {
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                    item(key = "random-filter", contentType = "random-filter") {
+                        Column {
+                            ChipRow(
+                                labels = listOf("Alle") + orderedKinds.map { it.label },
+                                selected = if (pickKind == null) 0
+                                    else 1 + orderedKinds.indexOf(pickKind),
+                                onSelect = { index ->
+                                    pickKindName = orderedKinds.getOrNull(index - 1)?.name
+                                    pickMessage = null
+                                },
+                                hint = { index, _ ->
+                                    if (index == 0) "Wählt aus allen Titeln deiner $listLabel."
+                                    else "Wählt nur aus ${orderedKinds.getOrNull(index - 1)?.label.orEmpty()} " +
+                                        "deiner $listLabel."
+                                },
+                                markSelected = true
+                            )
+                            if (pickGenreNames.isNotEmpty()) {
+                                ChipRow(
+                                    labels = listOf("Alle Genres") + pickGenreNames,
+                                    selected = activePickGenre?.let { index ->
+                                        val at = pickGenreNames.indexOfFirst {
+                                            it.equals(index, ignoreCase = true)
+                                        }
+                                        if (at >= 0) at + 1 else 0
+                                    } ?: 0,
+                                    onSelect = { index ->
+                                        pickGenre = pickGenreNames.getOrNull(index - 1)
+                                        pickMessage = null
+                                    },
+                                    hint = { index, label ->
+                                        if (index == 0) "Wählt ohne Genre-Filter."
+                                        else "Wählt nur Titel mit dem Genre „$label“."
+                                    },
+                                    markSelected = true
+                                )
+                            }
+                            if (pickGenres.missing > 0) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    FilledTonalButton(
+                                        enabled = !loadingGenres,
+                                        onClick = {
+                                            if (loadingGenres) return@FilledTonalButton
+                                            loadingGenres = true
+                                            pickScope.launch {
+                                                withContext(Dispatchers.IO) {
+                                                    for (entry in watchlist.values) {
+                                                        if (cache.savedDetails(entry.url) != null) continue
+                                                        try {
+                                                            val source = Sources.byId(
+                                                                LibraryStore.sourceOf(entry.source)
+                                                            )
+                                                            cache.putDetails(
+                                                                entry.url,
+                                                                source.details(entry.url)
+                                                            )
+                                                        } catch (c: CancellationException) {
+                                                            throw c
+                                                        } catch (_: Throwable) {
+                                                            // Without details the genre is unknown.
+                                                        }
+                                                    }
+                                                }
+                                                loadingGenres = false
+                                                genreReload++
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .focusRing(RoundedCornerShape(24.dp))
+                                            .buttonHint(
+                                                "Genres laden",
+                                                "Lädt die Genres der Titel ohne gespeicherte Details. " +
+                                                    "Danach lässt sich die Zufallsauswahl nach Genre filtern."
+                                            )
+                                    ) {
+                                        Text(
+                                            if (loadingGenres) "Genres werden geladen …"
+                                            else "Genres laden",
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                    Text(
+                                        text = "${pickGenres.missing} Titel ohne Genre",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(start = 10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 item(key = "watch-filter", contentType = "watch-filter") {
                     ChipRow(
                         labels = listOf("Alle") +
@@ -385,6 +614,11 @@ private fun SortTitle() {
         modifier = Modifier.padding(start = 14.dp, top = 4.dp, bottom = 2.dp)
     )
 }
+
+private data class PickGenres(
+    val genres: List<String> = emptyList(),
+    val missing: Int = 0
+)
 
 @Composable
 internal fun EmptyNote(text: String) {
