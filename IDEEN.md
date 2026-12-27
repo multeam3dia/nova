@@ -971,6 +971,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.114 (27.12.2026)
+
+- Tracking: Sobald das Netz nach einer Trennung wieder da ist, gleicht Nova die Tracking-Dienste für Profile mit aktiver automatischer Synchronisierung sofort ab. Das gilt zusätzlich zum 2-Minuten-Job und zum 6-Stunden-Lauf. Ein danach noch wartender 2-Minuten-Job wird verworfen, damit nicht doppelt abgeglichen wird.
+- Hinweis: Echte Gerätetests für den Abgleich nach Rückkehr des Netzes stehen aus.
+
 ## Stand 0.9.113 (27.12.2026)
 
 - Offline-Modus: Ein Tipp auf „Weiterschauen“ ohne passenden Download öffnet keinen Fehler mehr. Stattdessen erscheint der Hinweis „Nicht offline verfügbar. Für diesen Titel ist kein Download gespeichert.“

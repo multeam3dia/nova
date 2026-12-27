@@ -53,6 +53,27 @@ object TrackingWorkPolicy {
             else -> TrackingWorkDecision.MANUAL_ONLY
         }
     }
+
+    /** Syncs every profile with active auto-sync. One failure does not stop the rest. */
+    suspend fun syncActiveProfiles(
+        profiles: List<String>,
+        configFor: suspend (String) -> TrackingConfig,
+        sync: suspend (String) -> Unit
+    ) {
+        for (profile in profiles) {
+            try {
+                val cfg = configFor(profile)
+                val plan = TrackingSelection.plan(cfg)
+                if (shouldSync(cfg.enabled, cfg.autoSync, plan)) {
+                    sync(profile)
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                // One profile fails: the next profile still gets its sync.
+            }
+        }
+    }
 }
 
 class TrackingWorker(
@@ -69,19 +90,11 @@ class TrackingWorker(
         } catch (_: Throwable) {
             return Result.success()
         }
-        for (profile in current.profiles) {
-            try {
-                val cfg = app.settings.trackingConfigFor(profile)
-                val plan = TrackingSelection.plan(cfg)
-                if (TrackingWorkPolicy.shouldSync(cfg.enabled, cfg.autoSync, plan)) {
-                    app.tracking.sync(profile)
-                }
-            } catch (c: CancellationException) {
-                throw c
-            } catch (_: Throwable) {
-                // One profile fails: the next profile still gets its sync.
-            }
-        }
+        TrackingWorkPolicy.syncActiveProfiles(
+            profiles = current.profiles,
+            configFor = { profile -> app.settings.trackingConfigFor(profile) },
+            sync = { profile -> app.tracking.sync(profile) }
+        )
         return Result.success()
     }
 }
@@ -127,5 +140,10 @@ object TrackingScheduler {
             .setConstraints(networkConstraints())
             .build()
         manager.enqueueUniqueWork(NOW_WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+    }
+
+    /** Drops a waiting one-time sync, e.g. after a direct sync on reconnect. */
+    fun cancelPendingSync(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork(NOW_WORK_NAME)
     }
 }

@@ -590,6 +590,16 @@ class NovaApp : Application(), ImageLoaderFactory {
                 }
             }
         }
+        // When the network returns, sync tracking at once, not only after the
+        // delayed one-time job or the six-hour periodic run.
+        scope.launch {
+            var seen = 0L
+            network.reconnects.collect { count ->
+                if (count <= seen) return@collect
+                seen = count
+                syncTrackingOnReconnect()
+            }
+        }
         scope.launch {
             runLibraryLoad({ libraryFor(LibraryStore.DEFAULT_PROFILE).load() }) { t ->
                 Diagnose.record("Altdatei", t)
@@ -637,6 +647,17 @@ class NovaApp : Application(), ImageLoaderFactory {
                     DnsIssue.onProviderChanged()
                 }
         }
+    }
+
+    private suspend fun syncTrackingOnReconnect() {
+        val current = quietly { settings.flow.first() } ?: return
+        TrackingWorkPolicy.syncActiveProfiles(
+            profiles = current.profiles,
+            configFor = { profile -> settings.trackingConfigFor(profile) },
+            sync = { profile -> tracking.sync(profile) }
+        )
+        // The direct sync replaced the waiting one-time job.
+        quietly { TrackingScheduler.cancelPendingSync(this@NovaApp) }
     }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)

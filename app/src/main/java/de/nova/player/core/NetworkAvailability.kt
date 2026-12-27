@@ -11,6 +11,23 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
+ * Counts the moments when the network comes back after being gone. The count
+ * starts at the state when the watcher starts, so a late collector still sees
+ * a reconnect that happened before it started.
+ */
+class NetworkTransition(initialOnline: Boolean) {
+    private var online = initialOnline
+    private var count = 0L
+
+    @Synchronized
+    fun update(onlineNow: Boolean): Long {
+        if (onlineNow && !online) count++
+        online = onlineNow
+        return count
+    }
+}
+
+/**
  * Watches whether the device has a network connection. The offline start uses
  * this to offer the offline mode and to refresh the start page on return.
  */
@@ -19,6 +36,10 @@ class NetworkAvailability(context: Context) {
         context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     private val _online = MutableStateFlow(isOnline())
     val online: StateFlow<Boolean> = _online.asStateFlow()
+    private val transition = NetworkTransition(_online.value)
+    private val _reconnects = MutableStateFlow(0L)
+    /** Number of offline-to-online changes since the watcher started. */
+    val reconnects: StateFlow<Long> = _reconnects.asStateFlow()
     private var registered = false
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
@@ -56,8 +77,12 @@ class NetworkAvailability(context: Context) {
         refresh()
     }
 
+    @Synchronized
     fun refresh() {
-        _online.value = isOnline()
+        val onlineNow = isOnline()
+        _online.value = onlineNow
+        val count = transition.update(onlineNow)
+        if (_reconnects.value != count) _reconnects.value = count
     }
 
     private fun isOnline(): Boolean {

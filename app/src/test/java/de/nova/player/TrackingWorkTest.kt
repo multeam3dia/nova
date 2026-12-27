@@ -11,6 +11,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
 
 class TrackingWorkTest {
 
@@ -69,6 +70,36 @@ class TrackingWorkTest {
         assertEquals(TrackingWorkDecision.CANCEL, TrackingWorkPolicy.decision(listOf(off)))
         assertEquals(TrackingWorkDecision.MANUAL_ONLY, TrackingWorkPolicy.decision(listOf(off, manual)))
         assertEquals(TrackingWorkDecision.SCHEDULE, TrackingWorkPolicy.decision(listOf(off, manual, auto)))
+    }
+
+    @Test fun activeProfilesSyncSkipsManualAndContinuesAfterAFailure() = runBlocking {
+        val auto = TrackingConfig(
+            enabled = true,
+            connected = setOf(TrackingService.SIMKL),
+            importService = TrackingService.SIMKL,
+            autoSync = true
+        )
+        val manual = auto.copy(autoSync = false)
+        val configs = mapOf(
+            "off" to TrackingConfig(enabled = false),
+            "manual" to manual,
+            "broken" to auto,
+            "fails" to auto,
+            "ok" to auto
+        )
+        val synced = mutableListOf<String>()
+        TrackingWorkPolicy.syncActiveProfiles(
+            profiles = listOf("off", "manual", "broken", "fails", "ok"),
+            configFor = { profile ->
+                if (profile == "broken") error("kaputt")
+                configs.getValue(profile)
+            },
+            sync = { profile ->
+                if (profile == "fails") error("sync kaputt")
+                synced += profile
+            }
+        )
+        assertEquals(listOf("ok"), synced)
     }
 
     private fun plan() = TrackingPlan(
