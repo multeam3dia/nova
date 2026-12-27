@@ -12,62 +12,133 @@ class FastHosterDecisionTest {
     private val slow = PlaybackStartTiming(toFirstPictureMs = 20_000L, bufferedMs = 500L)
     private val buffering = PlaybackStartTiming(toFirstPictureMs = 3_000L, bufferedMs = 6_000L)
 
+    private fun decide(
+        started: String,
+        remembered: String = "",
+        tried: Boolean = false,
+        sameTrack: Boolean = true,
+        fallback: Boolean = false,
+        offline: Boolean = false,
+        timing: PlaybackStartTiming = fast
+    ) = FastHosterDecision.decide(
+        startedHoster = started,
+        rememberedHoster = remembered,
+        rememberedTried = tried,
+        sameTrack = sameTrack,
+        fallback = fallback,
+        offline = offline,
+        timing = timing
+    )
+
     @Test
     fun fastStartRemembersTheStartedProvider() {
-        assertEquals(
-            FastHosterAction.REMEMBER,
-            FastHosterDecision.decide(
-                startedHoster = "Filemoon",
-                rememberedHoster = "VOE",
-                sameTrack = true,
-                fallback = false,
-                offline = false,
-                timing = fast
-            )
-        )
+        assertEquals(FastHosterAction.REMEMBER, decide(started = "Filemoon", remembered = "VOE"))
     }
 
     @Test
     fun slowOrLongBufferingDropsOnlyTheRememberedProvider() {
         assertEquals(
             FastHosterAction.FORGET,
-            FastHosterDecision.decide("VOE", "VOE", true, false, false, slow)
+            decide(started = "VOE", remembered = "VOE", timing = slow)
         )
         assertEquals(
             FastHosterAction.FORGET,
-            FastHosterDecision.decide("voe", "VOE", true, false, false, buffering)
+            decide(started = "voe", remembered = "VOE", timing = buffering)
         )
         assertEquals(
             FastHosterAction.KEEP,
-            FastHosterDecision.decide("Filemoon", "VOE", true, false, false, slow)
+            decide(started = "Filemoon", remembered = "VOE", timing = slow)
         )
         assertEquals(
             FastHosterAction.KEEP,
-            FastHosterDecision.decide("VOE", "", true, false, false, slow)
+            decide(started = "VOE", remembered = "", timing = slow)
         )
     }
 
     @Test
-    fun fallbackOtherTrackAndOfflineNeverChangeTheMemory() {
+    fun slowStartAfterTheRememberedProviderFailedOrLostDropsIt() {
+        assertEquals(
+            FastHosterAction.FORGET,
+            decide(started = "Filemoon", remembered = "VOE", tried = true, timing = slow)
+        )
+        assertEquals(
+            FastHosterAction.FORGET,
+            decide(started = "Filemoon", remembered = "VOE", tried = true, timing = buffering)
+        )
+        // The remembered provider was not offered at all, so nothing is known.
         assertEquals(
             FastHosterAction.KEEP,
-            FastHosterDecision.decide("VOE", "VOE", true, true, false, slow)
+            decide(started = "Filemoon", remembered = "VOE", tried = false, timing = slow)
+        )
+        // A fast start of another provider replaces the entry instead.
+        assertEquals(
+            FastHosterAction.REMEMBER,
+            decide(started = "Filemoon", remembered = "VOE", tried = true, timing = fast)
+        )
+        // An empty memory has nothing to drop.
+        assertEquals(
+            FastHosterAction.KEEP,
+            decide(started = "Filemoon", remembered = "", tried = true, timing = slow)
+        )
+    }
+
+    @Test
+    fun fallbackOrOtherTrackNeverStoresButDropsAFailedRememberedProvider() {
+        // A fast fallback of another track stores nothing.
+        assertEquals(
+            FastHosterAction.KEEP,
+            decide(started = "Filemoon", remembered = "VOE", sameTrack = false, fallback = true)
+        )
+        // A fast start on another track after recovery stores nothing.
+        assertEquals(
+            FastHosterAction.KEEP,
+            decide(started = "Filemoon", remembered = "VOE", sameTrack = false)
+        )
+        // The remembered provider started on another track, so it is not judged.
+        assertEquals(
+            FastHosterAction.KEEP,
+            decide(started = "VOE", remembered = "VOE", sameTrack = false, timing = slow)
+        )
+        // The remembered provider failed; a slow fallback still drops it.
+        assertEquals(
+            FastHosterAction.FORGET,
+            decide(
+                started = "Filemoon",
+                remembered = "VOE",
+                tried = true,
+                sameTrack = false,
+                fallback = true,
+                timing = slow
+            )
+        )
+        // The remembered provider failed; a slow recovery on another track drops it.
+        assertEquals(
+            FastHosterAction.FORGET,
+            decide(
+                started = "Filemoon",
+                remembered = "VOE",
+                tried = true,
+                sameTrack = false,
+                timing = slow
+            )
+        )
+        // A fallback of the remembered provider itself started slowly.
+        assertEquals(
+            FastHosterAction.FORGET,
+            decide(started = "VOE", remembered = "VOE", fallback = true, timing = slow)
+        )
+    }
+
+    @Test
+    fun offlinePlaybackAndBlankInputsChangeNothing() {
+        assertEquals(
+            FastHosterAction.KEEP,
+            decide(started = "Offline", offline = true, timing = fast)
         )
         assertEquals(
             FastHosterAction.KEEP,
-            FastHosterDecision.decide("VOE", "VOE", false, false, false, slow)
+            decide(started = "Offline", remembered = "VOE", tried = true, offline = true, timing = slow)
         )
-        assertEquals(
-            FastHosterAction.KEEP,
-            FastHosterDecision.decide("VOE", "VOE", false, false, false, fast)
-        )
-        assertEquals(
-            FastHosterAction.KEEP,
-            FastHosterDecision.decide("Offline", "", true, false, true, fast)
-        )
-        assertEquals(
-            FastHosterAction.KEEP,
-            FastHosterDecision.decide("", "", true, false, false, fast)
-        )
+        assertEquals(FastHosterAction.KEEP, decide(started = "", remembered = "VOE", timing = slow))
     }
 }

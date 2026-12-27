@@ -303,6 +303,9 @@ fun PlayerScreen(
     var attemptStartedAtMs by remember(now.url) { mutableStateOf(0L) }
     // The provider stored as fast for this title before the current start.
     var rememberedFastHoster by remember(now.url) { mutableStateOf("") }
+    // True when the remembered provider was offered but another one started,
+    // so the remembered one failed or lost the parallel check.
+    var rememberedFastTried by remember(now.url) { mutableStateOf(false) }
     var skipSeek by remember(now.url) { mutableStateOf<SkipSeek?>(null) }
     var seekId by remember { mutableStateOf(0) }
     var hasNextEpisode by remember(now.url) { mutableStateOf(false) }
@@ -405,6 +408,7 @@ fun PlayerScreen(
         recoveryPending = null
         attemptStartedAtMs = android.os.SystemClock.elapsedRealtime()
         rememberedFastHoster = ""
+        rememberedFastTried = false
         // A manual retry after a playback error continues at the last position.
         recoveryStartMs = playback.positionMs.takeIf { it > 0L }
         // Never start before the stored position is loaded.
@@ -470,6 +474,12 @@ fun PlayerScreen(
                 val ready = outcome.start?.let { started ->
                     val hoster = started.hoster
                     recovery.startFresh(PlaybackRecovery.hosterKey(hoster), failedHosters)
+                    rememberedFastTried = fastHoster.isNotBlank() &&
+                        !hoster.name.equals(fastHoster, ignoreCase = true) &&
+                        candidates.any {
+                            it.name.equals(fastHoster, ignoreCase = true) &&
+                                PlaybackChoice.matchesTrack(settings.track, it)
+                        }
                     playerHoster = hoster.name
                     playerTrack = hoster.trackLabel.ifBlank { settings.track }
                     playerFailures = failures
@@ -1218,11 +1228,13 @@ fun PlayerScreen(
                         },
                         onPlaybackStarted = { timing ->
                             // After the first picture: a fast start replaces the
-                            // remembered provider, a slow start of the remembered
-                            // provider itself drops the entry.
+                            // remembered provider. A slow start drops the entry when
+                            // the remembered provider started or was offered and
+                            // failed or lost the parallel check.
                             val action = FastHosterDecision.decide(
                                 startedHoster = playerHoster,
                                 rememberedHoster = rememberedFastHoster,
+                                rememberedTried = rememberedFastTried,
                                 sameTrack = PlaybackChoice.matchesTrack(
                                     prefs.track,
                                     Hoster(playerHoster, playerTrack, "")
@@ -1236,9 +1248,11 @@ fun PlayerScreen(
                             val forgetFast = action == FastHosterAction.FORGET
                             if (rememberFast) {
                                 rememberedFastHoster = playerHoster
+                                rememberedFastTried = false
                                 app.settings.recordFastHoster(titleKey, playerHoster)
                             } else if (forgetFast) {
                                 rememberedFastHoster = ""
+                                rememberedFastTried = false
                                 app.settings.removeFastHoster(titleKey)
                             }
                             Diagnose.log(
