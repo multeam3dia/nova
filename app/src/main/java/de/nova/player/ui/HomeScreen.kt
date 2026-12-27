@@ -15,11 +15,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -29,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,6 +40,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.nova.player.core.Card
@@ -49,6 +53,7 @@ import de.nova.player.core.SearchHits
 import de.nova.player.data.Diagnose
 import de.nova.player.data.GenreUsage
 import de.nova.player.data.HomeOrder
+import de.nova.player.data.HomeSnapshot
 import de.nova.player.data.LibraryLogic
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.ProgressEntry
@@ -63,12 +68,14 @@ import de.nova.player.source.Letters
 import de.nova.player.source.SeriesAnimeFilter
 import de.nova.player.source.Sources
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val POPULAR = 0
 private const val ALPHABET = 1
@@ -99,11 +106,16 @@ internal fun HomeScreen(
     settings: SettingsStore,
     library: LibraryStore,
     feed: HomeFeedState,
+    online: Boolean,
+    snapshot: HomeSnapshot,
+    startStatus: StartStatus,
+    onOpenOffline: () -> Unit,
     onOpen: (Card) -> Unit,
     onOpenPerson: (PersonHit) -> Unit,
     onPlayEpisode: (ProgressEntry) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { startStatus.markOpened() }
     // Null until the stored settings are read, so a saved choice on this
     // screen is not replaced by the default order for one frame.
     val loadedPrefs by produceState<Settings?>(initialValue = null, settings) {
@@ -204,6 +216,10 @@ internal fun HomeScreen(
                 section = firstSection
             }
         }
+    }
+    // Search starts without a network request, so the start is ready at once.
+    LaunchedEffect(section, prefsLoaded) {
+        if (prefsLoaded && section == SEARCH) startStatus.markLoaded()
     }
 
     fun runSearch(text: String, reason: String = "Eingabe") {
@@ -424,15 +440,31 @@ internal fun HomeScreen(
         // does not need to open "Meine Liste" to continue.
         if (section == POPULAR) ContinueSection(progress, kind, onPlayEpisode)
         when (section) {
-            POPULAR -> PopularSection(kind, onOpen, feed)
-            ALPHABET -> AlphabetSection(kind, onOpen, feed)
+            POPULAR -> PopularSection(
+                kind = kind,
+                onOpen = onOpen,
+                feed = feed,
+                online = online,
+                snapshot = snapshot,
+                startStatus = startStatus,
+                onOpenOffline = onOpenOffline
+            )
+            ALPHABET -> AlphabetSection(
+                kind = kind,
+                onOpen = onOpen,
+                feed = feed,
+                onLoaded = { startStatus.markLoaded() },
+                onFailed = { startStatus.markFailed() }
+            )
             GENRE -> key(prefs.profile) {
                 GenreSection(
                     kind = kind,
                     profile = prefs.profile,
                     store = settings,
                     onOpen = onOpen,
-                    feed = feed
+                    feed = feed,
+                    onLoaded = { startStatus.markLoaded() },
+                    onFailed = { startStatus.markFailed() }
                 )
             }
             else -> SearchSection(
@@ -576,10 +608,20 @@ private fun ContinueCard(
  * time instead of the whole page.
  */
 @Composable
-private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedState) {
+private fun PopularSection(
+    kind: Kind,
+    onOpen: (Card) -> Unit,
+    feed: HomeFeedState,
+    online: Boolean,
+    snapshot: HomeSnapshot,
+    startStatus: StartStatus,
+    onOpenOffline: () -> Unit
+) {
     val source = Sources.of(kind)
     var rows by remember(kind) { mutableStateOf<Load<List<PopularRow>>>(Load.Loading) }
     var attempt by remember(kind) { mutableStateOf(0) }
+    // True while the rows come from the saved state, not from a live request.
+    var cached by remember(kind) { mutableStateOf(false) }
     var selected by rememberSaveable(kind) { mutableStateOf(0) }
     // The group bar shows one row and expands on demand, so no group is lost.
     var groupsExpanded by remember(kind) { mutableStateOf(false) }
@@ -594,9 +636,14 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSta
     // a new number. A run with an old number must not write state.
     var runId by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
+    val onlineState = rememberUpdatedState(online)
+    // One automatic retry after a failure while a connection is there.
+    var autoRetried by remember(kind) { mutableStateOf(false) }
+    var retryAfterFailure by remember(kind) { mutableStateOf(false) }
 
     LaunchedEffect(kind, attempt) {
         rows = Load.Loading
+        cached = false
         Diagnose.log(
             "Beliebt",
             "Start Art=${kind.name}, Quelle=${source.id.name}, Versuch=${attempt + 1}"
@@ -613,6 +660,12 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSta
                     "${TitleDiagnose.quoted(it.name)} (${it.cards.size}, mehr=${if (it.moreUrl != null) "ja" else "nein"})"
                 }
             )
+            val usable = loaded.filter { it.cards.isNotEmpty() }
+            if (usable.isNotEmpty()) {
+                withContext(Dispatchers.IO) { snapshot.put(kind, usable) }
+            }
+            autoRetried = false
+            startStatus.markLoaded()
             // Only the covers of one group load at once. The group is active,
             // but the focus stays where it is (on the category chip). Back
             // from a title page the group with the open extra entries stays
@@ -641,7 +694,42 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSta
         } catch (t: Throwable) {
             ensureActive()
             Diagnose.record("Beliebt", "Art=${kind.name}, Bereich=Beliebt", t)
-            Load.Fail(Errors.message(t))
+            startStatus.markFailed()
+            // An offline or slow start shows the last saved state, never an
+            // empty error page while saved rows exist.
+            val saved = withContext(Dispatchers.IO) { snapshot.rows(kind) }
+            if (saved != null) {
+                cached = true
+                Diagnose.log(
+                    "Beliebt",
+                    "Offline-Stand Art=${kind.name}, Gruppen=${saved.size}"
+                )
+                // A connection may have come back while the old request hung.
+                if (onlineState.value && !autoRetried) {
+                    autoRetried = true
+                    retryAfterFailure = true
+                }
+                Load.Ok(saved)
+            } else {
+                Load.Fail(Errors.message(t))
+            }
+        }
+    }
+
+    // Retries once after a failure while a connection is there.
+    LaunchedEffect(retryAfterFailure, online) {
+        if (retryAfterFailure && online) {
+            retryAfterFailure = false
+            attempt++
+        }
+    }
+
+    // As soon as a connection is back, a cached or failed start page loads
+    // again in the background.
+    LaunchedEffect(online) {
+        if (online && (cached || rows is Load.Fail)) {
+            autoRetried = true
+            attempt++
         }
     }
 
@@ -664,7 +752,11 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSta
 
     when (val s = rows) {
         is Load.Loading, Load.Idle -> LoadingBox()
-        is Load.Fail -> ErrorBox(s.message) { attempt++ }
+        is Load.Fail -> StartFallbackBox(
+            message = s.message,
+            onRetry = { attempt++ },
+            onOffline = onOpenOffline
+        )
         is Load.Ok -> {
             val groups = s.value.filter { it.cards.isNotEmpty() }
             if (groups.isEmpty()) {
@@ -676,6 +768,30 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSta
                 val extra = saved.extra
                 val moreDone = saved.done
                 Column(Modifier.fillMaxSize()) {
+                    if (cached) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 8.dp, top = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (online) "Letzter Stand" else "Kein Netz · Letzter Stand",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = { attempt++ },
+                                modifier = Modifier
+                                    .focusRing(RoundedCornerShape(24.dp))
+                                    .buttonHint(
+                                        "Aktualisieren",
+                                        "Lädt die Startseite neu, sobald eine Verbindung da ist."
+                                    )
+                            ) { Text("Aktualisieren") }
+                        }
+                    }
                     if (groups.size > 1) {
                         CollapsibleChipFlow(
                             labels = groups.map { it.name },
@@ -821,7 +937,13 @@ private fun PopularSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSta
  * press away, also on a TV.
  */
 @Composable
-private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedState) {
+private fun AlphabetSection(
+    kind: Kind,
+    onOpen: (Card) -> Unit,
+    feed: HomeFeedState,
+    onLoaded: () -> Unit = {},
+    onFailed: () -> Unit = {}
+) {
     val source = Sources.of(kind)
     var letter by rememberSaveable(kind) { mutableStateOf("A") }
     // Back from a title page or from another letter the loaded pages of this
@@ -876,12 +998,14 @@ private fun AlphabetSection(kind: Kind, onOpen: (Card) -> Unit, feed: HomeFeedSt
             page = 1
             state = Load.Ok(Unit)
             feed.putAlphabet(current, AlphabetFeed(next, 1, next.isEmpty()))
+            onLoaded()
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
             if (run == runId) {
                 Diagnose.record("A-Z", "Art=${kind.name}, Buchstabe=$current, Seite=1", t)
                 state = Load.Fail(Errors.message(t))
+                onFailed()
             }
         }
     }
@@ -1125,7 +1249,9 @@ private fun GenreSection(
     profile: String,
     store: SettingsStore,
     onOpen: (Card) -> Unit,
-    feed: HomeFeedState
+    feed: HomeFeedState,
+    onLoaded: () -> Unit = {},
+    onFailed: () -> Unit = {}
 ) {
     val source = Sources.of(kind)
     var genres by remember(kind) { mutableStateOf<Load<List<Genre>>>(Load.Loading) }
@@ -1196,12 +1322,14 @@ private fun GenreSection(
                 selected = ordered.firstOrNull { it.slug == feed.genreSlug }
                     ?: ordered.firstOrNull()
             }
+            onLoaded()
             Load.Ok(ordered)
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
             ensureActive()
             Diagnose.record("Genre", "Art=${kind.name}, Bereich=Genres", t)
+            onFailed()
             Load.Fail(Errors.message(t))
         }
     }
@@ -1425,4 +1553,55 @@ private suspend fun loadGenreFirstPages(
         }
     }
     return out
+}
+
+/** Start page without connection and without a saved state. Offers offline mode at once. */
+@Composable
+private fun StartFallbackBox(message: String, onRetry: () -> Unit, onOffline: () -> Unit) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(28.dp)
+        ) {
+            Text(
+                text = "Keine Verbindung",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+            Text(
+                text = "Weiterschauen, Merkliste und Downloads findest du im Offline-Modus.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+            Row(
+                modifier = Modifier.padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onOffline,
+                    modifier = Modifier
+                        .focusRing(RoundedCornerShape(24.dp))
+                        .buttonHint(
+                            "Offline-Modus",
+                            "Öffnet den Offline-Modus mit Weiterschauen, Merkliste, Downloads und dem letzten Stand."
+                        )
+                ) { Text("Offline-Modus") }
+                TextButton(
+                    onClick = onRetry,
+                    modifier = Modifier
+                        .focusRing(RoundedCornerShape(24.dp))
+                        .buttonHint("Nochmal versuchen", "Lädt die Startseite erneut.")
+                ) { Text("Nochmal versuchen") }
+            }
+        }
+    }
 }

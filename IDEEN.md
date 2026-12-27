@@ -971,6 +971,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.112 (27.12.2026)
+
+- Start: Ohne Netz oder bei langsamem Netz erscheint beim Start ein Dialog, ob Nova in den Offline-Modus wechseln soll. Der Offline-Modus zeigt Weiterschauen, Merkliste, Downloads und den zuletzt geladenen Stand der Startseite. Im Hintergrund wird alles aktualisiert, sobald eine Verbindung da ist.
+- Start: Scheitert die Startseite, zeigt Nova den zuletzt gespeicherten Stand statt eines leeren Fehlerbildschirms. Ohne gespeicherten Stand erscheint ein Hinweis mit „Offline-Modus“ und „Nochmal versuchen“.
+- Hinweis: Echte Gerätetests für den Offline-Start mit Flugmodus und langsamem Netz stehen aus.
+
 ## Stand 0.9.111 (27.12.2026)
 
 - Player: Das Entfernen des gemerkten Anbieters läuft jetzt über einen gemeinsamen Helfer. Er setzt den Zustand zurück, löscht den Eintrag und schreibt die Protokollzeile mit Grund. Die Protokollzeile `Gemerkter Anbieter entfernt` erscheint jetzt auch beim Entfernen nach einem langsamen Start (`Grund=langsamer Start oder langer Puffer`).

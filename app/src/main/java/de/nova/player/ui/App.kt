@@ -25,7 +25,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -49,6 +52,7 @@ import de.nova.player.data.CheckMode
 import de.nova.player.data.DownloadEntry
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.NewEpisodeInfo
+import de.nova.player.data.OfflineStartLogic
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.Settings
 import de.nova.player.source.Sources
@@ -58,6 +62,7 @@ import kotlinx.coroutines.delay
 private const val HOME = "home"
 private const val LIBRARY = "library"
 private const val SETTINGS = "settings"
+private const val OFFLINE_START = "offline-start"
 private const val RESUME_ROUTE =
     "resume?url={url}&kind={kind}&source={source}&poster={poster}&season={season}"
 
@@ -120,6 +125,24 @@ fun NovaRoot() {
     val buttonArea = buttonHelpAreaFor(route)
     val listLabel = settings.savedList.label
     val pendingUpdate by app.pendingUpdate.collectAsState()
+    val online by app.network.online.collectAsState()
+    // Start state of the home screen: offline or slow starts offer the offline mode.
+    val startStatus = rememberSaveable(saver = StartStatus.Saver) { StartStatus() }
+    var startClock by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(startStatus.openedAt, startStatus.loaded, startStatus.dismissed) {
+        while (startStatus.openedAt > 0L && !startStatus.loaded && !startStatus.dismissed) {
+            startClock = System.currentTimeMillis()
+            delay(500)
+        }
+    }
+    val offerOffline = route == HOME && startStatus.openedAt > 0L &&
+        OfflineStartLogic.shouldOffer(
+            online = online,
+            elapsedMs = startClock - startStatus.openedAt,
+            failed = startStatus.failed,
+            loaded = startStatus.loaded,
+            dismissed = startStatus.dismissed
+        )
 
     // "Neue Folgen": the check at app start runs always once. While the app
     // stays open, it checks again after the chosen time. The background
@@ -210,6 +233,8 @@ fun NovaRoot() {
                         nav,
                         app,
                         library,
+                        online = online,
+                        startStatus = startStatus,
                         newEntries = newEntries,
                         onSeenTitle = { url -> app.removeNewEpisode(settings.profile, url) }
                     )
@@ -232,6 +257,8 @@ fun NovaRoot() {
                 nav,
                 app,
                 library,
+                online = online,
+                startStatus = startStatus,
                 newEntries = newEntries,
                 onSeenTitle = { url -> app.removeNewEpisode(settings.profile, url) },
                 modifier = Modifier.padding(padding)
@@ -249,6 +276,17 @@ fun NovaRoot() {
             onLater = { app.dismissUpdate(false) },
             onSkip = { app.dismissUpdate(true) },
             onInstallStarted = { app.markUpdateInstallStarted(release) }
+        )
+    } else if (offerOffline) {
+        // An offline or slow start offers the offline mode at once.
+        OfflineStartDialog(
+            online = online,
+            failed = startStatus.failed,
+            onOffline = {
+                startStatus.dismissed = true
+                nav.navigate(OFFLINE_START) { launchSingleTop = true }
+            },
+            onDismiss = { startStatus.dismissed = true }
         )
     } else if (dnsIssue && !inPlayer) {
         DnsDialog(
@@ -276,6 +314,8 @@ private fun AppNavHost(
     nav: NavHostController,
     app: NovaApp,
     library: LibraryStore,
+    online: Boolean,
+    startStatus: StartStatus,
     newEntries: Map<String, NewEpisodeInfo>,
     onSeenTitle: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -288,11 +328,33 @@ private fun AppNavHost(
                 settings = app.settings,
                 library = library,
                 feed = homeFeed,
+                online = online,
+                snapshot = app.homeSnapshot,
+                startStatus = startStatus,
+                onOpenOffline = { nav.navigate(OFFLINE_START) { launchSingleTop = true } },
                 onOpen = { card ->
                     nav.navigate(detailRoute(card.url, card.kind.name, card.poster, card.source.name))
                 },
                 onOpenPerson = { person -> nav.navigate(personRoute(person)) },
                 onPlayEpisode = { entry -> nav.openContinue(entry) }
+            )
+        }
+        composable(OFFLINE_START) {
+            OfflineStartScreen(
+                library = library,
+                downloads = app.downloads,
+                settingsStore = app.settings,
+                snapshot = app.homeSnapshot,
+                online = online,
+                onBack = { nav.popBackStack() },
+                onOpenTitle = { url, kind, source ->
+                    nav.navigate(detailRoute(url, kind.name, source = source.name))
+                },
+                onPlayEpisode = { entry -> nav.openContinue(entry) },
+                onPlayOffline = { entry -> nav.navigate(offlinePlayerRoute(entry)) },
+                onOpenCard = { card ->
+                    nav.navigate(detailRoute(card.url, card.kind.name, card.poster, card.source.name))
+                }
             )
         }
         composable(LIBRARY) {

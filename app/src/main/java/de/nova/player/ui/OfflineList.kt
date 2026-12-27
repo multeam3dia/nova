@@ -50,7 +50,9 @@ fun LazyListScope.offlineItems(
     restoreKey: String?,
     onRestoreRequest: (String?) -> Unit,
     onRestored: () -> Unit,
-    onPlay: (DownloadEntry) -> Unit
+    onPlay: (DownloadEntry) -> Unit,
+    /** False when the caller shows its own "Downloads" title above. */
+    header: Boolean = true
 ) {
     val rows = DownloadLogic.offlineRows(entries.values)
     val visibleKeys = buildList {
@@ -71,7 +73,7 @@ fun LazyListScope.offlineItems(
             .firstOrNull { it !in removed && isFocusable(it) }
     }
 
-    if (tasks.isNotEmpty()) {
+    if (header && tasks.isNotEmpty()) {
         item(key = "offline-tasks-title", contentType = "title") {
             Text(
                 text = "Downloads",

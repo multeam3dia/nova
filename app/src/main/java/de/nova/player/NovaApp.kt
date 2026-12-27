@@ -9,11 +9,13 @@ import de.nova.player.core.DnsIssue
 import de.nova.player.core.DnsResolver
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
+import de.nova.player.core.NetworkAvailability
 import de.nova.player.core.SourceId
 import de.nova.player.data.AtomicFiles
 import de.nova.player.data.CoalescingWriter
 import de.nova.player.data.ContentCache
 import de.nova.player.data.Diagnose
+import de.nova.player.data.HomeSnapshot
 import de.nova.player.data.LayoutMode
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.NewEpisodesCheckResult
@@ -126,6 +128,13 @@ class NovaApp : Application(), ImageLoaderFactory {
     lateinit var downloads: OfflineDownloads
         private set
 
+    /** Last loaded start page per category, for an offline or slow start. */
+    lateinit var homeSnapshot: HomeSnapshot
+        private set
+
+    /** Watches the network connection, so Nova can offer the offline mode. */
+    val network: NetworkAvailability by lazy { NetworkAvailability(this) }
+
     /** Media session and notification for phone playback; Fire TV never uses it. */
     val phonePlayback: PhonePlayback by lazy { PhonePlayback(this) }
 
@@ -197,6 +206,17 @@ class NovaApp : Application(), ImageLoaderFactory {
         SourceDomains.onTrace = { Diagnose.log("Domain", it) }
         settings = SettingsStore(this)
         downloads = OfflineDownloads(this, settings)
+        val homeFile = File(filesDir, "home_cache.json")
+        homeSnapshot = HomeSnapshot(
+            read = {
+                runCatching {
+                    if (homeFile.exists()) homeFile.readText() else null
+                }.getOrNull()
+            },
+            write = { text -> fileWriter.submit("home_cache.json", text) }
+        )
+        network.start()
+        scope.launch { homeSnapshot.warm() }
         scope.launch {
             _lastUpdateResult.value = quietly { settings.updateLastResult() }.orEmpty()
         }
