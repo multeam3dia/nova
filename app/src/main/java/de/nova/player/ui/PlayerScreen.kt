@@ -402,6 +402,19 @@ fun PlayerScreen(
         }
     }
 
+    // Resets the memory, drops the stored entry and logs why it was dropped.
+    fun forgetRememberedHoster(titleKey: String, play: NowPlaying, reason: String) {
+        val forgotten = rememberedFastHoster
+        if (forgotten.isBlank()) return
+        rememberedFastHoster = ""
+        rememberedFastTried = false
+        app.settings.removeFastHoster(titleKey)
+        Diagnose.log(
+            "Player",
+            "${titleContext(play)}; Gemerkter Anbieter entfernt: Hoster=$forgotten, Grund=$reason"
+        )
+    }
+
     LaunchedEffect(now.url, attempt) {
         state = PlayState.Loading
         recovering = false
@@ -513,13 +526,10 @@ fun PlayerScreen(
                 ) {
                     // No provider started and the remembered one was offered
                     // for the selected track, so it failed to resolve.
-                    rememberedFastHoster = ""
-                    rememberedFastTried = false
-                    app.settings.removeFastHoster(titleKey)
-                    Diagnose.log(
-                        "Player",
-                        "${titleContext()}; Gemerkter Anbieter entfernt: " +
-                            "Hoster=$fastHoster, Grund=kein Anbieter gestartet"
+                    forgetRememberedHoster(
+                        titleKey = titleKey,
+                        play = now,
+                        reason = "kein Anbieter gestartet"
                     )
                 }
                 if (ready == null && !fallbackChosen) {
@@ -1179,14 +1189,10 @@ fun PlayerScreen(
                     ) {
                         // Recovery failed at every provider and the remembered
                         // one was offered for the selected track.
-                        val forgotten = rememberedFastHoster
-                        rememberedFastHoster = ""
-                        rememberedFastTried = false
-                        app.settings.removeFastHoster(source.titleUrl(current.url))
-                        Diagnose.log(
-                            "Player",
-                            "${titleContext(current)}; Gemerkter Anbieter entfernt: " +
-                                "Hoster=$forgotten, Grund=Wiederaufnahme ohne Start"
+                        forgetRememberedHoster(
+                            titleKey = source.titleUrl(current.url),
+                            play = current,
+                            reason = "Wiederaufnahme ohne Start"
                         )
                     }
                     state = PlayState.Fail(
@@ -1293,9 +1299,11 @@ fun PlayerScreen(
                                 rememberedFastTried = false
                                 app.settings.recordFastHoster(titleKey, playerHoster)
                             } else if (forgetFast) {
-                                rememberedFastHoster = ""
-                                rememberedFastTried = false
-                                app.settings.removeFastHoster(titleKey)
+                                forgetRememberedHoster(
+                                    titleKey = titleKey,
+                                    play = active,
+                                    reason = "langsamer Start oder langer Puffer"
+                                )
                             }
                             Diagnose.log(
                                 "Player",
