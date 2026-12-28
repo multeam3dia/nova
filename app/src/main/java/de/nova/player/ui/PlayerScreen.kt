@@ -1236,14 +1236,29 @@ fun PlayerScreen(
     // handles back, so the player does not close by accident.
     BackHandler(enabled = !inPip) { onBack() }
 
-    val externalProbeLock = remember { AtomicBoolean(false) }
+    val externalActionLock = remember { AtomicBoolean(false) }
+    fun beginHandoff() {
+        // Turn PiP off right away; Android 12+ reads this before the chooser
+        // takes the foreground.
+        externalHandoff = true
+        PipSession.enterOnLeave = false
+        activity?.updatePictureInPictureParams(pipAspect, autoEnter = false)
+    }
+    fun cancelHandoff() {
+        externalHandoff = false
+        val pipAllowed = pipSupported && pipPlaying &&
+            state is PlayState.Ready && startLoaded && trackMissing == null &&
+            !paused && !playbackEnded
+        PipSession.enterOnLeave = pipAllowed
+        activity?.updatePictureInPictureParams(pipAspect, autoEnter = pipAllowed)
+    }
     fun playExternally(
         play: NowPlaying,
         stream: Stream,
         positionMs: Long,
         pausePlayback: () -> Unit
     ) {
-        if (!externalProbeLock.compareAndSet(false, true)) return
+        if (!externalActionLock.compareAndSet(false, true)) return
         externalChecking = true
         scope.launch {
             try {
@@ -1263,11 +1278,7 @@ fun PlayerScreen(
                     play.season,
                     play.number
                 )
-                // Turn PiP off right away; Android 12+ reads this before the
-                // chooser takes the foreground.
-                externalHandoff = true
-                PipSession.enterOnLeave = false
-                activity?.updatePictureInPictureParams(pipAspect, autoEnter = false)
+                beginHandoff()
                 val opened = ExternalPlayer.launch(context, stream, externalTitle, positionMs)
                 if (opened) {
                     pausePlayback()
@@ -1276,18 +1287,41 @@ fun PlayerScreen(
                         "${titleContext(play)}; Abspielen mit geöffnet, Position=$positionMs ms"
                     )
                 } else {
-                    externalHandoff = false
-                    val pipAllowed = pipSupported && pipPlaying &&
-                        state is PlayState.Ready && startLoaded && trackMissing == null &&
-                        !paused && !playbackEnded && !externalHandoff
-                    PipSession.enterOnLeave = pipAllowed
-                    activity?.updatePictureInPictureParams(pipAspect, autoEnter = pipAllowed)
+                    cancelHandoff()
                     Toast.makeText(context, ExternalPlayer.HINT_NO_PLAYER, Toast.LENGTH_SHORT).show()
                 }
             } finally {
                 externalChecking = false
-                externalProbeLock.set(false)
+                externalActionLock.set(false)
             }
+        }
+    }
+
+    fun shareStream(
+        play: NowPlaying,
+        stream: Stream,
+        pausePlayback: () -> Unit
+    ) {
+        if (!externalActionLock.compareAndSet(false, true)) return
+        try {
+            val shareTitle = ExternalPlayer.title(
+                showTitle,
+                play.title,
+                kind,
+                play.season,
+                play.number
+            )
+            beginHandoff()
+            val opened = ExternalPlayer.share(context, stream, shareTitle)
+            if (opened) {
+                pausePlayback()
+                Diagnose.log("Player", "${titleContext(play)}; Teilen geöffnet")
+            } else {
+                cancelHandoff()
+                Toast.makeText(context, ExternalPlayer.HINT_NO_SHARE, Toast.LENGTH_SHORT).show()
+            }
+        } finally {
+            externalActionLock.set(false)
         }
     }
 
@@ -1436,6 +1470,9 @@ fun PlayerScreen(
                             !DownloadLogic.isLocalUri(current.stream.url),
                         onExternalPlayer = { positionMs, pausePlayback ->
                             playExternally(active, current.stream, positionMs, pausePlayback)
+                        },
+                        onShare = { pausePlayback ->
+                            shareStream(active, current.stream, pausePlayback)
                         },
                         onProgress = { position, duration ->
                             saveProgress(active, position, duration, false)
@@ -2080,7 +2117,9 @@ private fun VideoSurface(
     onCycleResize: () -> Unit = {},
     /** Opens the resolved stream in another player; the second lambda pauses Nova. */
     onExternalPlayer: (Long, () -> Unit) -> Unit = { _, _ -> },
-    /** False for offline files: only a stream link can go to another player. */
+    /** Shares the resolved stream link; the lambda pauses Nova after opening the sheet. */
+    onShare: (() -> Unit) -> Unit = {},
+    /** False for offline files: only a stream link can go to another player or be shared. */
     externalAvailable: Boolean = true,
     /** Shows whether the next-episode button can jump to a following episode. */
     hasNextEpisode: Boolean = false,
@@ -2560,6 +2599,14 @@ private fun VideoSurface(
                         onExternalPlayer(player.currentPosition.coerceAtLeast(0L)) {
                             player.pause()
                         }
+                    }
+                }
+            }
+            view.findViewById<ImageButton>(R.id.btn_share)?.apply {
+                visibility = if (externalAvailable) View.VISIBLE else View.GONE
+                setOnClickListener {
+                    if (externalAvailable) {
+                        onShare { player.pause() }
                     }
                 }
             }

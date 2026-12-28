@@ -81,6 +81,19 @@ class ExternalPlayerTest {
     }
 
     @Test
+    fun shareRequestSendsOnlyLinkAndTitle() {
+        val stream = Stream(
+            url = "https://video.example/file.mp4",
+            referer = "https://page.example/",
+            headers = mapOf("X-Token" to "abc")
+        )
+        val request = ExternalPlayer.shareRequest(stream, "Dark • S1 E2")
+        assertEquals("https://video.example/file.mp4", request.url)
+        assertEquals("text/plain", request.mimeType)
+        assertEquals("Dark • S1 E2", request.subject)
+    }
+
+    @Test
     fun probeClassifiesStatusCodes() {
         assertEquals(ExternalProbe.OK, ExternalProbe.of(200))
         assertEquals(ExternalProbe.OK, ExternalProbe.of(206))

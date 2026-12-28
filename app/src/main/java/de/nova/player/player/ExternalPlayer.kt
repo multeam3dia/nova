@@ -46,6 +46,13 @@ data class ExternalRequest(
     val headerPairs: List<String>
 )
 
+/** What the Android share sheet receives: the link as text and the title as subject. */
+data class ShareRequest(
+    val url: String,
+    val mimeType: String,
+    val subject: String
+)
+
 /**
  * Hands the resolved stream to another player, like "Play using" in Streamflix.
  * The link is checked without Nova's headers first, because VLC ignores them.
@@ -56,6 +63,7 @@ object ExternalPlayer {
     const val HINT_UNAVAILABLE =
         "Der Link hat ohne Kopfzeilen nicht funktioniert. In VLC klappt er deshalb nicht."
     const val HINT_NO_PLAYER = "Kein anderer Player gefunden."
+    const val HINT_NO_SHARE = "Keine App zum Teilen gefunden."
 
     private val probeClient: OkHttpClient by lazy {
         Net.client.newBuilder()
@@ -100,6 +108,13 @@ object ExternalPlayer {
         )
     }
 
+    /** Share data for any app: only the resolved link in the text, so VLC finds it. */
+    fun shareRequest(stream: Stream, title: String): ShareRequest = ShareRequest(
+        url = stream.url,
+        mimeType = "text/plain",
+        subject = title
+    )
+
     fun hint(result: ExternalProbe): String = when (result) {
         ExternalProbe.OK -> ""
         ExternalProbe.NEEDS_HEADERS -> HINT_HEADERS
@@ -142,6 +157,17 @@ object ExternalPlayer {
         }
     }
 
+    /** Opens the Android share sheet with the resolved stream link. */
+    fun share(context: Context, stream: Stream, title: String): Boolean {
+        val share = shareRequest(stream, title)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = share.mimeType
+            putExtra(Intent.EXTRA_TEXT, share.url)
+            putExtra(Intent.EXTRA_SUBJECT, share.subject)
+        }
+        return openChooser(context, send, R.string.player_share)
+    }
+
     /** Opens the Android chooser with the resolved stream, title and start position. */
     fun launch(context: Context, stream: Stream, title: String, positionMs: Long): Boolean {
         val play = request(stream, title, positionMs)
@@ -157,7 +183,11 @@ object ExternalPlayer {
                 putExtra("headers", play.headerPairs.toTypedArray())
             }
         }
-        val chooser = Intent.createChooser(send, context.getString(R.string.player_play_with))
+        return openChooser(context, send, R.string.player_play_with)
+    }
+
+    private fun openChooser(context: Context, send: Intent, title: Int): Boolean {
+        val chooser = Intent.createChooser(send, context.getString(title))
         if (context !is Activity) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
             context.startActivity(chooser)
