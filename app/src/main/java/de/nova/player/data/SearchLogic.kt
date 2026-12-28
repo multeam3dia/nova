@@ -4,6 +4,8 @@ import de.nova.player.core.Card
 import de.nova.player.core.Kind
 import de.nova.player.core.PersonHit
 import de.nova.player.core.SearchHits
+import de.nova.player.core.SourceId
+import de.nova.player.source.ContentSource
 import de.nova.player.source.SeriesAnimeFilter
 import de.nova.player.source.Sources
 import kotlinx.coroutines.async
@@ -110,31 +112,12 @@ object SearchLogic {
         trace: (String) -> Unit
     ): Result<SearchHits> =
         coroutineScope {
-            val source = Sources.of(kind)
             val jobs = variants.map { variant ->
                 async {
-                    val started = System.currentTimeMillis()
-                    trace(
-                        "Art=${kind.name}, Quelle=${source.id.name}, " +
-                            "Suchbegriff=${TitleDiagnose.quoted(variant)}: Start"
-                    )
-                    try {
-                        val hits = source.searchWithPeople(variant)
-                        trace(
-                            "Art=${kind.name}, Quelle=${source.id.name}: " +
-                                "${hits.cards.size} Treffer, ${hits.people.size} Personen in " +
-                                "${System.currentTimeMillis() - started} ms"
-                        )
-                        Result.success(hits)
-                    } catch (c: kotlinx.coroutines.CancellationException) {
-                        throw c
-                    } catch (t: Throwable) {
-                        trace(
-                            "Art=${kind.name}, Quelle=${source.id.name}: Fehler nach " +
-                                "${System.currentTimeMillis() - started} ms: " +
-                                "${t.javaClass.simpleName}: ${t.message.orEmpty()}"
-                        )
-                        Result.failure(t)
+                    if (kind == Kind.MOVIE) {
+                        searchMovieVariant(variant, trace)
+                    } else {
+                        searchSource(kind, Sources.of(kind), variant, trace)
                     }
                 }
             }
@@ -153,6 +136,79 @@ object SearchLogic {
                 )
             }
         }
+
+    /** Searches one source with one spelling variant. Never wraps cancellation in a Result. */
+    private suspend fun searchSource(
+        kind: Kind,
+        source: ContentSource,
+        variant: String,
+        trace: (String) -> Unit
+    ): Result<SearchHits> {
+        val started = System.currentTimeMillis()
+        trace(
+            "Art=${kind.name}, Quelle=${source.id.name}, " +
+                "Suchbegriff=${TitleDiagnose.quoted(variant)}: Start"
+        )
+        return try {
+            val hits = source.searchWithPeople(variant)
+            trace(
+                "Art=${kind.name}, Quelle=${source.id.name}: " +
+                    "${hits.cards.size} Treffer, ${hits.people.size} Personen in " +
+                    "${System.currentTimeMillis() - started} ms"
+            )
+            Result.success(hits)
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            trace(
+                "Art=${kind.name}, Quelle=${source.id.name}: Fehler nach " +
+                    "${System.currentTimeMillis() - started} ms: " +
+                    "${t.javaClass.simpleName}: ${t.message.orEmpty()}"
+            )
+            Result.failure(t)
+        }
+    }
+
+    /** Movies search Filmo and HD-Filme at the same time; Filmo results come first. */
+    private suspend fun searchMovieVariant(
+        variant: String,
+        trace: (String) -> Unit
+    ): Result<SearchHits> = coroutineScope {
+        val primarySource = Sources.of(Kind.MOVIE)
+        val hdSource = Sources.byId(SourceId.HD_FILME)
+        val primaryJob = async { searchSource(Kind.MOVIE, primarySource, variant, trace) }
+        val hdJob = async { searchSource(Kind.MOVIE, hdSource, variant, trace) }
+        val primary = primaryJob.await()
+        val hd = hdJob.await()
+        if (primary.isFailure && hd.isFailure) {
+            return@coroutineScope Result.failure(
+                primary.exceptionOrNull() ?: IllegalStateException("Suche fehlgeschlagen")
+            )
+        }
+        if (primary.isFailure) {
+            trace(
+                "Art=${Kind.MOVIE.name}, Quelle=${primarySource.id.name}: ausgefallen " +
+                    "(${failureName(primary.exceptionOrNull())}), andere Quelle liefert"
+            )
+        }
+        if (hd.isFailure) {
+            trace(
+                "Art=${Kind.MOVIE.name}, Quelle=${hdSource.id.name}: ausgefallen " +
+                    "(${failureName(hd.exceptionOrNull())}), andere Quelle liefert"
+            )
+        }
+        val cards = listOfNotNull(primary.getOrNull()?.cards, hd.getOrNull()?.cards)
+        val people = listOfNotNull(primary.getOrNull()?.people, hd.getOrNull()?.people)
+        Result.success(
+            SearchHits(
+                cards = merge(cards, trace),
+                people = mergePeople(people, trace)
+            )
+        )
+    }
+
+    private fun failureName(error: Throwable?): String =
+        error?.javaClass?.simpleName ?: "Unbekannt"
 
     /**
      * Texts to send to a catalog search. The typed text always comes first.
@@ -213,9 +269,11 @@ object SearchLogic {
 
     /**
      * Joins the lists in the given order. The same link stays once. The same
-     * title stays once per kind. A movie and a movie-like title of another
-     * kind are different works, so the movie stays. Between anime and series
-     * the anime wins: a series with the same title as an anime is dropped.
+     * TMDB id stays once per kind. The same title stays once per kind, except
+     * that two cards with different known TMDB ids are different works (a
+     * remake) and both stay. A movie and a movie-like title of another kind
+     * are different works, so the movie stays. Between anime and series the
+     * anime wins: a series with the same title as an anime is dropped.
      */
     fun merge(lists: List<List<Card>>, trace: (String) -> Unit = {}): List<Card> {
         val animeTitles = HashSet<String>()
@@ -227,7 +285,9 @@ object SearchLogic {
             }
         }
         val seenUrls = HashSet<String>()
-        val seenTitles = HashSet<String>()
+        val seenTmdb = HashSet<String>()
+        // Kept cards per kind and title, with their TMDB ids (null when unknown).
+        val keptByTitle = HashMap<String, MutableList<Int?>>()
         val out = ArrayList<Card>()
         for (list in lists) {
             for (card in list) {
@@ -237,17 +297,36 @@ object SearchLogic {
                     continue
                 }
                 val key = titleKey(card.title)
-                if (key.isNotEmpty()) {
-                    if (card.kind == Kind.SERIES && key in animeTitles) {
-                        trace("Dublette entfernt (Serie mit Anime-Titel): ${TitleDiagnose.card(card)}")
-                        continue
-                    }
-                    if (!seenTitles.add(card.kind.name + "|" + key)) {
-                        trace("Dublette entfernt (Titel und Art schon da): ${TitleDiagnose.card(card)}")
-                        continue
+                if (key.isNotEmpty() && card.kind == Kind.SERIES && key in animeTitles) {
+                    trace("Dublette entfernt (Serie mit Anime-Titel): ${TitleDiagnose.card(card)}")
+                    continue
+                }
+                val titleSlot = if (key.isEmpty()) "" else card.kind.name + "|" + key
+                val tmdb = card.tmdbId
+                if (tmdb != null && !seenTmdb.add(card.kind.name + "|" + tmdb)) {
+                    trace("Dublette entfernt (gleiche TMDB-ID): ${TitleDiagnose.card(card)}")
+                    continue
+                }
+                if (titleSlot.isNotEmpty()) {
+                    val kept = keptByTitle[titleSlot]
+                    if (kept != null) {
+                        val duplicate = if (tmdb == null) {
+                            true
+                        } else {
+                            // A card without a TMDB id or the same id is the same work;
+                            // different known ids are a remake and stay both.
+                            kept.any { it == null || it == tmdb }
+                        }
+                        if (duplicate) {
+                            trace("Dublette entfernt (Titel und Art schon da): ${TitleDiagnose.card(card)}")
+                            continue
+                        }
                     }
                 }
                 out.add(card)
+                if (titleSlot.isNotEmpty()) {
+                    keptByTitle.getOrPut(titleSlot) { ArrayList() }.add(tmdb)
+                }
             }
         }
         return out
