@@ -111,6 +111,7 @@ object Net {
         "aniworld.to", "aniworld.cc", "aniworld.io", "anicloud.io", "aniworld.domains",
         "serienstream.to", "serienstream.cx", "s.to", "serien.domains",
         "filmo.to", "filmo.domains",
+        "hdfilme.to", "hd-filme.today", "hd-filme.stream",
         "api.themoviedb.org", "api.mdblist.com", "kitsu.io",
         "api.simkl.com", "simkl.com", "api.myanimelist.net", "myanimelist.net",
         "v3.sg.media-imdb.com", "api.graphql.imdb.com",
@@ -122,6 +123,7 @@ object Net {
         val host = request.url.host
         val knownSource = host.startsWith("aniworld.") || host.startsWith("anicloud.") ||
             host.startsWith("serienstream.") || host.startsWith("filmo.") || host == "s.to" ||
+            host == "hdfilme.to" || host.startsWith("hd-filme.") ||
             host.endsWith(".aniworld.to") || host.endsWith(".serienstream.to") ||
             host.endsWith(".filmo.to")
         val path = if (host in safeTraceHosts || knownSource) request.url.encodedPath else ""

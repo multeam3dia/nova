@@ -1,0 +1,136 @@
+package de.nova.player.source
+
+import de.nova.player.core.Card
+import de.nova.player.core.Details
+import de.nova.player.core.Kind
+import de.nova.player.core.Net
+import de.nova.player.core.Season
+import de.nova.player.core.SourceId
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+
+/** Pure parsers for the HD-Filme pages: search, person works, details. */
+internal object HdFilmeParser {
+
+    private const val MOVIE_PREFIX = "/filme1/"
+    private val YEAR = Regex("""\b(19|20)\d{2}\b""")
+    private val RUNTIME = Regex("""(\d{1,3})\s*Min""")
+    private val RATING = Regex("""★\s*([\d.,]+)""")
+    private val IMDB_JSON = Regex(""""imdb"\s*:\s*"(tt\d+)"""")
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun searchCards(doc: Element, base: String): List<Card> = cards(doc, base)
+
+    fun personCards(doc: Element, base: String): List<Card> = cards(doc, base)
+
+    fun searchCardsFromJson(raw: String, base: String): List<Card> {
+        val root = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+            ?: return emptyList()
+        val rows = root["righe"] as? JsonArray ?: return emptyList()
+        val out = LinkedHashMap<String, Card>()
+        for (entry in rows) {
+            val row = entry as? JsonObject ?: continue
+            val tipo = row.string("tipo")
+            if (!tipo.isNullOrEmpty() && !tipo.equals("movie", ignoreCase = true)) continue
+            val href = row.string("url").orEmpty()
+            if (!href.contains(MOVIE_PREFIX)) continue
+            val abs = Net.absolute(base, href) ?: continue
+            val canonical = HdFilmeSource.canonicalUrl(abs)
+            if (!canonical.contains(MOVIE_PREFIX)) continue
+            if (canonical in out) continue
+            val title = row.string("titolo").orEmpty()
+            if (title.isBlank()) continue
+            val poster = row.string("poster")?.let { Net.absolute(base, it) }
+            val id = (row["id"] as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }
+            out[canonical] = Card(
+                title = title,
+                url = canonical,
+                poster = poster,
+                source = SourceId.HD_FILME,
+                kind = Kind.MOVIE,
+                tmdbId = HdFilmeSource.tmdbId(canonical) ?: id
+            )
+        }
+        return out.values.toList()
+    }
+
+    fun details(doc: Document, url: String): Details {
+        val metaText = doc.selectFirst(".dmeta")?.text().orEmpty()
+        val year = YEAR.find(metaText)?.value
+        val runtime = RUNTIME.find(metaText)?.groupValues?.get(1)?.toIntOrNull()
+        val rating = RATING.find(metaText)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
+        val genres = doc.select(".dmeta a[href*=/genre/]")
+            .map { it.text().trim() }.filter { it.isNotEmpty() }.distinct()
+        val countries = doc.select(".dmeta a[href*=/land/]")
+            .map { it.text().trim() }.filter { it.isNotEmpty() }.distinct()
+        val directors = doc.select(".dati a[href*=/director/]")
+            .map { it.text().trim() }.filter { it.isNotEmpty() }.distinct()
+        val actors = doc.select(".dati a[href*=/actors/]")
+            .map { it.text().trim() }.filter { it.isNotEmpty() }.distinct()
+        val description = doc.selectFirst(".dsyn")?.text()?.trim()?.takeIf { it.isNotBlank() }
+        val posterBase = doc.location().trim().ifBlank { HdFilmeSource.CANONICAL_ORIGIN }
+        val poster = doc.selectFirst(".scheda .poster img")
+            ?.let { Cards.poster(it) }
+            ?.let { Net.absolute(posterBase, it) }
+        val backdrop = doc.selectFirst("meta[property=og:image]")
+            ?.attr("content")?.trim()?.takeIf { it.isNotBlank() }
+        val imdb = Cards.imdbId(doc) ?: IMDB_JSON.find(doc.html())?.groupValues?.get(1)
+        val title = doc.selectFirst("h1.dh1, h1")?.text()?.trim().orEmpty()
+        return Details(
+            title = title,
+            url = url,
+            source = SourceId.HD_FILME,
+            kind = Kind.MOVIE,
+            poster = poster,
+            backdrop = backdrop,
+            description = description,
+            year = year,
+            genres = genres,
+            rating = rating,
+            extra = runtime?.let { "$it Min." },
+            imdbId = imdb,
+            seasons = listOf(Season("Film", url, 1)),
+            single = true,
+            directors = directors,
+            actors = actors,
+            countries = countries,
+            tmdbId = HdFilmeSource.tmdbId(url)
+        )
+    }
+
+    private fun cards(doc: Element, base: String): List<Card> {
+        val out = LinkedHashMap<String, Card>()
+        for (a in doc.select("a.cv[href], a.cw[href]")) {
+            val href = a.attr("href")
+            if (!href.contains(MOVIE_PREFIX)) continue
+            val abs = Net.absolute(base, href) ?: continue
+            val canonical = HdFilmeSource.canonicalUrl(abs)
+            if (!canonical.contains(MOVIE_PREFIX)) continue
+            if (canonical in out) continue
+            val title = a.selectFirst(".cv-t, .cw-t")?.text()?.trim().orEmpty()
+                .ifBlank { a.attr("title").trim() }
+            if (title.isBlank()) continue
+            val poster = a.selectFirst("img")
+                ?.let { Cards.poster(it) }
+                ?.let { Net.absolute(base, it) }
+            out[canonical] = Card(
+                title = title,
+                url = canonical,
+                poster = poster,
+                source = SourceId.HD_FILME,
+                kind = Kind.MOVIE,
+                tmdbId = HdFilmeSource.tmdbId(canonical)
+            )
+        }
+        return out.values.toList()
+    }
+
+    private fun JsonObject.string(key: String): String? =
+        (this[key] as? JsonPrimitive)?.contentOrNull?.trim()
+}

@@ -88,6 +88,7 @@ object Sources {
     val aniworld: ContentSource by lazy { AniworldSource() }
     val serienstream: ContentSource by lazy { SerienstreamSource() }
     val filmo: ContentSource by lazy { FilmoSource() }
+    val hdFilme: ContentSource by lazy { HdFilmeSource() }
 
     fun of(kind: Kind): ContentSource = when (kind) {
         Kind.ANIME -> aniworld
@@ -99,6 +100,7 @@ object Sources {
         SourceId.ANIWORLD -> aniworld
         SourceId.SERIENSTREAM -> serienstream
         SourceId.FILMO -> filmo
+        SourceId.HD_FILME -> hdFilme
     }
 }
 

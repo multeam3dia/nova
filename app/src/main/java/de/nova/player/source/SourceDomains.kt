@@ -81,6 +81,17 @@ object SourceDomains {
                 "http://45.10.243.23"
             ),
             markers = listOf("/movies/", "/genres/", "filmo")
+        ),
+        SourceId.HD_FILME to Site(
+            label = "Film Quelle 2",
+            defaultBase = "https://hdfilme.to",
+            infoUrl = "",
+            known = listOf(
+                "https://hdfilme.to",
+                "https://hd-filme.today",
+                "https://hd-filme.stream"
+            ),
+            markers = listOf("/filme1/", "/api/suche", "hdfilme")
         )
     )
 
@@ -111,6 +122,7 @@ object SourceDomains {
     private val infoHosts = setOf(
         "aniworld.domains", "serien.domains", "filmo.domains"
     )
+    private val hdFilmeHosts = setOf("hdfilme.to", "hd-filme.today", "hd-filme.stream")
     private val ignoredHosts = setOf(
         "w3.org", "reactjs.org", "react.dev", "fritz.box",
         "1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4"
@@ -550,6 +562,7 @@ object SourceDomains {
 
     private suspend fun fetchFromInfo(id: SourceId): List<String> {
         val info = site(id)
+        if (info.infoUrl.isBlank()) return emptyList()
         val html = infoText(info.infoUrl, INFO_TIMEOUT_SECONDS).orEmpty()
         if (html.isBlank()) return emptyList()
         val text = StringBuilder(html)
@@ -601,6 +614,7 @@ object SourceDomains {
             SourceId.ANIWORLD -> h.startsWith("aniworld.") || h.startsWith("anicloud.")
             SourceId.SERIENSTREAM -> h == "s.to" || h.startsWith("serienstream.")
             SourceId.FILMO -> h.startsWith("filmo.")
+            SourceId.HD_FILME -> h in hdFilmeHosts
         }
     }
 
@@ -613,6 +627,7 @@ object SourceDomains {
             SourceId.ANIWORLD -> h.startsWith("aniworld.") || h.startsWith("anicloud.")
             SourceId.SERIENSTREAM -> h == "s.to" || h.startsWith("serienstream.")
             SourceId.FILMO -> h.startsWith("filmo.")
+            SourceId.HD_FILME -> h in hdFilmeHosts
         }
     }
 

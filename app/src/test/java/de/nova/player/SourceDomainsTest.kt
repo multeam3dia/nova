@@ -253,7 +253,7 @@ class SourceDomainsTest {
     @Test
     fun dnsTestHostsUseDomainNames() {
         val hosts = SourceDomains.dnsTestHosts()
-        assertEquals(3, hosts.size)
+        assertEquals(4, hosts.size)
         assertTrue(hosts.all { !it.matches(Regex("""\d{1,3}(?:\.\d{1,3}){3}""")) })
     }
 
@@ -267,12 +267,13 @@ class SourceDomainsTest {
             val body = when {
                 url.contains("aniworld") -> validHome("anime")
                 url.contains("serien") || url.contains("s.to") -> validHome("serie")
+                url.contains("hdfilme") || url.contains("hd-filme") -> validHome("filme1")
                 else -> validHome("movies")
             }
             url to body
         }
         val result = SourceDomains.testDns("system")
-        assertEquals(3, result.usable)
+        assertEquals(4, result.usable)
         assertTrue(result.allUsable)
     }
 
@@ -291,8 +292,8 @@ class SourceDomainsTest {
     fun dnsTestRejectsBlockPageThatNamesTheSource() = runBlocking {
         DnsResolver.testLookupOverride = { _, _ -> listOf(publicIp()) }
         SourceDomains.dnsFetch = { url, _, _ ->
-            url to "<html><head><title>Aniworld, Serienstream, Filmo gesperrt</title></head>" +
-                "<body>Diese Seite wurde gesperrt: aniworld serienstream s.to filmo.</body></html>"
+            url to "<html><head><title>Aniworld, Serienstream, Filmo, Hdfilme gesperrt</title></head>" +
+                "<body>Diese Seite wurde gesperrt: aniworld serienstream s.to filmo hdfilme hd-filme.</body></html>"
         }
         val result = SourceDomains.testDns("system")
         assertEquals(0, result.usable)
@@ -340,6 +341,25 @@ class SourceDomainsTest {
         assertEquals("Test", details.title)
         assertEquals("https://aniworld.cc/anime/x", details.url)
         assertEquals("https://aniworld.cc/anime/x/staffel-1", details.seasons.first().url)
+    }
+
+    @Test
+    fun hdFilmeDomainSwitchKeepsCanonicalLink() = runBlocking {
+        Net.transport = { url ->
+            when (url) {
+                "https://hdfilme.to/filme1/949-heat-stream" -> throw UnknownHostException("down")
+                "https://hd-filme.today/filme1/949-heat-stream" ->
+                    """<html><body><a href="/filme1/x">HDfilme</a></body></html>"""
+                else -> throw IllegalArgumentException("No fixture for $url")
+            }
+        }
+        SourceDomains.doc(SourceId.HD_FILME, "https://hdfilme.to/filme1/949-heat-stream")
+        assertEquals("https://hd-filme.today", SourceDomains.base(SourceId.HD_FILME))
+        assertEquals(
+            "https://hd-filme.today/filme1/949-heat-stream",
+            SourceDomains.rewrite(SourceId.HD_FILME, "https://hdfilme.to/filme1/949-heat-stream")
+        )
+        assertEquals(false, SourceDomains.isSourceUrl(SourceId.HD_FILME, "https://hd-filme.example/filme1/x"))
     }
 
     @Test

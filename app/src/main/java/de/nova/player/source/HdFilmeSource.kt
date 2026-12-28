@@ -1,0 +1,103 @@
+package de.nova.player.source
+
+import de.nova.player.core.Card
+import de.nova.player.core.Details
+import de.nova.player.core.Episode
+import de.nova.player.core.Genre
+import de.nova.player.core.Hoster
+import de.nova.player.core.Kind
+import de.nova.player.core.SearchHits
+import de.nova.player.core.SourceId
+import de.nova.player.core.Stream
+import kotlinx.coroutines.CancellationException
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.net.URLEncoder
+
+/** Second movie source. [Sources.of] still returns Filmo for movies. */
+class HdFilmeSource : ContentSource {
+
+    override val id: SourceId = SourceId.HD_FILME
+    override val kind: Kind = Kind.MOVIE
+    override val base: String get() = SourceDomains.base(id)
+
+    override suspend fun popular(): List<Card> = emptyList()
+
+    override suspend fun catalog(page: Int): List<Card> = emptyList()
+
+    override suspend fun genres(): List<Genre> = emptyList()
+
+    override suspend fun byGenre(slug: String, page: Int): List<Card> = emptyList()
+
+    override suspend fun searchWithPeople(query: String): SearchHits {
+        if (query.isBlank()) return SearchHits()
+        return SearchHits(cards = searchCards(query))
+    }
+
+    private suspend fun searchCards(query: String): List<Card> {
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+        val htmlUrl = "${base}/suche?q=$encoded"
+        return try {
+            SourceDomains.html(id, htmlUrl) { doc -> HdFilmeParser.searchCards(doc, base) }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (first: Throwable) {
+            try {
+                val apiUrl = "${base}/api/suche?q=$encoded&g=1"
+                val (_, body) = SourceDomains.follow(id, apiUrl)
+                HdFilmeParser.searchCardsFromJson(body, base)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (second: Throwable) {
+                throw first
+            }
+        }
+    }
+
+    override suspend fun personWorks(url: String): List<Card> =
+        SourceDomains.html(id, url) { doc -> HdFilmeParser.personCards(doc, base) }
+
+    override suspend fun details(url: String): Details {
+        val canonical = canonicalUrl(url)
+        return SourceDomains.html(id, canonical) { doc -> HdFilmeParser.details(doc, canonical) }
+    }
+
+    override suspend fun episodes(seasonUrl: String): List<Episode> {
+        val d = details(seasonUrl)
+        return listOf(Episode(d.title, d.url, 1, 0, true))
+    }
+
+    override fun titleUrl(pageUrl: String): String = canonicalUrl(pageUrl)
+
+    override suspend fun hosters(pageUrl: String): List<Hoster> = emptyList()
+
+    override suspend fun resolve(hoster: Hoster, pageUrl: String): Stream =
+        throw IllegalStateException("Kein Stream gefunden.")
+
+    companion object {
+        const val CANONICAL_ORIGIN = "https://hdfilme.to"
+
+        /** Keeps the title or person path under the canonical origin. */
+        fun canonicalUrl(url: String): String {
+            val parsed = url.trim().toHttpUrlOrNull() ?: return url
+            val segments = parsed.pathSegments.filter { it.isNotEmpty() }
+            if (segments.size < 2) return url
+            val head = segments[0]
+            val slug = segments[1]
+            return when (head) {
+                "filme1" -> "$CANONICAL_ORIGIN/filme1/$slug"
+                "actors", "director" -> "$CANONICAL_ORIGIN/$head/$slug"
+                else -> url
+            }
+        }
+
+        /** Reads the TMDB movie id from `/filme1/<id>-<slug>-stream`. */
+        fun tmdbId(url: String): Int? {
+            val parsed = url.trim().toHttpUrlOrNull() ?: return null
+            val segments = parsed.pathSegments.filter { it.isNotEmpty() }
+            if (segments.size < 2 || segments[0] != "filme1") return null
+            val prefix = segments[1].substringBefore('-')
+            if (prefix.isEmpty() || !prefix.all { it.isDigit() }) return null
+            return prefix.toIntOrNull()?.takeIf { it > 0 }
+        }
+    }
+}

@@ -11,7 +11,7 @@ enum class Kind(val label: String, val single: String) {
 }
 
 @Serializable
-enum class SourceId { ANIWORLD, SERIENSTREAM, FILMO }
+enum class SourceId { ANIWORLD, SERIENSTREAM, FILMO, HD_FILME }
 
 /** One entry of a list page. */
 @Serializable
@@ -22,7 +22,8 @@ data class Card(
     val source: SourceId,
     val kind: Kind,
     val note: String? = null,
-    val aliases: List<String> = emptyList()
+    val aliases: List<String> = emptyList(),
+    val tmdbId: Int? = null
 )
 
 /** One person from a search result, e.g. an actor or director. */
@@ -79,7 +80,8 @@ data class Details(
     val single: Boolean = false,
     val directors: List<String> = emptyList(),
     val actors: List<String> = emptyList(),
-    val countries: List<String> = emptyList()
+    val countries: List<String> = emptyList(),
+    val tmdbId: Int? = null
 )
 
 @Serializable
