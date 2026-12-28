@@ -26,8 +26,10 @@ import androidx.compose.ui.unit.dp
 import de.nova.player.core.Card
 import de.nova.player.core.Errors
 import de.nova.player.core.Kind
+import de.nova.player.core.PersonHit
 import de.nova.player.core.SourceId
 import de.nova.player.data.Diagnose
+import de.nova.player.data.PersonWorks
 import de.nova.player.data.QuickInfoArea
 import de.nova.player.data.TitleDiagnose
 import de.nova.player.source.Sources
@@ -44,7 +46,8 @@ fun PersonScreen(
     kindName: String,
     sourceName: String,
     onOpen: (Card) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    extraLinksRaw: String = ""
 ) {
     val kind = runCatching { Kind.valueOf(kindName) }.getOrDefault(Kind.SERIES)
     val source = runCatching { Sources.byId(SourceId.valueOf(sourceName)) }.getOrNull()
@@ -52,17 +55,29 @@ fun PersonScreen(
     var attempt by remember(url) { mutableStateOf(0) }
     var state by remember(url) { mutableStateOf<Load<List<Card>>>(Load.Loading) }
 
-    LaunchedEffect(url, attempt) {
+    LaunchedEffect(url, extraLinksRaw, attempt) {
         state = Load.Loading
+        val extraLinks = PersonWorks.decodeExtra(extraLinksRaw)
+        val person = PersonHit(
+            name = name,
+            url = url,
+            role = role,
+            source = source.id,
+            kind = kind,
+            extraLinks = extraLinks
+        )
         state = try {
-            Load.Ok(source.personWorks(url))
+            Load.Ok(PersonWorks.load(person) { Diagnose.log("Person", it) })
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
+            val urls = (listOf(url) + extraLinks.map { it.url })
+                .filter { it.isNotBlank() }
+                .joinToString(", ")
             Diagnose.record(
                 "Person",
                 "Name=${TitleDiagnose.quoted(name)}, Art=${kind.name}, " +
-                    "Quelle=${source.id.name}, URL=$url",
+                    "Quelle=${source.id.name}, URLs=$urls",
                 t
             )
             Load.Fail(Errors.message(t))

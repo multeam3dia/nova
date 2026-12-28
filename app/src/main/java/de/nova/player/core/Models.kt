@@ -26,13 +26,18 @@ data class Card(
     val tmdbId: Int? = null
 )
 
+/** Link to a person page of another source. */
+data class PersonLink(val source: SourceId, val url: String)
+
 /** One person from a search result, e.g. an actor or director. */
 data class PersonHit(
     val name: String,
     val url: String,
     val role: String? = null,
     val source: SourceId,
-    val kind: Kind
+    val kind: Kind,
+    val tmdbId: Int? = null,
+    val extraLinks: List<PersonLink> = emptyList()
 )
 
 /** Titles and people of one search request. */

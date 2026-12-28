@@ -3,6 +3,7 @@ package de.nova.player.data
 import de.nova.player.core.Card
 import de.nova.player.core.Kind
 import de.nova.player.core.PersonHit
+import de.nova.player.core.PersonLink
 import de.nova.player.core.SearchHits
 import de.nova.player.core.SourceId
 import de.nova.player.source.ContentSource
@@ -239,8 +240,12 @@ object SearchLogic {
     }
 
     /**
-     * Joins people from several lists in order. The same source, kind, URL and
-     * role stays once; the same person in another role stays twice.
+     * Joins people from several lists in order. For movies, the same person
+     * from several sources becomes one chip: same normalized name, matching
+     * role and matching TMDB id. The chip keeps the first main link and gets
+     * the other links as extra links. The same person in two roles stays
+     * twice. For series and anime the same source, kind, URL and role stays
+     * once.
      */
     fun mergePeople(
         lists: List<List<PersonHit>>,
@@ -251,20 +256,69 @@ object SearchLogic {
         for (list in lists) {
             for (person in list) {
                 if (person.name.isBlank() || person.url.isBlank()) continue
-                val key = listOf(
-                    person.kind.name,
-                    person.source.name,
-                    person.url.trim(),
-                    person.role.orEmpty().trim().lowercase()
-                ).joinToString("|")
-                if (!seen.add(key)) {
-                    trace("Person-Dublette entfernt: ${TitleDiagnose.quoted(person.name)}")
+                if (person.kind != Kind.MOVIE) {
+                    val key = listOf(
+                        person.kind.name,
+                        person.source.name,
+                        person.url.trim(),
+                        person.role.orEmpty().trim().lowercase()
+                    ).joinToString("|")
+                    if (!seen.add(key)) {
+                        trace("Person-Dublette entfernt: ${TitleDiagnose.quoted(person.name)}")
+                        continue
+                    }
+                    out.add(person)
                     continue
                 }
-                out.add(person)
+                val index = out.indexOfFirst { existing -> sameMoviePerson(existing, person) }
+                if (index >= 0) {
+                    val existing = out[index]
+                    out[index] = mergeMoviePerson(existing, person)
+                    trace("Person zusammengeführt: ${TitleDiagnose.quoted(existing.name)}")
+                } else {
+                    out.add(person)
+                }
             }
         }
         return out
+    }
+
+    private fun sameMoviePerson(first: PersonHit, second: PersonHit): Boolean {
+        if (first.kind != Kind.MOVIE) return false
+        if (TitleText.words(first.name).joinToString(" ") !=
+            TitleText.words(second.name).joinToString(" ")
+        ) return false
+        val roleA = first.role.orEmpty().trim()
+        val roleB = second.role.orEmpty().trim()
+        if (roleA.isNotEmpty() && roleB.isNotEmpty() && !roleA.equals(roleB, ignoreCase = true)) {
+            return false
+        }
+        val tmdbA = first.tmdbId
+        val tmdbB = second.tmdbId
+        return tmdbA == null || tmdbB == null || tmdbA == tmdbB
+    }
+
+    private fun mergeMoviePerson(existing: PersonHit, incoming: PersonHit): PersonHit {
+        val extras = ArrayList<PersonLink>()
+        val mainKey = existing.source.name + "|" + existing.url.trim()
+        fun add(link: PersonLink) {
+            if (link.url.isBlank()) return
+            val key = link.source.name + "|" + link.url.trim()
+            if (key == mainKey || extras.any { it.source.name + "|" + it.url.trim() == key }) return
+            extras.add(link)
+        }
+        for (link in existing.extraLinks) add(link)
+        if (incoming.source != existing.source || incoming.url.trim() != existing.url.trim()) {
+            add(PersonLink(incoming.source, incoming.url))
+        }
+        for (link in incoming.extraLinks) add(link)
+        val role = existing.role?.trim()?.takeIf { it.isNotEmpty() }
+            ?: incoming.role?.trim()?.takeIf { it.isNotEmpty() }
+        return existing.copy(
+            role = role,
+            tmdbId = existing.tmdbId ?: incoming.tmdbId,
+            extraLinks = extras
+        )
     }
 
     /**

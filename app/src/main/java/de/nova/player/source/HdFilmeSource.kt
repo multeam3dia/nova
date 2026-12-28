@@ -10,6 +10,8 @@ import de.nova.player.core.SearchHits
 import de.nova.player.core.SourceId
 import de.nova.player.core.Stream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URLEncoder
 
@@ -30,7 +32,24 @@ class HdFilmeSource : ContentSource {
 
     override suspend fun searchWithPeople(query: String): SearchHits {
         if (query.isBlank()) return SearchHits()
-        return SearchHits(cards = searchCards(query))
+        return coroutineScope {
+            val cardsJob = async {
+                try {
+                    Result.success(searchCards(query))
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    Result.failure<List<Card>>(t)
+                }
+            }
+            val peopleJob = async { HdFilmePeople.search(query) }
+            val cards = cardsJob.await()
+            val people = peopleJob.await()
+            if (cards.isFailure && people.isEmpty()) {
+                throw cards.exceptionOrNull() ?: IllegalStateException("Suche fehlgeschlagen")
+            }
+            SearchHits(cards = cards.getOrNull().orEmpty(), people = people)
+        }
     }
 
     private suspend fun searchCards(query: String): List<Card> {

@@ -5,6 +5,7 @@ import de.nova.player.core.Kind
 import de.nova.player.core.Net
 import java.io.IOException
 import java.net.ConnectException
+import java.net.URLEncoder
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
@@ -14,6 +15,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+
+data class TmdbPerson(val id: Int, val name: String, val department: String?)
 
 class TmdbClient(private val token: String) : MetadataProvider {
     override val origin = MetadataOrigin.TMDB
@@ -253,6 +256,24 @@ class TmdbClient(private val token: String) : MetadataProvider {
                 obj["iso_3166_1"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
             )
         }.orEmpty().distinct()
+
+    /** Finds actors and directors by name, e.g. for the second movie source. */
+    suspend fun searchPeople(query: String): List<TmdbPerson> {
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+        val root = get("/search/person?query=$encoded&language=de-DE&include_adult=false")
+        val results = root["results"] as? JsonArray ?: return emptyList()
+        val out = ArrayList<TmdbPerson>()
+        for (el in results) {
+            val obj = el as? JsonObject ?: continue
+            val id = obj["id"]?.jsonPrimitive?.intOrNull ?: continue
+            val name = obj["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (name.isEmpty()) continue
+            val department = obj["known_for_department"]?.jsonPrimitive?.contentOrNull
+                ?.trim()?.takeIf { it.isNotBlank() }
+            out.add(TmdbPerson(id, name, department))
+        }
+        return out
+    }
 
     override suspend fun byImdb(imdbId: String, kind: Kind): MetadataCandidate? {
         val root = get("/find/${enc(imdbId)}?external_source=imdb_id&language=de-DE")

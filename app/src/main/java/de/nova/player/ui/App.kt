@@ -53,6 +53,7 @@ import de.nova.player.data.DownloadEntry
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.NewEpisodeInfo
 import de.nova.player.data.OfflineStartLogic
+import de.nova.player.data.PersonWorks
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.Settings
 import de.nova.player.source.Sources
@@ -88,7 +89,8 @@ private fun detailRoute(
 private fun personRoute(person: PersonHit): String =
     "person?url=${Uri.encode(person.url)}&name=${Uri.encode(person.name)}" +
         "&role=${Uri.encode(person.role.orEmpty())}&kind=${person.kind.name}" +
-        "&source=${person.source.name}"
+        "&source=${person.source.name}" +
+        "&more=${Uri.encode(PersonWorks.encodeExtra(person.extraLinks))}"
 
 private fun playerRoute(
     url: String,
@@ -435,7 +437,7 @@ private fun AppNavHost(
             )
         }
         composable(
-            "person?url={url}&name={name}&role={role}&kind={kind}&source={source}"
+            "person?url={url}&name={name}&role={role}&kind={kind}&source={source}&more={more}"
         ) { entry ->
             val args = entry.arguments
             PersonScreen(
@@ -444,6 +446,7 @@ private fun AppNavHost(
                 role = args?.getString("role")?.takeIf { it.isNotBlank() },
                 kindName = args?.getString("kind").orEmpty(),
                 sourceName = args?.getString("source").orEmpty(),
+                extraLinksRaw = args?.getString("more").orEmpty(),
                 onOpen = { card ->
                     nav.navigate(detailRoute(card.url, card.kind.name, card.poster, card.source.name))
                 },
