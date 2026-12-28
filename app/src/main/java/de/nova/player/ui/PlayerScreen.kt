@@ -1303,25 +1303,38 @@ fun PlayerScreen(
         pausePlayback: () -> Unit
     ) {
         if (!externalActionLock.compareAndSet(false, true)) return
-        try {
-            val shareTitle = ExternalPlayer.title(
-                showTitle,
-                play.title,
-                kind,
-                play.season,
-                play.number
-            )
-            beginHandoff()
-            val opened = ExternalPlayer.share(context, stream, shareTitle)
-            if (opened) {
-                pausePlayback()
-                Diagnose.log("Player", "${titleContext(play)}; Teilen geöffnet")
-            } else {
-                cancelHandoff()
-                Toast.makeText(context, ExternalPlayer.HINT_NO_SHARE, Toast.LENGTH_SHORT).show()
+        externalChecking = true
+        scope.launch {
+            try {
+                val probe = ExternalPlayer.probe(stream.url)
+                if (probe != ExternalProbe.OK) {
+                    Toast.makeText(context, ExternalPlayer.hint(probe), Toast.LENGTH_LONG).show()
+                    Diagnose.log(
+                        "Player",
+                        "${titleContext(play)}; Teilen: ${ExternalPlayer.diagnose(probe)}"
+                    )
+                    return@launch
+                }
+                val shareTitle = ExternalPlayer.title(
+                    showTitle,
+                    play.title,
+                    kind,
+                    play.season,
+                    play.number
+                )
+                beginHandoff()
+                val opened = ExternalPlayer.share(context, stream, shareTitle)
+                if (opened) {
+                    pausePlayback()
+                    Diagnose.log("Player", "${titleContext(play)}; Teilen geöffnet")
+                } else {
+                    cancelHandoff()
+                    Toast.makeText(context, ExternalPlayer.HINT_NO_SHARE, Toast.LENGTH_SHORT).show()
+                }
+            } finally {
+                externalChecking = false
+                externalActionLock.set(false)
             }
-        } finally {
-            externalActionLock.set(false)
         }
     }
 
