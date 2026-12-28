@@ -87,10 +87,10 @@ class HdFilmeSource : ContentSource {
 
     override fun titleUrl(pageUrl: String): String = canonicalUrl(pageUrl)
 
-    override suspend fun hosters(pageUrl: String): List<Hoster> = emptyList()
+    override suspend fun hosters(pageUrl: String): List<Hoster> = HdFilmePlayback.hosters(pageUrl)
 
     override suspend fun resolve(hoster: Hoster, pageUrl: String): Stream =
-        throw IllegalStateException("Kein Stream gefunden.")
+        HdFilmePlayback.resolve(hoster, pageUrl)
 
     companion object {
         const val CANONICAL_ORIGIN = "https://hdfilme.to"

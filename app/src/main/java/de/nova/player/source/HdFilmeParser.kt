@@ -2,6 +2,7 @@ package de.nova.player.source
 
 import de.nova.player.core.Card
 import de.nova.player.core.Details
+import de.nova.player.core.Hoster
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
 import de.nova.player.core.Season
@@ -10,20 +11,29 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
-/** Pure parsers for the HD-Filme pages: search, person works, details. */
+/** Pure parsers for the HD-Filme pages: search, person works, details, playback. */
 internal object HdFilmeParser {
 
     private const val MOVIE_PREFIX = "/filme1/"
+    private const val DEVIDEOSRC_ORIGIN = "https://devideosrc.co"
     private val YEAR = Regex("""\b(19|20)\d{2}\b""")
     private val RUNTIME = Regex("""(\d{1,3})\s*Min""")
     private val RATING = Regex("""★\s*([\d.,]+)""")
     private val IMDB_JSON = Regex(""""imdb"\s*:\s*"(tt\d+)"""")
+    private val DEVIDEOSRC_EMBED = Regex("""https?://devideosrc\.co/custom/movie/tt\d+""")
     private val json = Json { ignoreUnknownKeys = true }
+
+    data class PlayLinks(val playUrl: String?, val embedUrl: String?)
 
     fun searchCards(doc: Element, base: String): List<Card> = cards(doc, base)
 
@@ -102,6 +112,78 @@ internal object HdFilmeParser {
             countries = countries,
             tmdbId = HdFilmeSource.tmdbId(url)
         )
+    }
+
+    fun playLinks(doc: Document, base: String): PlayLinks {
+        val html = doc.html().replace("\\/", "/")
+        val embed = DEVIDEOSRC_EMBED.find(html)?.value
+            ?: IMDB_JSON.find(html)?.groupValues?.get(1)
+                ?.let { "$DEVIDEOSRC_ORIGIN/custom/movie/$it" }
+        val play = doc.selectFirst("a[href*=/filme1/dl/]")
+            ?.attr("href")
+            ?.let { Net.absolute(base, it) }
+        return PlayLinks(playUrl = play, embedUrl = embed)
+    }
+
+    fun blockedPage(html: String): Boolean {
+        val lower = html.lowercase()
+        return "kein vpn" in lower || "vpn zugang" in lower
+    }
+
+    fun resolvePayload(embedUrl: String, embedHtml: String): String? {
+        val doc = Jsoup.parse(embedHtml, embedUrl)
+        val main = doc.selectFirst("main[data-resolve-token][data-id]") ?: return null
+        val token = main.attr("data-resolve-token").trim()
+        val id = main.attr("data-id").trim()
+        if (token.isEmpty() || id.isEmpty()) return null
+        return buildJsonObject {
+            put("token", token)
+            put("id", id)
+            for ((attr, key) in listOf(
+                "data-type" to "type",
+                "data-season" to "season",
+                "data-episode" to "episode",
+                "data-mode" to "mode"
+            )) {
+                val value = main.attr(attr).trim()
+                if (value.isNotEmpty()) put(key, value)
+            }
+        }.toString()
+    }
+
+    fun resolveSources(raw: String): List<Hoster> {
+        val root = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+            ?: return emptyList()
+        val ok = (root["ok"] as? JsonPrimitive)?.booleanOrNull == true
+        if (!ok) return emptyList()
+        val sources = root["sources"] as? JsonArray ?: return emptyList()
+        val out = ArrayList<Hoster>()
+        val seen = HashSet<String>()
+        var unnamed = 0
+        for (entry in sources) {
+            val item = entry as? JsonObject ?: continue
+            val url = item.string("url").orEmpty()
+            if (!url.startsWith("http://") && !url.startsWith("https://")) continue
+            if (!seen.add(url)) continue
+            val host = url.toHttpUrlOrNull()?.host?.lowercase().orEmpty()
+            val name = knownHosterName(host) ?: "Server ${++unnamed} ($host)"
+            out.add(Hoster(name, "Deutsch", url))
+        }
+        return out
+    }
+
+    /** Known hosts use the names from `SettingsChoices.hosters` so the preference sorts them. */
+    private fun knownHosterName(host: String): String? = when {
+        host.startsWith("voe.") -> "VOE"
+        host.startsWith("doodstream.") -> "Doodstream"
+        host.startsWith("filemoon.") -> "Filemoon"
+        host.startsWith("vidmoly.") -> "Vidmoly"
+        else -> null
+    }
+
+    fun isDirectMedia(url: String): Boolean {
+        val path = url.substringBefore('#').substringBefore('?').lowercase()
+        return path.endsWith(".m3u8") || path.endsWith(".mp4")
     }
 
     private fun cards(doc: Element, base: String): List<Card> {
