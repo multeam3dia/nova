@@ -75,6 +75,13 @@
           android:tint="@android:color/white"
           android:contentDescription="@string/player_aspect_ratio"/>
 
+      <ImageButton android:id="@+id/btn_external_player"
+          style="@style/ExoStyledControls.Button.Bottom"
+          android:padding="12dp"
+          android:src="@drawable/ic_external_player"
+          android:tint="@android:color/white"
+          android:contentDescription="@string/player_play_with"/>
+
       <ImageButton android:id="@+id/exo_settings"
           style="@style/ExoStyledControls.Button.Bottom.Settings"
           android:contentDescription="@string/player_settings"/>

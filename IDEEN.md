@@ -149,6 +149,18 @@ Hikari, Anikku, Animiru und stremio-core. Nach Wert sortiert.
 22. **Chromecast**
     Sozo (`cast_controller.dart`) sendet über einen kleinen Proxy auf dem Handy, weil
     der Fernseher die nötigen Kopfzeilen nicht senden kann. Aufwand hoch.
+    VLC for Android als Vorbild: `RendererDelegate.kt` sucht Geräte über libvlc
+    `RendererDiscoverer`, `RenderersDialog.kt` wählt das Ziel und
+    `PlaybackService.renderer` setzt es. Der Stream läuft über den libvlc-Ausgang
+    `modules/stream_out/chromecast` (`cast.cpp`, `chromecast_ctrl.cpp`) mit einem
+    lokalen HTTP-Server (`http-port`) auf dem Handy. Der Empfänger holt den Stream
+    von dort; kann er ein Format nicht abspielen, wandelt VLC ihn vorher um.
+    Steuerung und Verbindung laufen über das Cast-Channel-Protokoll
+    (`cast_channel.proto`). Das ist Casten, kein Bildschirm-Spiegeln. Ein
+    AirServer-TV meldet sich als Chromecast-Ziel und ließ sich so aus VLC und
+    Twitch ansprechen (probiert am 27.12.2026). Für Nova: Google Cast/Media3 plus
+    lokaler Proxy mit den nötigen Kopfzeilen und optionaler Umwandlung. Ohne Proxy
+    gehen Quellen mit Referer nicht. Noch nicht umgesetzt.
 
 23. **Upscaling per Shader (Anime4K)**
     Sozo (`shader_presets.dart`) nutzt Schärfe-, Entrausch- und Entblur-Stufen. Das
@@ -971,6 +983,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.117 (28.12.2026)
+
+- Player: Neuer Knopf „Abspielen mit“ öffnet die Android-Auswahl für andere Player. Er übergibt den aufgelösten Stream-Link mit Titel und Startposition; Kopfzeilen werden zusätzlich mitgegeben.
+- Vor der Übergabe prüft Nova den Link wie VLC: ohne Referer, Cookies und Nova-Kopfzeilen. Klappt das nicht, zeigt Nova einen Hinweis und öffnet keinen Player.
+- Ist der Link nur eine HTML-Seite, eine Fehlerseite oder braucht er Kopfzeilen, bleibt die Auswahl geschlossen. Bei Offline-Dateien ist der Knopf ausgeblendet. Während der Prüfung erscheint „Link wird geprüft“.
+- Hinweis: Echte Gerätetests für VLC, den Player-Dialog, Startposition und PiP stehen aus.
+
 ## Stand 0.9.116 (27.12.2026)
 
 - Meine Liste: Der Knopf „Was schaue ich?“ wählt einen zufälligen, noch nicht gesehenen Titel aus der Merkliste und öffnet ihn. Optional begrenzt auf Filme, Serien, Anime oder ein Genre. Genres lassen sich bei Bedarf für Titel ohne gespeicherte Details nachladen.
@@ -1505,3 +1524,61 @@ Umschalten des Layouts an.
     lösen. Ein allgemeiner Captcha-Löser wäre Wartung ohne aktuellen Nutzen.
     Ändert Serienstream die Prüfung, braucht die App eine Anpassung.
     Noch nicht umgesetzt.
+
+## Weitere eigene Ideen (27.12.2026)
+
+82. **Schlaf-Timer (neu, ergänzt 78)**
+    Wiedergabe nach 15, 30, 45 oder 60 Minuten oder am Ende der Folge stoppen.
+    Auf Wunsch blendet der Ton vorher sanft aus. Noch nicht umgesetzt.
+
+83. **Benachrichtigung bei neuen Folgen (Idee 70, noch offen)**
+    Der Hintergrunddienst erkennt neue Folgen schon, meldet sie aber nicht.
+    Eine Benachrichtigung mit „Ansehen“ und „Herunterladen“ zeigt neue Folgen,
+    ohne dass man die App öffnen muss. Noch nicht umgesetzt.
+
+84. **Automatische Downloads neuer Folgen im WLAN (neu)**
+    Neue Folgen gemerkter Serien werden auf WLAN, optional nur beim Laden, von
+    selbst heruntergeladen. Eine Speichergrenze schützt vor vollem Speicher. Für
+    Pendler und Reisen ist die Folge offline da, bevor man daran denkt.
+    Noch nicht umgesetzt.
+
+85. **Starttest auf Android 5.1 und mit Bildschirmprüfung (neu)**
+    Der Starttest in der CI läuft nur auf Android 14 und prüft nicht, ob die
+    Startseite wirklich erscheint. Ein Lauf auf Android 5.1 (wie Fire OS 5 auf
+    älteren Fire-TV-Sticks) und eine Bildschirm-/UI-Prüfung finden Abstürze auf
+    alten Geräten und schwarze Bildschirme vor dem Release. Noch nicht umgesetzt.
+
+86. **Kinder- und Fremdschutz mit PIN und Altersfilter (Ideen 63/64, noch offen)**
+    Profile und Einstellungen lassen sich mit einer PIN sperren. Ein Altersfilter
+    blendet unpassende Titel in Suche und Listen aus. Das macht Nova am
+    gemeinsamen Familien-TV sicherer. Details siehe 63 und 64.
+    Noch nicht umgesetzt.
+
+87. **Untertitel-Wunsch merken (teilweise Idee 43)**
+    Bevorzugte Untertitelsprache und „Untertitel automatisch an“ je Profil, dazu
+    die Wahl je Titel merken. Wer Anime oder Originalton schaut, muss nicht bei
+    jeder Folge neu wählen. Noch nicht umgesetzt.
+
+88. **An VLC teilen und dort casten (neu, einfacher Zwischenschritt zu 22)**
+    Android-Teilen an VLC ist einfacher als eigenes Casten: VLC nimmt geteilte
+    Links an (`ACTION_SEND` mit Text-URL, `StartActivity.kt`) und spielt auch
+    direkte `http`/`https`-Links ab (`ACTION_VIEW`). VLC übernimmt dann Wiedergabe
+    und Chromecast. Haken: VLC kann aus einem Intent keine Kopfzeilen wie Referer
+    mitnehmen. Ein direkter Stream-Link vieler Quellen scheitert deshalb mit 403;
+    eine geteilte Webseite hilft nicht, weil VLC sie nicht auswertet. Bei Quellen
+    ohne Kopfzeilen kann der direkte Link trotzdem reichen. Ausweg: Nova startet
+    einen kleinen lokalen Proxy (wie bei Idee 22), der die Kopfzeilen ergänzt, und
+    teilt `http://127.0.0.1:…` an VLC. Ein Vordergrunddienst hält den Proxy am
+    Leben, während VLC spielt. VLC castet den lokalen Stream dann an
+    AirServer/Chromecast; das Handy kann dabei dunkel bleiben. Geringerer Aufwand
+    als eigenes Casten, aber VLC muss installiert sein.
+    Streamflix (`PlayerMobileFragment.kt`, `PlayerTvFragment.kt`) hat dafür keinen
+    `ACTION_SEND`-Teilen-Knopf, sondern „Abspielen mit“ in der Player-Steuerung:
+    `Intent.createChooser` mit `ACTION_VIEW` auf den aufgelösten Stream
+    (`video/*`) und den Extras `title`, `position`, `return_result`,
+    `extra_headers` (`"Key: Value"`) und `headers` (flaches Paar-Array
+    `Key, Value, …`).     Das funktioniert mit Playern, die diese Extras lesen. VLC wertet sie nicht
+    aus. Ein Stream ohne erzwungene Kopfzeilen spielt dort trotzdem; ein Test mit
+    Streamflix → VLC hat geklappt. Bei Quellen, die Referer erzwingen, bleibt für
+    den Weg über VLC der lokale Proxy nötig. Noch nicht umgesetzt.
+

@@ -129,6 +129,8 @@ import de.nova.player.data.TitleDiagnose
 import de.nova.player.data.WriteSource
 import de.nova.player.metadata.TitleMetadata
 import de.nova.player.player.DynamicRangeCompressor
+import de.nova.player.player.ExternalPlayer
+import de.nova.player.player.ExternalProbe
 import de.nova.player.player.PictureInPicture
 import de.nova.player.player.PlaybackChoice
 import de.nova.player.player.FastHosterAction
@@ -173,6 +175,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The episode that plays now. Autoplay changes it without a new screen. */
 private data class NowPlaying(
@@ -283,6 +286,9 @@ fun PlayerScreen(
     var paused by remember { mutableStateOf(false) }
     // Lock hides the controls and lets no tap open them on a phone.
     var controlsLocked by remember(now.url) { mutableStateOf(false) }
+    // Set while another player is being opened, so Nova does not enter PiP.
+    var externalHandoff by remember { mutableStateOf(false) }
+    var externalChecking by remember { mutableStateOf(false) }
     // The next episode offer shows in the last 30 seconds and stays on the end screen.
     var nextOfferTarget by remember(now.url) { mutableStateOf<NowPlaying?>(null) }
     var nextOfferDismissed by remember(now.url) { mutableStateOf(false) }
@@ -615,6 +621,7 @@ fun PlayerScreen(
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     lifecyclePauseReported = false
+                    externalHandoff = false
                     // The PiP permission may have changed in the system settings.
                     pipCheck += 1
                 }
@@ -636,7 +643,7 @@ fun PlayerScreen(
     var pipHeight by remember(now.url) { mutableIntStateOf(0) }
     val pipAspect = PictureInPicture.aspectRatio(pipWidth, pipHeight)
     val pipPlaying = state is PlayState.Ready && prefsState != null && startLoaded &&
-        trackMissing == null && !paused && !playbackEnded
+        trackMissing == null && !paused && !playbackEnded && !externalHandoff
     LaunchedEffect(activity, pipSupported, pipPlaying, pipAspect) {
         PipSession.enterOnLeave = pipSupported && pipPlaying
         PipSession.aspectRatio = pipAspect
@@ -1229,6 +1236,61 @@ fun PlayerScreen(
     // handles back, so the player does not close by accident.
     BackHandler(enabled = !inPip) { onBack() }
 
+    val externalProbeLock = remember { AtomicBoolean(false) }
+    fun playExternally(
+        play: NowPlaying,
+        stream: Stream,
+        positionMs: Long,
+        pausePlayback: () -> Unit
+    ) {
+        if (!externalProbeLock.compareAndSet(false, true)) return
+        externalChecking = true
+        scope.launch {
+            try {
+                val probe = ExternalPlayer.probe(stream.url)
+                if (probe != ExternalProbe.OK) {
+                    Toast.makeText(context, ExternalPlayer.hint(probe), Toast.LENGTH_LONG).show()
+                    Diagnose.log(
+                        "Player",
+                        "${titleContext(play)}; Abspielen mit: ${ExternalPlayer.diagnose(probe)}"
+                    )
+                    return@launch
+                }
+                val externalTitle = ExternalPlayer.title(
+                    showTitle,
+                    play.title,
+                    kind,
+                    play.season,
+                    play.number
+                )
+                // Turn PiP off right away; Android 12+ reads this before the
+                // chooser takes the foreground.
+                externalHandoff = true
+                PipSession.enterOnLeave = false
+                activity?.updatePictureInPictureParams(pipAspect, autoEnter = false)
+                val opened = ExternalPlayer.launch(context, stream, externalTitle, positionMs)
+                if (opened) {
+                    pausePlayback()
+                    Diagnose.log(
+                        "Player",
+                        "${titleContext(play)}; Abspielen mit geöffnet, Position=$positionMs ms"
+                    )
+                } else {
+                    externalHandoff = false
+                    val pipAllowed = pipSupported && pipPlaying &&
+                        state is PlayState.Ready && startLoaded && trackMissing == null &&
+                        !paused && !playbackEnded && !externalHandoff
+                    PipSession.enterOnLeave = pipAllowed
+                    activity?.updatePictureInPictureParams(pipAspect, autoEnter = pipAllowed)
+                    Toast.makeText(context, ExternalPlayer.HINT_NO_PLAYER, Toast.LENGTH_SHORT).show()
+                }
+            } finally {
+                externalChecking = false
+                externalProbeLock.set(false)
+            }
+        }
+    }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -1369,6 +1431,11 @@ fun PlayerScreen(
                             aspectName = next.name
                             Toast.makeText(context, next.label, Toast.LENGTH_SHORT).show()
                             scope.launch { app.settings.setPlayerResize(next.name) }
+                        },
+                        externalAvailable = active.offlineUri == null &&
+                            !DownloadLogic.isLocalUri(current.stream.url),
+                        onExternalPlayer = { positionMs, pausePlayback ->
+                            playExternally(active, current.stream, positionMs, pausePlayback)
                         },
                         onProgress = { position, duration ->
                             saveProgress(active, position, duration, false)
@@ -1628,6 +1695,16 @@ fun PlayerScreen(
                         onSkip = { performSkip(skipController.onSkipPressed(), "Knopf") }
                     )
                 }
+            }
+        }
+        if (!inPip && externalChecking) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.35f)),
+                contentAlignment = Alignment.Center
+            ) {
+                PlayerLoading("Link wird geprüft …")
             }
         }
     }
@@ -2001,6 +2078,10 @@ private fun VideoSurface(
     resize: PlayerResize = PlayerResize.FIT,
     /** The aspect ratio button in the player controls was pressed. */
     onCycleResize: () -> Unit = {},
+    /** Opens the resolved stream in another player; the second lambda pauses Nova. */
+    onExternalPlayer: (Long, () -> Unit) -> Unit = { _, _ -> },
+    /** False for offline files: only a stream link can go to another player. */
+    externalAvailable: Boolean = true,
     /** Shows whether the next-episode button can jump to a following episode. */
     hasNextEpisode: Boolean = false,
     onNextEpisode: () -> Unit = {},
@@ -2471,6 +2552,16 @@ private fun VideoSurface(
             }
             view.findViewById<ImageButton>(R.id.btn_aspect_ratio)?.setOnClickListener {
                 onCycleResize()
+            }
+            view.findViewById<ImageButton>(R.id.btn_external_player)?.apply {
+                visibility = if (externalAvailable) View.VISIBLE else View.GONE
+                setOnClickListener {
+                    if (externalAvailable) {
+                        onExternalPlayer(player.currentPosition.coerceAtLeast(0L)) {
+                            player.pause()
+                        }
+                    }
+                }
             }
             view.subtitleView?.apply {
                 setApplyEmbeddedFontSizes(false)
