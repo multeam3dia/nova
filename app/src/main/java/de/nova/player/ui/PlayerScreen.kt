@@ -1302,6 +1302,10 @@ fun PlayerScreen(
         stream: Stream,
         pausePlayback: () -> Unit
     ) {
+        if (!ExternalPlayer.hasShareTarget(context)) {
+            Toast.makeText(context, ExternalPlayer.HINT_NO_SHARE, Toast.LENGTH_LONG).show()
+            return
+        }
         if (!externalActionLock.compareAndSet(false, true)) return
         externalChecking = true
         scope.launch {
@@ -2153,6 +2157,7 @@ private fun VideoSurface(
 ) {
     val context = LocalContext.current
     val isTv = LocalIsTv.current
+    val shareTarget = remember(context) { ExternalPlayer.hasShareTarget(context) }
     val skipVisibleNow = isTv && skipVisible()
     val skipLabelNow = if (skipVisibleNow) skipLabel() else ""
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
@@ -2616,9 +2621,9 @@ private fun VideoSurface(
                 }
             }
             view.findViewById<ImageButton>(R.id.btn_share)?.apply {
-                visibility = if (externalAvailable) View.VISIBLE else View.GONE
+                visibility = if (externalAvailable && shareTarget) View.VISIBLE else View.GONE
                 setOnClickListener {
-                    if (externalAvailable) {
+                    if (externalAvailable && shareTarget) {
                         onShare { player.pause() }
                     }
                 }

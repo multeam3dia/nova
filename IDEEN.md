@@ -983,6 +983,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.120 (28.12.2026)
+
+- TV: Der „Teilen“-Knopf wird ausgeblendet, wenn kein Teilen-Ziel verfügbar ist. So erscheint kein leerer Teilen-Dialog.
+- Hinweis: Echte Gerätetests für den „Teilen“-Knopf auf dem TV stehen aus.
+
 ## Stand 0.9.119 (28.12.2026)
 
 - Player: Auch „Teilen“ prüft den Link jetzt vorher wie VLC (ohne Kopfzeilen). Klappt das nicht, erscheint der Hinweis und der Teilen-Dialog bleibt geschlossen. Während der Prüfung erscheint „Link wird geprüft …“.

@@ -3,7 +3,9 @@ package de.nova.player.player
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import de.nova.player.R
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
@@ -59,6 +61,7 @@ data class ShareRequest(
  */
 object ExternalPlayer {
     const val VLC_USER_AGENT = "VLC/3.0.20 LibVLC/3.0.20"
+    const val SHARE_MIME_TYPE = "text/plain"
     const val HINT_HEADERS = "Der Link braucht Kopfzeilen. In VLC klappt er deshalb nicht."
     const val HINT_UNAVAILABLE =
         "Der Link hat ohne Kopfzeilen nicht funktioniert. In VLC klappt er deshalb nicht."
@@ -111,7 +114,7 @@ object ExternalPlayer {
     /** Share data for any app: only the resolved link in the text, so VLC finds it. */
     fun shareRequest(stream: Stream, title: String): ShareRequest = ShareRequest(
         url = stream.url,
-        mimeType = "text/plain",
+        mimeType = SHARE_MIME_TYPE,
         subject = title
     )
 
@@ -155,6 +158,24 @@ object ExternalPlayer {
                 }
             })
         }
+    }
+
+    /** True when at least one app can receive the shared plain-text link. */
+    fun hasShareTarget(context: Context): Boolean {
+        val send = Intent(Intent.ACTION_SEND).apply { type = SHARE_MIME_TYPE }
+        val pm = context.packageManager
+        val targets = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(
+                    send,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(send, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+        }.getOrNull() ?: return false
+        return targets.isNotEmpty()
     }
 
     /** Opens the Android share sheet with the resolved stream link. */
