@@ -54,9 +54,11 @@ import de.nova.player.tracking.TrackingTokenStore
 import de.nova.player.tracking.WatchStatus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
@@ -254,11 +256,13 @@ class TrackingManagerTest {
         store: MemoryStore,
         providers: List<Provider>,
         library: ProgressPort,
-        lookup: Lookup = Lookup()
+        lookup: Lookup = Lookup(),
+        onBindingSaved: (String) -> Unit = {}
     ): TrackingManager = TrackingManager(
         configForProfile = { config }, store = store, providers = providers.associateBy { it.service },
         auth = TrackingAuthManager(Tokens(), emptyMap(), now = { 0L }),
-        resolver = TrackingResolver(lookup), libraryPort = library, now = { 1_000L }, newId = { "id" }
+        resolver = TrackingResolver(lookup), libraryPort = library, now = { 1_000L }, newId = { "id" },
+        onBindingSaved = onBindingSaved
     )
 
     private fun plan() = TrackingPlan(
@@ -1053,6 +1057,42 @@ class TrackingManagerTest {
         assertTrue(source.pushed.any { it is PushCommand.Watched })
         assertTrue(MediaKey(1, 1) in store.baseline("p", titleKey, TrackingService.SIMKL, "title").watched)
         assertTrue(store.outbox.any { it.state == OutboxState.SENT })
+    }
+
+    @Test fun manualBindingStartsSyncAutomatically() = runBlocking {
+        val url = "/show/staffel-1/episode-1"
+        val titleKey = titleUrl(url)
+        val lookup = object : Lookup() {
+            override suspend fun metadata(kind: Kind, titleUrl: String, title: String, source: SourceId) =
+                TitleMetadata(
+                    titleUrl, "Show", 2020, kind, source, null, ExternalIds(),
+                    MetadataStatus.FILLED, MetadataOrigin.MDBLIST, 1L, null, null
+                )
+        }
+        val store = MemoryStore()
+        val library = ProgressPort(emptyList())
+        val source = Provider(TrackingService.SIMKL)
+        val config = TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL)
+        lateinit var m: TrackingManager
+        var syncJob: Job? = null
+        m = manager(config, store, listOf(source), library, lookup, onBindingSaved = { profile ->
+            syncJob = launch { m.sync(profile) }
+        })
+        val intent = TrackingIntent.Watch(
+            titleKey, Kind.SERIES, "Show", SourceId.ANIWORLD, 1, 1, url, "w1", 100L
+        )
+        assertTrue(store.enqueue("p", singlePlan(TrackingService.SIMKL), intent))
+        m.sync("p")
+        assertEquals(OutboxState.NEEDS_BINDING, store.outbox.single().state)
+        val remote = RemoteItem(
+            remoteId = "simkl:5", kind = TrackKind.SHOW,
+            ids = TrackingIds(tmdb = 5), title = "Show"
+        )
+        assertTrue(m.bindManually("p", TrackingService.SIMKL, titleKey, Kind.SERIES, "Show", SourceId.ANIWORLD, remote))
+        assertNotNull(syncJob)
+        syncJob?.join()
+        assertNotNull(source.pushed.filterIsInstance<PushCommand.Watched>().singleOrNull())
+        assertEquals(OutboxState.SENT, store.outbox.single().state)
     }
 
     @Test fun needsBindingIsRetriedAfterManualBinding() = runBlocking {

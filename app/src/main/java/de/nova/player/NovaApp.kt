@@ -548,7 +548,12 @@ class NovaApp : Application(), ImageLoaderFactory {
             providers = trackingProviders,
             auth = TrackingAuthManager(trackingAuthStore, tokenRefreshers),
             resolver = TrackingResolver(trackingLookup),
-            libraryPort = LibraryTrackingPort(::libraryFor)
+            libraryPort = LibraryTrackingPort(::libraryFor),
+            onBindingSaved = { boundProfile ->
+                scope.launch {
+                    quietly { tracking.sync(boundProfile) }
+                }
+            }
         )
         tracking = TrackingCoordinator(
             settings = settings,

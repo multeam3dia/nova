@@ -1022,6 +1022,10 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.134 (29.12.2026)
+
+- Tracking: Nach dem Zuordnen eines Titels startet Nova den Abgleich sofort selbst im Hintergrund. Er läuft auch weiter, wenn die Detailseite schon geschlossen ist. Die offene Meldung „Zuordnung fehlt“ verschwindet danach, sobald der Dienst den Eintrag angenommen hat.
+
 ## Stand 0.9.133 (29.12.2026)
 
 - Tracking-Status: Titel mit fehlender Zuordnung lassen sich jetzt direkt antippen. Die App öffnet die passende Detailseite, wo sich „Zuordnen“ wählen lässt. Die Zeilen zeigen weiter Dienst, Titel und Folge; die Info zu nicht zugeordneten Einträgen bleibt.

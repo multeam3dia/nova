@@ -49,7 +49,8 @@ class TrackingManager(
     private val resolver: TrackingResolver,
     private val libraryPort: TrackingLibraryPort,
     private val now: () -> Long = { System.currentTimeMillis() },
-    private val newId: () -> String = { UUID.randomUUID().toString() }
+    private val newId: () -> String = { UUID.randomUUID().toString() },
+    private val onBindingSaved: (String) -> Unit = {}
 ) {
 
     private data class LocalTitle(
@@ -1378,6 +1379,9 @@ class TrackingManager(
                 remoteIds = remote.ids
             )
         )
+        // A manual binding can clear open "Zuordnung fehlt" rows. Start the
+        // sync right away, outside the screen that saved the binding.
+        onBindingSaved(profile)
         return true
     }
 

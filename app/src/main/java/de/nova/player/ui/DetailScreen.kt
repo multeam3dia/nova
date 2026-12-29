@@ -875,7 +875,6 @@ fun DetailScreen(
                 scope.launch {
                     if (!settings.trackingEnabled) return@launch
                     try {
-                        app.tracking.syncNow(profile)
                         val changed = app.tracking.applyRemoteToEpisodes(
                             profile = profile,
                             titleKey = activeUrl,
