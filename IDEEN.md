@@ -983,6 +983,14 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.121 (28.12.2026)
+
+- Film-Suche: HD-Filme ist als zweite Filmquelle dabei. Filmo bleibt zuerst. Gleiche Filme oder gleiche TMDB-Film-ID erscheinen nur einmal.
+- Personen: Filmo- und HD-Filme-Personen stehen als ein Chip in der Suche. Die Personenseite lädt Filme aus beiden Quellen, Filmo zuerst.
+- Metadaten: HD-Filme-Filme nutzen die TMDB-Film-ID aus ihrem Link. So werden sie auch bei abweichendem Titel oder Jahr sicher erkannt.
+- Merkliste, Fortschritt, Tracking und Downloads speichern HD-Filme-Filme mit eigener Quelle.
+- Hinweis: Die Wiedergabe über HD-Filme ist nur mit Testdaten geprüft. Echte Gerätetests stehen aus. Personen bei HD-Filme brauchen TMDB und eingeschaltete Metadaten.
+
 ## Stand 0.9.120 (28.12.2026)
 
 - TV: Der „Teilen“-Knopf wird ausgeblendet, wenn kein Teilen-Ziel verfügbar ist. So erscheint kein leerer Teilen-Dialog.
