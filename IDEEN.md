@@ -983,6 +983,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.125 (29.12.2026)
+
+- HD-Filme: Die Wiedergabe über dr0pstream, superplayer und MixDrop klappt jetzt. Der Player hat den User-Agent doppelt gesendet (`setUserAgent` und zusätzlich in den Kopfzeilen); die CDN der Hoster lehnen doppelte Kopfzeilen mit HTTP 403 ab. Jetzt wird er nur einmal gesendet, wie bei Streamflix.
+- Doodstream: Neuer Extraktor nach dem Vorbild von Streamflix (`pass_md5`-Ablauf mit Token, Zufallsteil und Ablaufzeit sowie passenden Wiedergabe-Kopfzeilen). Auf einem Server-Anschluss zeigt Doodstream weiterhin die Turnstile-Prüfung; ein Gerätetest steht aus. Die Diagnose schreibt jetzt den Grund, wenn Doodstream scheitert.
+- Diagnose: Ein gespeicherter Absturz wird nur noch beim nächsten Start einmal angezeigt und danach gelöscht. Vorher blieb der alte Eintrag (z. B. vom 26.12.) oben im Protokoll, bis man „Protokoll leeren“ drückte.
+- Downloads nutzen dieselben Wiedergabe-Kopfzeilen wie der Player.
+
 ## Stand 0.9.124 (29.12.2026)
 
 - HD-Filme: Die Wiedergabe über dr0pstream, superplayer und MixDrop funktioniert wieder. Deren Stream-Token verlangt die gleiche Sprachkopfzeile (`Accept-Language`) wie die Embed-Seite; der Player sendet sie jetzt mit. MixDrop schreibt seine MP4-Adresse ohne `https:` (`//...`), sie wird jetzt ergänzt.

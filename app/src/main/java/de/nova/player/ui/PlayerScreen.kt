@@ -101,7 +101,6 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -144,6 +143,7 @@ import de.nova.player.player.RecoveryAttempt
 import de.nova.player.player.playbackBufferEndLine
 import de.nova.player.player.playbackBufferStartLine
 import de.nova.player.player.playbackErrorLine
+import de.nova.player.player.playbackDataSourceFactory
 import de.nova.player.player.playbackErrorReason
 import de.nova.player.player.recoveryAttemptLine
 import de.nova.player.player.recoveryExhaustedLine
@@ -2211,18 +2211,10 @@ private fun VideoSurface(
         onDispose { view.viewTreeObserver.removeOnGlobalFocusChangeListener(listener) }
     }
     val player = remember(stream) {
-        val userAgent = stream.headers["User-Agent"]?.takeIf { it.isNotBlank() } ?: Net.UA
-        val headers = buildMap {
-            put("User-Agent", userAgent)
-            stream.referer?.let { put("Referer", it) }
-            putAll(stream.headers)
-        }
         val dataSource: DataSource.Factory = if (DownloadLogic.isLocalUri(stream.url)) {
             DefaultDataSource.Factory(context)
         } else {
-            OkHttpDataSource.Factory(Net.streamClient)
-                .setUserAgent(userAgent)
-                .setDefaultRequestProperties(headers)
+            playbackDataSourceFactory(stream)
         }
         val renderers = if (nightAudio) {
             object : DefaultRenderersFactory(context) {

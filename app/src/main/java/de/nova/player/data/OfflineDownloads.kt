@@ -11,6 +11,7 @@ import de.nova.player.data.db.DownloadEntity
 import de.nova.player.data.db.DownloadQueueEntity
 import de.nova.player.data.db.NovaDatabase
 import de.nova.player.player.PlaybackChoice
+import de.nova.player.player.playbackHeaders
 import de.nova.player.source.Sources
 import de.nova.player.work.DownloadService
 import kotlinx.coroutines.CancellationException
@@ -600,12 +601,7 @@ class OfflineDownloads(
             currentCoroutineContext().ensureActive()
             try {
                 val stream = source.resolve(hoster, request.pageUrl)
-                val headers = buildMap {
-                    val agent = stream.headers["User-Agent"]?.takeIf { it.isNotBlank() } ?: Net.UA
-                    put("User-Agent", agent)
-                    stream.referer?.let { put("Referer", it) }
-                    putAll(stream.headers)
-                }
+                val headers = playbackHeaders(stream)
                 return if (looksLikeHls(stream.url)) {
                     val (finalUrl, text) = fetchText(stream.url, headers)
                     writeHls(

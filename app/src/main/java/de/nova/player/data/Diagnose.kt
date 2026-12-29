@@ -19,6 +19,7 @@ object Diagnose {
     private val time = SimpleDateFormat("dd.MM. HH:mm:ss", Locale.GERMANY)
     private var seq = 0L
     private var crashFile: File? = null
+    private var lastCrash: String? = null
     private var installed = false
 
     private val linkPattern = Regex("""https?://\S+""")
@@ -38,6 +39,9 @@ object Diagnose {
         synchronized(this) {
             if (installed) return
             installed = true
+            // A crash is shown on the next start and then removed. Keeping the
+            // file would put the same old entry on top of every protocol.
+            loadCrash(crashFile)
         }
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
@@ -70,22 +74,34 @@ object Diagnose {
 
     /** All kept lines, with the last crash on top when there is one. */
     fun dump(): String {
-        val crash = runCatching {
-            crashFile?.takeIf { it.exists() }?.readText()?.trim()
-        }.getOrNull().orEmpty()
+        val crash = synchronized(this) { lastCrash }.orEmpty()
         val entries = synchronized(this) { lines.toList() }
         val body = entries.joinToString("\n")
         val text = listOf(crash, body).filter { it.isNotBlank() }.joinToString("\n\n")
         return if (text.isBlank()) "" else scrub(text)
     }
 
-    fun hasCrash(): Boolean = runCatching {
-        crashFile?.exists() == true
-    }.getOrDefault(false)
+    fun hasCrash(): Boolean = synchronized(this) { lastCrash != null }
 
     fun clear() {
-        synchronized(this) { lines.clear() }
+        synchronized(this) {
+            lines.clear()
+            lastCrash = null
+        }
         runCatching { crashFile?.delete() }
+    }
+
+    internal fun loadCrash(file: File?) {
+        synchronized(this) { lastCrash = takeCrashFile(file) }
+    }
+
+    /** Reads a saved crash once and deletes the file, so it is not repeated. */
+    internal fun takeCrashFile(file: File?): String? {
+        val text = runCatching {
+            file?.takeIf { it.isFile }?.readText()?.trim()
+        }.getOrNull()
+        runCatching { file?.delete() }
+        return text?.takeIf { it.isNotBlank() }
     }
 
     private fun logRaw(message: String) {

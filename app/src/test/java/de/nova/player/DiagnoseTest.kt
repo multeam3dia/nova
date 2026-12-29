@@ -4,8 +4,10 @@ import de.nova.player.data.Diagnose
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class DiagnoseTest {
 
@@ -81,6 +83,23 @@ class DiagnoseTest {
         val first = lines[0].substringAfterLast('#').substringBefore(' ').toLong()
         val second = lines[1].substringAfterLast('#').substringBefore(' ').toLong()
         assertEquals(first + 1, second)
+    }
+
+    @Test
+    fun savedCrashIsTakenOnceAndFileDeleted() {
+        val file = File.createTempFile("nova-crash", ".txt")
+        file.writeText("26.12. 06:14:16 #3 Absturz in main\nIllegalStateException: Test")
+        Diagnose.loadCrash(file)
+        assertTrue(Diagnose.hasCrash())
+        assertTrue(Diagnose.dump().contains("Absturz in main"))
+        assertTrue(Diagnose.dump().contains("Absturz in main"))
+        assertFalse(file.exists())
+        Diagnose.loadCrash(file)
+        assertFalse(Diagnose.hasCrash())
+        Diagnose.clear()
+        assertFalse(Diagnose.dump().contains("Absturz in main"))
+        assertNull(Diagnose.takeCrashFile(file))
+        file.delete()
     }
 
     @Test

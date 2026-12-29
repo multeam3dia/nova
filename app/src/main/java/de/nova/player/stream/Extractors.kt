@@ -55,6 +55,7 @@ object Extractors {
             val stream = when {
                 name.contains("voe") -> decodeVoe(html)?.let { Stream(it, null) }
                 name.contains("filemoon") || name.contains("byse") -> Byse.resolve(url, referer)
+                Doodstream.matches(name, url) -> Doodstream.resolve(url, html)
                 else -> null
             } ?: generic(html)?.let {
                 Stream(it, if (name.contains("voe")) null else url, STREAM_HEADERS)

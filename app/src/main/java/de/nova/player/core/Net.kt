@@ -340,6 +340,14 @@ object Net {
         }
     }
 
+    /** Cookie header for saved site cookies of this URL, or empty when none exist. */
+    fun cookieHeader(url: String): String {
+        val parsed = url.toHttpUrlOrNull() ?: return ""
+        return runCatching {
+            cookies.loadForRequest(parsed).joinToString("; ") { "${it.name}=${it.value}" }
+        }.getOrDefault("")
+    }
+
     suspend fun doc(url: String, referer: String? = null): Document =
         withContext(Dispatchers.IO) { Jsoup.parse(text(url, referer), url) }
 
