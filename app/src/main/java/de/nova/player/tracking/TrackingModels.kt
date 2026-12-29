@@ -125,6 +125,19 @@ data class TrackingReport(
     val unassigned: Int = 0
 )
 
+/** Short feedback after a manual assignment started the automatic sync. */
+data class BindingSyncState(
+    val id: Long,
+    val profile: String,
+    val service: TrackingService,
+    val titleKey: String,
+    val running: Boolean,
+    val openBefore: Int,
+    val openAfter: Int? = null,
+    val report: TrackingReport? = null,
+    val error: String? = null
+)
+
 data class TrackingConfig(
     val enabled: Boolean = false,
     val connected: Set<TrackingService> = emptySet(),

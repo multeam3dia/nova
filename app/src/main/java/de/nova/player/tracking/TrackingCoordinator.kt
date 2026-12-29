@@ -9,6 +9,9 @@ import de.nova.player.work.TrackingWorkDecision
 import de.nova.player.work.TrackingWorkPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 
 class TrackingCoordinator(
@@ -25,6 +28,9 @@ class TrackingCoordinator(
 ) {
 
     private val pendingMal = mutableMapOf<String, MalAuthRequest>()
+    private val _bindingSync = MutableStateFlow<BindingSyncState?>(null)
+    val bindingSync: StateFlow<BindingSyncState?> = _bindingSync.asStateFlow()
+    private var bindingSyncSeq = 0L
 
     suspend fun config(profile: String): TrackingConfig = settings.trackingConfigFor(profile)
 
@@ -43,6 +49,45 @@ class TrackingCoordinator(
     suspend fun sync(profile: String): TrackingReport {
         if (!plan(profile).active) return TrackingReport(now())
         return manager.sync(profile)
+    }
+
+    @Synchronized
+    fun startBindingSync(
+        profile: String,
+        service: TrackingService,
+        titleKey: String,
+        openBefore: Int
+    ): Long {
+        val id = ++bindingSyncSeq
+        _bindingSync.value = BindingSyncState(
+            id = id, profile = profile, service = service, titleKey = titleKey,
+            running = true, openBefore = openBefore
+        )
+        return id
+    }
+
+    @Synchronized
+    fun finishBindingSync(
+        id: Long,
+        profile: String,
+        service: TrackingService,
+        titleKey: String,
+        openBefore: Int,
+        openAfter: Int,
+        report: TrackingReport?,
+        error: String?
+    ) {
+        if (_bindingSync.value?.id != id) return
+        _bindingSync.value = BindingSyncState(
+            id = id, profile = profile, service = service, titleKey = titleKey,
+            running = false, openBefore = openBefore, openAfter = openAfter,
+            report = report, error = error
+        )
+    }
+
+    @Synchronized
+    fun clearBindingSync(id: Long) {
+        if (_bindingSync.value?.id == id) _bindingSync.value = null
     }
 
     suspend fun syncNow(profile: String): TrackingReport {

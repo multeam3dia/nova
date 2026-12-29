@@ -35,4 +35,44 @@ object TrackingDetailLogic {
         bindings: List<TrackingBinding>,
         showUnbound: Boolean
     ): Boolean = showUnbound || bound(service, titleKey, bindings)
+
+    data class BindingSyncNote(val text: String, val failed: Boolean)
+
+    /** Short note after a manual assignment: did the automatic sync clear the open row? */
+    fun bindingSyncNote(state: BindingSyncState): BindingSyncNote? {
+        if (state.running) return BindingSyncNote("Abgleich läuft …", failed = false)
+        val report = state.report
+        val serviceReport = report?.services?.firstOrNull {
+            it.service == state.service.name
+        }
+        val failure = state.error
+            ?: serviceReport?.takeIf { !it.ok }?.error
+            ?: (if (report == null) "Abgleich nicht verfügbar" else null)
+            ?: (if (serviceReport == null) "Dienst ist nicht im Abgleich" else null)
+        if (failure != null) {
+            val reason = failure.trim().ifBlank { "Dienst meldet einen Fehler" }
+            return BindingSyncNote("Abgleich fehlgeschlagen: $reason", failed = true)
+        }
+        val before = state.openBefore
+        val after = state.openAfter ?: before
+        return when {
+            before == 0 -> BindingSyncNote(
+                "Abgleich erledigt: Keine offene Meldung für diesen Titel.", failed = false
+            )
+            after == 0 -> BindingSyncNote(
+                "Abgleich erledigt: Die offene Meldung ist weg.", failed = false
+            )
+            after < before -> {
+                val done = before - after
+                val verb = if (done == 1) "ist" else "sind"
+                BindingSyncNote(
+                    "Abgleich erledigt: $done von $before offenen Meldungen $verb weg.",
+                    failed = false
+                )
+            }
+            else -> BindingSyncNote(
+                "Abgleich fertig: Die offene Meldung bleibt.", failed = false
+            )
+        }
+    }
 }

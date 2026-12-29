@@ -1022,6 +1022,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.136 (29.12.2026)
+
+- Tracking: Nach dem Zuordnen zeigt Nova kurz an, ob der automatische Abgleich die offene Meldung erledigt hat. Während des Abgleichs erscheint „Abgleich läuft …“; danach steht dort zum Beispiel „Abgleich erledigt: Die offene Meldung ist weg.“ oder „Abgleich fehlgeschlagen: …“ mit dem Grund (etwa HTTP-Code, nicht verbunden oder Zuordnung fehlt weiterhin).
+- Hinweis: Echte Konto- und Gerätetests stehen weiter aus.
+
 ## Stand 0.9.135 (29.12.2026)
 
 - Tracking: Filme in der „Filme“-Liste einer Serie oder eines Anime werden jetzt wie eigene Titel behandelt. Nova lädt ihre Metadaten über den Filmtitel und ordnet sie als Film zu (Anime-Filme mit MAL-Kennung weiter als Anime). Das gilt für Metadaten, Wiedergabe, Verlauf und alle Tracking-Dienste.

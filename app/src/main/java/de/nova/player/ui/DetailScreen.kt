@@ -179,6 +179,11 @@ fun DetailScreen(
     // Loading earlier seasons for "Bis hierher" can take a moment.
     var markBusy by remember(url) { mutableStateOf(false) }
     var markNote by remember(url) { mutableStateOf<String?>(null) }
+    var markGood by remember(url) { mutableStateOf(false) }
+    fun showNote(text: String, good: Boolean = false) {
+        markNote = text
+        markGood = good
+    }
     val progress by library.progress.collectAsState()
     val trackingWatchlist by library.watchlist.collectAsState()
     val progressLoaded by library.progressLoaded.collectAsState()
@@ -209,6 +214,7 @@ fun DetailScreen(
         if (settings.trackingEnabled) app.tracking.bindingFlow(profile)
         else flowOf(emptyList<TrackingBinding>())
     }.collectAsState(initial = emptyList())
+    val bindingSync by app.tracking.bindingSync.collectAsState()
     var trackingVersion by remember(profile, settings.trackingEnabled) { mutableStateOf(0) }
     // One live check per opened detail page. Season changes reuse its result.
     var trackingRefreshed by remember(activeUrl, profile, settings.trackingEnabled) {
@@ -234,7 +240,7 @@ fun DetailScreen(
         val action = pendingPermission
         pendingPermission = null
         if (granted) action?.invoke()
-        else markNote = "Speicherberechtigung fehlt."
+        else showNote("Speicherberechtigung fehlt.")
     }
     var pendingAfterNotification by remember { mutableStateOf<(() -> Unit)?>(null) }
     val notificationLauncher = rememberLauncherForActivityResult(
@@ -355,7 +361,15 @@ fun DetailScreen(
         if (markNote != null) {
             delay(5000)
             markNote = null
+            markGood = false
         }
+    }
+    LaunchedEffect(bindingSync, activeUrl, profile) {
+        val state = bindingSync ?: return@LaunchedEffect
+        if (state.profile != profile || state.titleKey != activeUrl) return@LaunchedEffect
+        val note = TrackingDetailLogic.bindingSyncNote(state) ?: return@LaunchedEffect
+        showNote(note.text, good = !note.failed)
+        if (!state.running) app.tracking.clearBindingSync(state.id)
     }
 
     // Start on the season of the episode to continue. Without a resume, the
@@ -649,8 +663,10 @@ fun DetailScreen(
                                                 d.seasons, seasonIndex ?: 0, cache
                                             ) { seasonUrl -> activeSource.episodes(seasonUrl) }
                                             if (earlier == null) {
-                                                markNote = "Frühere Staffeln konnten nicht " +
-                                                    "geladen werden. Bitte nochmal versuchen."
+                                                showNote(
+                                                    "Frühere Staffeln konnten nicht " +
+                                                        "geladen werden. Bitte nochmal versuchen."
+                                                )
                                             } else {
                                                 val upToCurrent =
                                                     LibraryLogic.episodesUpTo(list, target)
@@ -798,8 +814,11 @@ fun DetailScreen(
                             Text(
                                 text = if (markBusy) "Wird markiert …" else markNote.orEmpty(),
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = if (markBusy) MaterialTheme.colorScheme.onSurfaceVariant
-                                else MaterialTheme.colorScheme.error
+                                color = when {
+                                    markBusy -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    markGood -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.error
+                                }
                             )
                         }
                     }
@@ -887,7 +906,7 @@ fun DetailScreen(
                     } catch (c: CancellationException) {
                         throw c
                     } catch (_: Throwable) {
-                        markNote = "Abgleich fehlgeschlagen."
+                        showNote("Abgleich fehlgeschlagen.")
                     }
                 }
             }

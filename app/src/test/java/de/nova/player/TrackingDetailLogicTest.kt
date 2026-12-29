@@ -1,7 +1,10 @@
 package de.nova.player
 
 import de.nova.player.core.Kind
+import de.nova.player.tracking.BindingSyncState
 import de.nova.player.tracking.MediaScope
+import de.nova.player.tracking.ServiceReport
+import de.nova.player.tracking.TrackingReport
 import de.nova.player.tracking.TrackingBinding
 import de.nova.player.tracking.TrackingDetailLogic
 import de.nova.player.tracking.TrackingPlan
@@ -49,5 +52,40 @@ class TrackingDetailLogicTest {
         assertTrue(TrackingDetailLogic.bound(TrackingService.SIMKL, "/aot", listOf(binding)))
         assertFalse(TrackingDetailLogic.bound(TrackingService.MAL, "/aot", listOf(binding)))
         assertFalse(TrackingDetailLogic.bound(TrackingService.SIMKL, "/other", listOf(binding)))
+    }
+
+    @Test fun bindingSyncNoteExplainsClearedOpenMessage() {
+        val ok = TrackingReport(
+            1L, listOf(ServiceReport("SIMKL", 1L, ok = true, pushed = 1))
+        )
+        val running = BindingSyncState(
+            1L, "p", TrackingService.SIMKL, "/aot", true, openBefore = 1
+        )
+        assertEquals("Abgleich läuft …", TrackingDetailLogic.bindingSyncNote(running)?.text)
+        val cleared = running.copy(running = false, openAfter = 0, report = ok)
+        val done = TrackingDetailLogic.bindingSyncNote(cleared)!!
+        assertTrue(done.text.contains("Die offene Meldung ist weg"))
+        assertFalse(done.failed)
+        val none = cleared.copy(openBefore = 0)
+        assertTrue(TrackingDetailLogic.bindingSyncNote(none)!!.text.contains("Keine offene Meldung"))
+        val partial = cleared.copy(openBefore = 2, openAfter = 1)
+        assertTrue(TrackingDetailLogic.bindingSyncNote(partial)!!.text.contains("1 von 2"))
+        val remaining = cleared.copy(openBefore = 1, openAfter = 1)
+        assertTrue(TrackingDetailLogic.bindingSyncNote(remaining)!!.text.contains("Meldung bleibt"))
+    }
+
+    @Test fun bindingSyncNoteShowsFailureReason() {
+        val failedReport = TrackingReport(
+            1L, listOf(ServiceReport("SIMKL", 1L, ok = false, failed = 1, error = "Simkl: HTTP 500"))
+        )
+        val state = BindingSyncState(
+            2L, "p", TrackingService.SIMKL, "/aot", false,
+            openBefore = 1, openAfter = 1, report = failedReport
+        )
+        val failed = TrackingDetailLogic.bindingSyncNote(state)!!
+        assertTrue(failed.failed)
+        assertEquals("Abgleich fehlgeschlagen: Simkl: HTTP 500", failed.text)
+        val thrown = state.copy(report = null, error = "Simkl: HTTP 503")
+        assertEquals("Abgleich fehlgeschlagen: Simkl: HTTP 503", TrackingDetailLogic.bindingSyncNote(thrown)?.text)
     }
 }

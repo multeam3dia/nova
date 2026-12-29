@@ -257,7 +257,7 @@ class TrackingManagerTest {
         providers: List<Provider>,
         library: ProgressPort,
         lookup: Lookup = Lookup(),
-        onBindingSaved: (String) -> Unit = {}
+        onBindingSaved: (String, TrackingService, String) -> Unit = { _, _, _ -> }
     ): TrackingManager = TrackingManager(
         configForProfile = { config }, store = store, providers = providers.associateBy { it.service },
         auth = TrackingAuthManager(Tokens(), emptyMap(), now = { 0L }),
@@ -1184,7 +1184,11 @@ class TrackingManagerTest {
         val config = TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL)
         lateinit var m: TrackingManager
         var syncJob: Job? = null
-        m = manager(config, store, listOf(source), library, lookup, onBindingSaved = { profile ->
+        var savedService: TrackingService? = null
+        var savedKey: String? = null
+        m = manager(config, store, listOf(source), library, lookup, onBindingSaved = { profile, service, key ->
+            savedService = service
+            savedKey = key
             syncJob = launch { m.sync(profile) }
         })
         val intent = TrackingIntent.Watch(
@@ -1198,6 +1202,8 @@ class TrackingManagerTest {
             ids = TrackingIds(tmdb = 5), title = "Show"
         )
         assertTrue(m.bindManually("p", TrackingService.SIMKL, titleKey, Kind.SERIES, "Show", SourceId.ANIWORLD, remote))
+        assertEquals(TrackingService.SIMKL, savedService)
+        assertEquals(titleKey, savedKey)
         assertNotNull(syncJob)
         syncJob?.join()
         assertNotNull(source.pushed.filterIsInstance<PushCommand.Watched>().singleOrNull())

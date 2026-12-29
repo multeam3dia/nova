@@ -70,6 +70,7 @@ import de.nova.player.tracking.TokenRefresher
 import de.nova.player.tracking.TrackerProvider
 import de.nova.player.tracking.TrackingAuthManager
 import de.nova.player.tracking.TrackingCoordinator
+import de.nova.player.tracking.TrackingErrors
 import de.nova.player.tracking.TrackingKeys
 import de.nova.player.tracking.TrackingManager
 import de.nova.player.tracking.TrackingMediaLookup
@@ -95,6 +96,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -554,9 +556,42 @@ class NovaApp : Application(), ImageLoaderFactory {
             auth = TrackingAuthManager(trackingAuthStore, tokenRefreshers),
             resolver = TrackingResolver(trackingLookup),
             libraryPort = LibraryTrackingPort(::libraryFor),
-            onBindingSaved = { boundProfile ->
+            onBindingSaved = { boundProfile, boundService, boundTitleKey ->
                 scope.launch {
-                    quietly { tracking.sync(boundProfile) }
+                    suspend fun openRows(): Int = try {
+                        trackingStore.needsBinding(boundProfile).first().count {
+                            it.service == boundService && it.intent.titleKey == boundTitleKey
+                        }
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (_: Throwable) {
+                        0
+                    }
+                    val openBefore = openRows()
+                    val syncId = tracking.startBindingSync(
+                        boundProfile, boundService, boundTitleKey, openBefore
+                    )
+                    try {
+                        val report = tracking.sync(boundProfile)
+                        tracking.finishBindingSync(
+                            syncId, boundProfile, boundService, boundTitleKey,
+                            openBefore, openRows(), report, null
+                        )
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        tracking.finishBindingSync(
+                            syncId, boundProfile, boundService, boundTitleKey,
+                            openBefore, openBefore, null,
+                            TrackingErrors.publicMessage(boundService, t)
+                        )
+                    }
+                    // The detail page consumes the result at once. Drop an old
+                    // result when the screen is already closed.
+                    scope.launch {
+                        delay(10_000)
+                        tracking.clearBindingSync(syncId)
+                    }
                 }
             }
         )
