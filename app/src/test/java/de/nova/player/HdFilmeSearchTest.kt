@@ -120,6 +120,20 @@ class HdFilmeSearchTest {
         assertEquals(listOf(original, remake), SearchLogic.merge(listOf(listOf(original), listOf(remake))))
     }
 
+    @Test fun extraMovieSourceOffOnlyUsesFirstMovieSource() = runBlocking {
+        Net.transport = { url ->
+            when {
+                url.startsWith("https://filmo.to/search") -> filmoHtml("Heat")
+                url.contains("hdfilme") || url.contains("hd-filme") ->
+                    throw AssertionError("Extra film source must not be asked when off: $url")
+                else -> down(url)
+            }
+        }
+        val hits = SearchLogic.one(Kind.MOVIE, "Heat", extraMovieSource = false)
+        assertEquals(listOf("https://filmo.to/movies/heat"), hits.cards.map { it.url })
+        assertEquals(listOf(SourceId.FILMO), hits.cards.map { it.source })
+    }
+
     @Test fun seriesSearchDoesNotAskHdFilme() = runBlocking {
         Net.transport = { url ->
             when {

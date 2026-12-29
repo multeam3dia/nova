@@ -19,7 +19,11 @@ import kotlinx.coroutines.coroutineScope
 /** Search across all three catalogs at once. */
 object SearchLogic {
 
-    private data class CachedResult(val query: String, val hits: SearchHits)
+    private data class CachedResult(
+        val query: String,
+        val hits: SearchHits,
+        val extraMovieSource: Boolean = true
+    )
 
     // Last result per scope (0 = all catalogs, 1 and up = the categories).
     // Kept until the app process ends, so the same search is shown at once.
@@ -30,11 +34,15 @@ object SearchLogic {
     private val SPACES = Regex("""\s+""")
 
     /** Searches movies, series and anime together and joins the results in that order. */
-    suspend fun all(query: String, trace: (String) -> Unit = {}): SearchHits = coroutineScope {
+    suspend fun all(
+        query: String,
+        trace: (String) -> Unit = {},
+        extraMovieSource: Boolean = true
+    ): SearchHits = coroutineScope {
         val variants = queries(query)
         if (variants.isEmpty()) return@coroutineScope SearchHits()
         val jobs = Kind.entries.map { kind ->
-            async { searchKind(kind, variants, trace) }
+            async { searchKind(kind, variants, trace, extraMovieSource) }
         }
         val done = jobs.awaitAll()
         if (done.all { it.isFailure }) {
@@ -56,18 +64,23 @@ object SearchLogic {
     }
 
     /** Keeps the result of a search until another text is searched in this scope. */
-    fun remember(scope: Int, query: String, hits: SearchHits) {
+    fun remember(
+        scope: Int,
+        query: String,
+        hits: SearchHits,
+        extraMovieSource: Boolean = true
+    ) {
         val key = queryKey(query)
         if (key.isEmpty()) return
-        cache[scope] = CachedResult(key, hits)
+        cache[scope] = CachedResult(key, hits, extraMovieSource)
     }
 
-    /** The kept result for this scope and text, or null when another text was searched. */
-    fun cached(scope: Int, query: String): SearchHits? {
+    /** The kept result for this scope, text and setting, or null when it does not match. */
+    fun cached(scope: Int, query: String, extraMovieSource: Boolean = true): SearchHits? {
         val key = queryKey(query)
         if (key.isEmpty()) return null
         val hit = cache[scope] ?: return null
-        return if (hit.query == key) hit.hits else null
+        return if (hit.query == key && hit.extraMovieSource == extraMovieSource) hit.hits else null
     }
 
     /** Test seam: drops all kept search results. */
@@ -79,10 +92,15 @@ object SearchLogic {
         query.trim().replace(SPACES, " ").lowercase()
 
     /** Searches one catalog with every spelling variant and joins the hits. */
-    suspend fun one(kind: Kind, query: String, trace: (String) -> Unit = {}): SearchHits {
+    suspend fun one(
+        kind: Kind,
+        query: String,
+        trace: (String) -> Unit = {},
+        extraMovieSource: Boolean = true
+    ): SearchHits {
         val variants = queries(query)
         if (variants.isEmpty()) return SearchHits()
-        val found = searchKind(kind, variants, trace).getOrThrow()
+        val found = searchKind(kind, variants, trace, extraMovieSource).getOrThrow()
         val cards = if (kind != Kind.ANIME) {
             found.cards
         } else {
@@ -113,18 +131,21 @@ object SearchLogic {
     private suspend fun searchKind(
         kind: Kind,
         variants: List<String>,
-        trace: (String) -> Unit
+        trace: (String) -> Unit,
+        extraMovieSource: Boolean
     ): Result<SearchHits> =
         coroutineScope {
+            val useExtraMovie = kind == Kind.MOVIE && extraMovieSource
             // One TMDB people lookup per film search, shared by all spelling variants.
-            val moviePeople = if (kind == Kind.MOVIE) {
+            // Without the extra film source, no lookup runs.
+            val moviePeople = if (useExtraMovie) {
                 async { HdFilmePeople.search(variants.first()) }
             } else {
                 null
             }
             val jobs = variants.map { variant ->
                 async {
-                    if (moviePeople != null) {
+                    if (useExtraMovie && moviePeople != null) {
                         searchMovieVariant(variant, moviePeople, trace)
                     } else {
                         searchSource(kind, Sources.of(kind), variant, trace)
@@ -180,23 +201,23 @@ object SearchLogic {
         }
     }
 
-    /** Movies search Filmo and HD-Filme at the same time; Filmo results come first. */
+    /** Movies search the first and the extra film source at the same time; first results come first. */
     private suspend fun searchMovieVariant(
         variant: String,
-        hdPeople: Deferred<List<PersonHit>>,
+        extraPeople: Deferred<List<PersonHit>>,
         trace: (String) -> Unit
     ): Result<SearchHits> = coroutineScope {
         val primarySource = Sources.of(Kind.MOVIE)
-        val hdSource = Sources.byId(SourceId.HD_FILME)
+        val extraSource = Sources.byId(SourceId.HD_FILME)
         val primaryJob = async { searchSource(Kind.MOVIE, primarySource, variant, trace) }
         val hdJob = async {
-            val hd = hdSource as? HdFilmeSource
-            if (hd != null) {
-                searchSource(Kind.MOVIE, hd, variant, trace) {
-                    hd.searchWithPeople(variant) { hdPeople.await() }
+            val extra = extraSource as? HdFilmeSource
+            if (extra != null) {
+                searchSource(Kind.MOVIE, extra, variant, trace) {
+                    extra.searchWithPeople(variant) { extraPeople.await() }
                 }
             } else {
-                searchSource(Kind.MOVIE, hdSource, variant, trace)
+                searchSource(Kind.MOVIE, extraSource, variant, trace)
             }
         }
         val primary = primaryJob.await()
@@ -214,7 +235,7 @@ object SearchLogic {
         }
         if (hd.isFailure) {
             trace(
-                "Art=${Kind.MOVIE.name}, Quelle=${hdSource.id.name}: ausgefallen " +
+                "Art=${Kind.MOVIE.name}, Quelle=${extraSource.id.name}: ausgefallen " +
                     "(${failureName(hd.exceptionOrNull())}), andere Quelle liefert"
             )
         }

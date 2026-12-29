@@ -42,6 +42,7 @@ data class Settings(
     val autoplayNextSeason: Boolean = true,
     val hideWatched: Boolean = false,
     val directDownload: Boolean = false,
+    val extraMovieSource: Boolean = true,
     val subtitleSize: String = SubtitleOptions.DEFAULT,
     val subtitleBackground: Boolean = true,
     val subtitleOutline: Boolean = true,
@@ -158,6 +159,7 @@ class SettingsStore(private val context: Context) {
     private val keyAutoplaySeason = booleanPreferencesKey("autoplay_next_season")
     private val keyHideWatched = booleanPreferencesKey("hide_watched")
     private val keyDirectDownload = booleanPreferencesKey("direct_download")
+    private val keyExtraMovieSource = booleanPreferencesKey("extra_movie_source")
     private val keySubtitleSize = stringPreferencesKey("subtitle_size")
     private val keySubtitleBackground = booleanPreferencesKey("subtitle_background")
     private val keySubtitleOutline = booleanPreferencesKey("subtitle_outline")
@@ -249,6 +251,7 @@ class SettingsStore(private val context: Context) {
             autoplayNextSeason = prefs[keyAutoplaySeason] ?: true,
             hideWatched = prefs[keyHideWatched] ?: false,
             directDownload = prefs[keyDirectDownload] ?: false,
+            extraMovieSource = prefs[keyExtraMovieSource] ?: true,
             subtitleSize = prefs[keySubtitleSize]
                 ?.takeIf { it in SubtitleOptions.sizes } ?: SubtitleOptions.DEFAULT,
             subtitleBackground = prefs[keySubtitleBackground] ?: true,
@@ -354,6 +357,10 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[keyDirectDownload] = value }
     }
 
+    suspend fun setExtraMovieSource(value: Boolean) {
+        context.dataStore.edit { it[keyExtraMovieSource] = value }
+    }
+
     suspend fun setSubtitleSize(value: String) {
         context.dataStore.edit { it[keySubtitleSize] = value }
     }
@@ -410,6 +417,10 @@ class SettingsStore(private val context: Context) {
             }
             backup.directDownload?.let {
                 prefs[keyDirectDownload] = it
+                applied++
+            }
+            backup.extraMovieSource?.let {
+                prefs[keyExtraMovieSource] = it
                 applied++
             }
             backup.subtitleSize?.takeIf { it in SubtitleOptions.sizes }?.let {

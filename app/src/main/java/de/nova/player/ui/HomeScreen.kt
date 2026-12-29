@@ -151,6 +151,8 @@ internal fun HomeScreen(
     var searchedKey by remember { mutableStateOf<Int?>(null) }
     // The trimmed text the shown results were searched with.
     var searchedText by remember { mutableStateOf<String?>(null) }
+    // The extra film source setting the shown results were searched with.
+    var searchedExtraMovieSource by remember { mutableStateOf<Boolean?>(null) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
     // Every new search gets a number. A late answer of an older search is dropped.
     var searchSeq by remember { mutableStateOf(0) }
@@ -172,6 +174,7 @@ internal fun HomeScreen(
         results = Load.Idle
         searchedKey = null
         searchedText = null
+        searchedExtraMovieSource = null
     }
 
     // A new main category starts with an empty search field. Within a
@@ -232,8 +235,10 @@ internal fun HomeScreen(
         val historyScope = scopeIndex
         val area = if (all) "ALLE" else chosen.name
         val variants = SearchLogic.queries(clean)
+        val extraMovieSource = prefs.extraMovieSource
         searchedKey = scopeIndex
         searchedText = clean
+        searchedExtraMovieSource = extraMovieSource
         // A new search cancels the old one, so a late answer cannot replace the
         // results of the new request.
         val seq = ++searchSeq
@@ -252,7 +257,7 @@ internal fun HomeScreen(
         searchJob = null
         searchStartedAt = 0L
         // The same text in the same scope shows the kept result at once.
-        val cached = SearchLogic.cached(historyScope, clean)
+        val cached = SearchLogic.cached(historyScope, clean, extraMovieSource)
         if (cached != null) {
             results = Load.Ok(cached)
             keyboard?.hide()
@@ -282,9 +287,9 @@ internal fun HomeScreen(
             }
             try {
                 val found = if (all) {
-                    SearchLogic.all(clean, trace)
+                    SearchLogic.all(clean, trace, extraMovieSource)
                 } else {
-                    SearchLogic.one(chosen, clean, trace)
+                    SearchLogic.one(chosen, clean, trace, extraMovieSource)
                 }
                 if (seq != searchSeq) {
                     Diagnose.log(
@@ -309,7 +314,7 @@ internal fun HomeScreen(
                         "Dauer=${System.currentTimeMillis() - started} ms, " +
                         "Liste=[${TitleDiagnose.cardList(ranked.cards)}]"
                 )
-                SearchLogic.remember(historyScope, clean, ranked)
+                SearchLogic.remember(historyScope, clean, ranked, extraMovieSource)
                 results = Load.Ok(ranked)
                 settings.addSearch(historyScope, clean)
             } catch (c: CancellationException) {
@@ -338,12 +343,17 @@ internal fun HomeScreen(
     // A new search scope ("Alle Kategorien") needs a new search, otherwise the
     // old results stay. Coming back from the details screen also starts the
     // search again; the memory cache answers at once for a known text.
-    LaunchedEffect(scopeIndex, section) {
+    LaunchedEffect(scopeIndex, section, prefsLoaded, prefs.extraMovieSource) {
+        if (!prefsLoaded) return@LaunchedEffect
         if (section != SEARCH) return@LaunchedEffect
         if (query.isBlank()) {
             if (results !is Load.Idle || searchedKey != null || searchedText != null) {
                 dropResults()
             }
+        } else if (searchedText != null && searchedExtraMovieSource != prefs.extraMovieSource) {
+            // The setting changed: old results may contain the extra source. Search again.
+            dropResults()
+            runSearch(query, "Filmquelle geändert")
         } else if (SearchSessionLogic.needsSearch(searchedKey, searchedText, scopeIndex, query)) {
             val reason = if (results is Load.Idle) "Wiederherstellung nach Rückkehr" else "Bereichswechsel"
             runSearch(query, reason)

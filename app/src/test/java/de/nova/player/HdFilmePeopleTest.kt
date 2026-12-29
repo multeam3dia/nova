@@ -188,6 +188,31 @@ class HdFilmePeopleTest {
         assertEquals(1158, person.tmdbId)
     }
 
+    @Test fun extraMovieSourceOffSkipsExtraPeopleLookup() = runBlocking {
+        val tmdbCalls = java.util.concurrent.atomic.AtomicInteger()
+        Net.apiTransport = { _, _, _ ->
+            tmdbCalls.incrementAndGet()
+            """{"results":[]}"""
+        }
+        val pageCalls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        Net.transport = { url ->
+            pageCalls.add(url)
+            when {
+                url.startsWith("https://filmo.to/search") ->
+                    """<html><body><h1>Filmo Suche</h1><a class="search-link-results__link" href="/people/al-pacino">Al Pacino</a></body></html>"""
+                url.contains("hdfilme") || url.contains("hd-filme") ->
+                    throw AssertionError("Extra film source must not be asked when off: $url")
+                else -> throw IllegalArgumentException("No fixture for $url")
+            }
+        }
+        installPeople()
+        val hits = SearchLogic.one(Kind.MOVIE, "Al Pacino", extraMovieSource = false)
+        assertEquals(0, tmdbCalls.get())
+        assertEquals(listOf("https://filmo.to/people/al-pacino"), hits.people.map { it.url })
+        assertEquals(listOf(SourceId.FILMO), hits.people.map { it.source })
+        assertTrue(pageCalls.none { it.contains("hdfilme") || it.contains("hd-filme") })
+    }
+
     @Test fun fourVariantsStillAskTmdbPeopleOnce() = runBlocking {
         val tmdbCalls = java.util.concurrent.atomic.AtomicInteger()
         Net.apiTransport = { _, _, _ ->
@@ -346,6 +371,20 @@ class HdFilmePeopleTest {
             cards.map { it.source }
         )
         assertEquals(listOf(null, null, 398978), cards.map { it.tmdbId })
+    }
+
+    @Test fun personWorksOffSkipsExtraSourceAndKeepsFirst() = runBlocking {
+        Net.transport = { url ->
+            when {
+                url.startsWith("https://filmo.to/") -> worksPage(url)
+                url.contains("hdfilme") || url.contains("hd-filme") ->
+                    throw AssertionError("Extra film source must not be asked when off: $url")
+                else -> throw IllegalArgumentException("No fixture for $url")
+            }
+        }
+        val cards = PersonWorks.load(alPacino, extraMovieSource = false)
+        assertEquals(listOf("Heat", "Ocean's Thirteen"), cards.map { it.title })
+        assertTrue(cards.all { it.source == SourceId.FILMO })
     }
 
     @Test fun personWorksKeepsOtherSourceWhenOneFails() = runBlocking {

@@ -447,6 +447,7 @@ private fun AppNavHost(
                 kindName = args?.getString("kind").orEmpty(),
                 sourceName = args?.getString("source").orEmpty(),
                 extraLinksRaw = args?.getString("more").orEmpty(),
+                settingsStore = app.settings,
                 onOpen = { card ->
                     nav.navigate(detailRoute(card.url, card.kind.name, card.poster, card.source.name))
                 },

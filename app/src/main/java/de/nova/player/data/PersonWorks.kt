@@ -22,8 +22,14 @@ internal object PersonWorks {
         return out.distinctBy { it.source.name + "|" + it.url.trim() }
     }
 
-    suspend fun load(person: PersonHit, trace: (String) -> Unit = {}): List<Card> = coroutineScope {
-        val links = links(person)
+    suspend fun load(
+        person: PersonHit,
+        extraMovieSource: Boolean = true,
+        trace: (String) -> Unit = {}
+    ): List<Card> = coroutineScope {
+        val links = links(person).filter {
+            extraMovieSource || it.source != SourceId.HD_FILME
+        }
         if (links.isEmpty()) return@coroutineScope emptyList()
         val jobs = links.map { link ->
             async {

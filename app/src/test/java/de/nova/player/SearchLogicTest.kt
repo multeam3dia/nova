@@ -274,6 +274,15 @@ class SearchLogicTest {
     }
 
     @Test
+    fun searchCacheSeparatesExtraMovieSourceSetting() {
+        val naruto = SearchHits(cards = listOf(card("Naruto", "a1", Kind.ANIME)))
+        SearchLogic.remember(2, "Naruto", naruto, extraMovieSource = false)
+        assertEquals(naruto, SearchLogic.cached(2, "Naruto", extraMovieSource = false))
+        assertNull(SearchLogic.cached(2, "Naruto", extraMovieSource = true))
+        assertNull(SearchLogic.cached(2, "Naruto"))
+    }
+
+    @Test
     fun oneSearchCombinesBothSpellingsFromTheSource() = runBlocking {
         Net.transport = { url ->
             when {

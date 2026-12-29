@@ -139,6 +139,7 @@ class BackupLogicTest {
             nightAudio = true,
             playerResize = "ZOOM",
             newEpisodesHours = 6,
+            extraMovieSource = false,
             skipServicesEnabled = true,
             externalMetadataEnabled = true,
             dnsProvider = "cloudflare",

@@ -107,8 +107,8 @@ fun SettingsScreen(
                     SettingsCategory.PLAYBACK ->
                         "Tonspur, Anbieter, Autoplay, Nachtmodus und Untertitel."
                     SettingsCategory.GENERAL ->
-                        "Neue Folgen, Darstellung, Startseite, Schnellinfo, Downloads, " +
-                            "Profile, Skip und Metadaten."
+                        "Filmquelle, Neue Folgen, Darstellung, Startseite, Schnellinfo, " +
+                            "Downloads, Profile, Skip und Metadaten."
                     SettingsCategory.TRACKING -> "Simkl, MDBList und MAL verbinden und abgleichen."
                     SettingsCategory.DATA -> "Sicherung, Übertragung im WLAN und Updates."
                     else -> "Speicher, Fehlerprotokoll und Angaben zur App."
@@ -372,6 +372,47 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
         ) {
             Text("+", maxLines = 1, softWrap = false)
         }
+    }
+
+    SettingsDivider()
+
+    SectionTitle("Filmquelle")
+    Text(
+        text = "Die zusätzliche Filmquelle wird für die Filmsuche und die Personensuche genutzt. " +
+            "Sie bringt mehr Filme und Personen. Ausgeschaltet nutzt Nova nur die erste " +
+            "Filmquelle. Das kann die Suche beschleunigen und spart Daten, besonders auf " +
+            "schwachen Geräten oder langsamen Verbindungen. Standard: An.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Zusätzliche Filmquelle",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = settings.extraMovieSource,
+            onCheckedChange = { scope.launch { store.setExtraMovieSource(it) } },
+            modifier = Modifier
+                .focusRing(CircleShape)
+                .buttonHint(
+                    "Zusätzliche Filmquelle",
+                    if (settings.extraMovieSource) {
+                        "Schaltet die zusätzliche Filmquelle aus. Nova durchsucht dann nur die " +
+                            "erste Filmquelle. Das kann die Suche beschleunigen."
+                    } else {
+                        "Schaltet die zusätzliche Filmquelle ein. Nova durchsucht dann Filme " +
+                            "aus zwei Filmquellen. Das bringt mehr Treffer und Personen."
+                    }
+                )
+        )
     }
 
     SettingsDivider()
@@ -1036,8 +1077,8 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
     Text(
         text = "Aus (Standard): keine Abfragen bei TMDB, MDBList oder IMDb. " +
             "Es gelten nur die Angaben der Quelle. Beim Öffnen eines zweifelhaften " +
-            "Serienstream-Anime-Titels prüft Nova einmalig Kitsu und springt bei einer " +
-            "Dublette zur AniWorld-Seite. An: Beim Abspielen werden Kennungen und " +
+            "Anime-Titels prüft Nova einmalig Kitsu und springt bei einer Dublette " +
+            "zur passenden Seite. An: Beim Abspielen werden Kennungen und " +
             "Metadaten extern abgefragt. Sind Skip-Dienste an, läuft diese Abfrage " +
             "automatisch als Abhängigkeit mit.",
         style = MaterialTheme.typography.bodySmall,

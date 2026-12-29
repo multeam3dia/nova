@@ -146,7 +146,7 @@ Hikari, Anikku, Animiru und stremio-core. Nach Wert sortiert.
     Warteschlange, Pause, Fortsetzen und HLS. Großer Aufwand, viel Speicher und Rechte.
     Auswahl der Folgen siehe Idee 71.
 
-22. **Chromecast**
+22. **Chromecast und Fcast**
     Sozo (`cast_controller.dart`) sendet über einen kleinen Proxy auf dem Handy, weil
     der Fernseher die nötigen Kopfzeilen nicht senden kann. Aufwand hoch.
     VLC for Android als Vorbild: `RendererDelegate.kt` sucht Geräte über libvlc
@@ -161,6 +161,45 @@ Hikari, Anikku, Animiru und stremio-core. Nach Wert sortiert.
     Twitch ansprechen (probiert am 27.12.2026). Für Nova: Google Cast/Media3 plus
     lokaler Proxy mit den nötigen Kopfzeilen und optionaler Umwandlung. Ohne Proxy
     gehen Quellen mit Referer nicht. Noch nicht umgesetzt.
+
+    **Recherche am 29.12.2026 (Cloudstream, Quellcode master):**
+    - Cloudstream nutzt das Google-Cast-SDK (`CastOptionsProvider.kt`) mit dem
+      Standard-Empfänger (`DEFAULT_MEDIA_RECEIVER_APPLICATION_ID`). Der Cast-Knopf
+      sitzt auf der Detailseite (`mediaRouteButton` in `ResultFragmentPhone.kt`),
+      nicht im Player; der Knopf im Player-Layout ist auskommentiert („Removed as
+      it has no use anymore“).
+    - `CastHelper.getMediaInfo` sendet an den Fernseher nur `link.url`, Art
+      (HLS/DASH/MP4), Titel, Poster und Untertitelspuren. Kopfzeilen wie Referer
+      und User-Agent gehen nicht mit. Bei aktiver Cast-Sitzung schickt ein Tipp
+      auf eine Folge die Links an den Fernseher; `ControllerActivity` steuert
+      Wiedergabe, ±30 s, nächste Folge und Quellenwechsel mit mehreren Links.
+    - Anbieter können Casten über `hasChromecastSupport = false` abschalten
+      (Standard in `MainAPI` ist `true`), weil Links mit Referer nicht auf dem
+      Chromecast laufen. Für Quellen mit Kopfzeilen ist der Standard-Empfänger
+      unbrauchbar.
+    - DRM: offener Wunsch #3278. `CastHelper` sendet bei DRM-Links weder
+      Lizenz-URL noch Lizenz-Kopfzeilen; der Standard-Empfänger kann beides
+      nicht. Vorschlag dort: Empfänger `A12D4273` (Default Media Receiver with
+      DRM) und `exoPlayerConfig` in `customData`.
+    - Fcast: Cloudstream hat `FcastAction` (unter `actions/temp/fcast`) und
+      `FcastManager`. Geräte werden per mDNS (`_fcast._tcp`, Port 46899) gefunden;
+      die Aktion erscheint nur, wenn ein Fcast-Empfänger gefunden wird.
+      `FcastSession` sendet `PlayMessage` mit URL, MIME-Typ, Startposition und
+      Kopfzeilen (`referer`, `user-agent`, `link.headers`). Damit klappen auch
+      Quellen mit Kopfzeilen.
+    - Fcast ist ein offenes Protokoll von FUTO (fcast.org). Empfänger gibt es für
+      Android (nativ), Linux, Windows, macOS, webOS und Tizen; der Empfänger muss
+      auf dem Fernseher installiert sein. Eingebaute Chromecast-Geräte erscheinen
+      nicht als Fcast-Ziel. Cloudstream kann auch selbst als Fcast-Empfänger
+      auftreten.
+    - **Entscheidung 29.12.2026:** Vorerst nicht in Nova einbauen. Reines
+      Chromecast scheitert bei Novas Quellen zu oft an Kopfzeilen. Sinnvoll nur
+      mit lokalem Proxy auf dem Handy (wie Sozo/VLC) plus Google-Cast-SDK;
+      Aufwand mehrere Tage und Tests mit echtem Fernseher nötig. Fcast ist als
+      Sender einfacher und kann Kopfzeilen direkt, braucht aber die
+      Empfänger-App auf dem Fernseher. Falls später gewünscht: zuerst Chromecast
+      mit lokalem Proxy als Hauptlösung, Fcast optional für Android-TV mit
+      Empfänger-App.
 
 23. **Upscaling per Shader (Anime4K)**
     Sozo (`shader_presets.dart`) nutzt Schärfe-, Entrausch- und Entblur-Stufen. Das
@@ -982,6 +1021,10 @@ Umschalten des Layouts an.
 ## Stand 0.9.40 (19.12.2026)
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
+
+## Stand 0.9.129 (29.12.2026)
+
+- Einstellungen: Die zusätzliche Filmquelle lässt sich jetzt unter „Filmquelle“ abschalten. Mit „Aus“ durchsucht Nova Filme und Personen nur über die erste Filmquelle und lässt die zusätzliche Quelle ganz weg. Das kann die Suche beschleunigen und spart Daten. Standard ist „An“. Die Wahl wird mit der Sicherung übertragen.
 
 ## Stand 0.9.128 (29.12.2026)
 

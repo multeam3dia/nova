@@ -26,6 +26,13 @@ nötig wird: Der Kitsu-Vergleich eines zweifelhaften Serienstream-Anime-Titels l
 erst beim Öffnen der Detailseite, nie vorab in der Suche, und höchstens einmal pro
 Titel im App-Lauf.
 
+## Quellen nicht offen benennen
+
+Film-, Serien- und Anime-Quellen werden in der App und in Commits nicht offen benannt.
+- In der App erscheinen keine Namen, Domains oder Hosts der Quellen in Texten, Hinweisen, Fehlermeldungen oder Einstellungen.
+- In Commits, Tags und Release-Texten werden sie nicht genannt. Allgemein schreiben, z. B. „Filmquelle“ oder „weitere Quelle“.
+- Interne Klassennamen, URLs und Hosts im Code bleiben unverändert.
+
 ## Android skills
 
 The Android skills live in `.agents/skills/`, and each skill folder has a `SKILL.md`.
