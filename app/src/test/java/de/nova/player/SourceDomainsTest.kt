@@ -18,6 +18,7 @@ import org.junit.Before
 import org.junit.Test
 import java.net.InetAddress
 import java.net.UnknownHostException
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 
 class SourceDomainsTest {
@@ -201,7 +202,8 @@ class SourceDomainsTest {
 
     @Test
     fun requestFailureSwitchesToAlternativeAndRewritesLinks() = runBlocking {
-        val seen = ArrayList<String>()
+        // Parallel domain probes call the transport at the same time.
+        val seen = Collections.synchronizedList(ArrayList<String>())
         Net.transport = { url ->
             seen += url
             when (url) {
