@@ -42,6 +42,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import de.nova.player.BuildConfig
 import de.nova.player.NovaApp
+import de.nova.player.core.Kind
+import de.nova.player.core.SourceId
 import de.nova.player.data.BackupLogic
 import de.nova.player.data.ButtonHelpArea
 import de.nova.player.data.CheckMode
@@ -100,7 +102,8 @@ private enum class SettingsCategory(val label: String, val hint: String) {
 fun SettingsScreen(
     store: SettingsStore,
     library: LibraryStore,
-    metadata: MetadataStore
+    metadata: MetadataStore,
+    onOpenTitle: (String, Kind, SourceId) -> Unit
 ) {
     val settings by store.flow.collectAsState(initial = Settings())
     val app = LocalContext.current.applicationContext as NovaApp
@@ -137,7 +140,8 @@ fun SettingsScreen(
             when (chosen) {
                 SettingsCategory.PLAYBACK -> PlaybackSettings(store, settings)
                 SettingsCategory.APPEARANCE -> AppearanceSettings(store, settings)
-                SettingsCategory.SERVICES -> ServicesSettings(app, store, settings, library)
+                SettingsCategory.SERVICES ->
+                    ServicesSettings(app, store, settings, library, onOpenTitle)
                 SettingsCategory.DATA -> DataSettings(store, settings, library)
                 SettingsCategory.INFO -> InfoSettings(metadata)
             }
@@ -326,7 +330,8 @@ private fun ServicesSettings(
     app: NovaApp,
     store: SettingsStore,
     settings: Settings,
-    library: LibraryStore
+    library: LibraryStore,
+    onOpenTitle: (String, Kind, SourceId) -> Unit
 ) {
     val scope = rememberCoroutineScope()
 
@@ -465,7 +470,7 @@ private fun ServicesSettings(
 
     SettingsDivider()
 
-    TrackingSettings(app, store, library, settings)
+    TrackingSettings(app, store, library, settings, onOpenTitle)
 }
 
 @OptIn(ExperimentalLayoutApi::class)

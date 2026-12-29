@@ -90,13 +90,14 @@ class TrackingSettingsLogicTest {
     }
 
     @Test fun missingBindingLinesNameTitlesAndEpisodes() {
-        val lines = TrackingSettingsLogic.missingBindingLines(listOf(
+        val rows = listOf(
             pendingRow(1L, "Serie B", Kind.SERIES, 1, 2, "b"),
             pendingRow(2L, "Film A", Kind.MOVIE, 0, 0, "a"),
             pendingRow(3L, "Serie A", Kind.SERIES, 2, 1, "c"),
             pendingRow(4L, "Serie A", Kind.SERIES, 2, 3, "c"),
             pendingRow(5L, "Serie C", Kind.SERIES, 1, 1, "d", TrackingService.MDBLIST)
-        ))
+        )
+        val titles = TrackingSettingsLogic.missingBindingTitles(rows)
         assertEquals(
             listOf(
                 "MDBList: „Serie C“ (Staffel 1, Folge 1) – Titel öffnen, „Zuordnen“ wählen, dann abgleichen.",
@@ -105,8 +106,15 @@ class TrackingSettingsLogicTest {
                     "Titel öffnen, „Zuordnen“ wählen, dann abgleichen.",
                 "Simkl: „Serie B“ (Staffel 1, Folge 2) – Titel öffnen, „Zuordnen“ wählen, dann abgleichen."
             ),
-            lines
+            titles.map { it.line }
         )
+        assertEquals("d", titles[0].titleKey)
+        assertEquals("a", titles[1].titleKey)
+        assertEquals(Kind.MOVIE, titles[1].kind)
+        assertEquals(SourceId.ANIWORLD, titles[1].source)
+        assertEquals("c", titles[2].titleKey)
+        assertEquals(listOf("Staffel 2, Folge 1", "Staffel 2, Folge 3"), titles[2].episodes)
+        assertEquals(titles.map { it.line }, TrackingSettingsLogic.missingBindingLines(rows))
     }
 
     private fun pendingRow(

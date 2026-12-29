@@ -1,6 +1,17 @@
 package de.nova.player.tracking
 
 import de.nova.player.core.Kind
+import de.nova.player.core.SourceId
+
+data class MissingBindingTitle(
+    val service: TrackingService,
+    val titleKey: String,
+    val title: String,
+    val kind: Kind,
+    val source: SourceId,
+    val episodes: List<String>,
+    val line: String
+)
 
 object TrackingSettingsLogic {
     fun accountStatus(
@@ -48,33 +59,52 @@ object TrackingSettingsLogic {
                 }
             }
 
-    /** One line per title and service that still needs a manual binding. */
-    fun missingBindingLines(rows: List<TrackingOutboxRow>): List<String> =
+    /** One entry per title and service that still needs a manual binding. */
+    fun missingBindingTitles(rows: List<TrackingOutboxRow>): List<MissingBindingTitle> =
         rows.filter {
             it.state == OutboxState.NEEDS_BINDING || it.lastError == "Zuordnung fehlt"
         }
             .groupBy { it.service to it.intent.titleKey }
             .values
-            .sortedWith(
-                compareBy(
-                    { serviceLabel(it.first().service) },
-                    { it.first().intent.title }
-                )
-            )
             .map { sameTitle ->
                 val first = sameTitle.first()
                 val title = first.intent.title.trim().ifBlank { "Ohne Titel" }
                 val episodes = sameTitle
                     .mapNotNull { episodeLabel(it.intent) }
                     .distinct()
-                val suffix = if (episodes.isNotEmpty()) {
-                    " (${episodes.joinToString(", ")})"
-                } else {
-                    ""
-                }
-                "${serviceLabel(first.service)}: „$title“$suffix – " +
-                    "Titel öffnen, „Zuordnen“ wählen, dann abgleichen."
+                MissingBindingTitle(
+                    service = first.service,
+                    titleKey = first.intent.titleKey,
+                    title = title,
+                    kind = first.intent.kind,
+                    source = first.intent.source,
+                    episodes = episodes,
+                    line = missingBindingLine(first.service, title, episodes)
+                )
             }
+            .sortedWith(
+                compareBy(
+                    { serviceLabel(it.service) },
+                    { it.title }
+                )
+            )
+
+    fun missingBindingLines(rows: List<TrackingOutboxRow>): List<String> =
+        missingBindingTitles(rows).map { it.line }
+
+    private fun missingBindingLine(
+        service: TrackingService,
+        title: String,
+        episodes: List<String>
+    ): String {
+        val suffix = if (episodes.isNotEmpty()) {
+            " (${episodes.joinToString(", ")})"
+        } else {
+            ""
+        }
+        return "${serviceLabel(service)}: „$title“$suffix – " +
+            "Titel öffnen, „Zuordnen“ wählen, dann abgleichen."
+    }
 
     private fun episodeLabel(intent: TrackingIntent): String? = when {
         intent.kind == Kind.MOVIE -> "Film"

@@ -18,6 +18,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -31,8 +32,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import de.nova.player.NovaApp
+import de.nova.player.core.Kind
+import de.nova.player.core.SourceId
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.Settings
 import de.nova.player.data.SettingsStore
@@ -54,7 +58,8 @@ fun TrackingSettings(
     app: NovaApp,
     store: SettingsStore,
     library: LibraryStore,
-    settings: Settings
+    settings: Settings,
+    onOpenTitle: (String, Kind, SourceId) -> Unit
 ) {
     val scope = rememberCoroutineScope()
 
@@ -76,14 +81,15 @@ fun TrackingSettings(
         )
         return
     }
-    TrackingSettingsOn(app, store, settings)
+    TrackingSettingsOn(app, store, settings, onOpenTitle)
 }
 
 @Composable
 private fun TrackingSettingsOn(
     app: NovaApp,
     store: SettingsStore,
-    settings: Settings
+    settings: Settings,
+    onOpenTitle: (String, Kind, SourceId) -> Unit
 ) {
     val profile = settings.profile
     val scope = rememberCoroutineScope()
@@ -293,7 +299,12 @@ private fun TrackingSettingsOn(
     if (missingBindings.isNotEmpty()) {
         val countLabel = if (missingBindings.size == 1) "1 Meldung" else "${missingBindings.size} Meldungen"
         TrackingHint("Fehlende Zuordnung ($countLabel):")
-        TrackingSettingsLogic.missingBindingLines(missingBindings).forEach { TrackingHint(it) }
+        TrackingSettingsLogic.missingBindingTitles(missingBindings).forEach { item ->
+            MissingBindingRow(
+                text = item.line,
+                onClick = { onOpenTitle(item.titleKey, item.kind, item.source) }
+            )
+        }
     }
     conflicts.forEach { conflict ->
         ConflictRow(conflict) { chooseLocal ->
@@ -830,6 +841,29 @@ private fun TrackingHint(text: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
     )
+}
+
+@Composable
+private fun MissingBindingRow(text: String, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp)
+            .focusRing(RoundedCornerShape(8.dp))
+            .buttonHint(
+                "Titel öffnen",
+                "Öffnet die Detailseite dieses Titels. Dort lässt sich die Zuordnung setzen."
+            )
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+            textAlign = TextAlign.Start,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
 }
 
 @Composable

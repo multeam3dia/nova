@@ -1022,6 +1022,10 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.133 (29.12.2026)
+
+- Tracking-Status: Titel mit fehlender Zuordnung lassen sich jetzt direkt antippen. Die App öffnet die passende Detailseite, wo sich „Zuordnen“ wählen lässt. Die Zeilen zeigen weiter Dienst, Titel und Folge; die Info zu nicht zugeordneten Einträgen bleibt.
+
 ## Stand 0.9.132 (29.12.2026)
 
 - Tracking-Status: Fehlende Zuordnungen zeigen jetzt die betroffenen Titel mit Dienst und Folge. Dazu steht dabei, wie man sie zuordnet: Titel öffnen, „Zuordnen“ wählen und danach abgleichen.

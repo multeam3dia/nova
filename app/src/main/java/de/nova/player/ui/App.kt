@@ -387,7 +387,10 @@ private fun AppNavHost(
             SettingsScreen(
                 store = app.settings,
                 library = library,
-                metadata = app.metadata
+                metadata = app.metadata,
+                onOpenTitle = { url, kind, source ->
+                    nav.navigate(detailRoute(url, kind.name, source = source.name))
+                }
             )
         }
         composable(
