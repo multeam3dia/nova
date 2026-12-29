@@ -7,12 +7,14 @@ import de.nova.player.core.PersonLink
 import de.nova.player.core.SourceId
 import de.nova.player.data.PersonWorks
 import de.nova.player.data.SearchLogic
+import de.nova.player.data.Settings
 import de.nova.player.metadata.TmdbClient
 import de.nova.player.source.DirectoryPerson
 import de.nova.player.source.HdFilmePeople
 import de.nova.player.source.HdFilmeSource
 import de.nova.player.source.SourceDomains
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -38,6 +40,23 @@ class HdFilmePeopleTest {
             .bufferedReader().use { it.readText() }
 
     private val noHits = """<html><head><title>HDfilme</title></head><body><p>Keine Treffer</p></body></html>"""
+
+    private fun filmoHtml(): String =
+        """<html><body><h1>Filmo Suche</h1></body></html>"""
+
+    private fun hdSearchHtml(slug: String, title: String): String =
+        """<html><head><title>HDfilme</title></head><body>""" +
+            """<a class="cv" href="/filme1/$slug" title="$title">""" +
+            """<div class="cv-art"><img src="https://img.test/$slug.jpg"/></div>""" +
+            """<div class="cv-t">$title</div><div class="cv-m">2024</div></a>""" +
+            "</body></html>"
+
+    private fun installPeople() {
+        HdFilmePeople.install(
+            flowOf(Settings(externalMetadataEnabled = true, tmdbToken = "settings-token")),
+            embeddedToken = "embedded-token"
+        )
+    }
 
     private fun alPacinoSearch(url: String): String = when {
         url.startsWith("https://filmo.to/search") ->
@@ -127,6 +146,125 @@ class HdFilmePeopleTest {
     @Test fun peopleCancellationIsRethrown() = runBlocking {
         HdFilmePeople.lookup = { throw CancellationException("stop") }
         val error = runCatching { HdFilmePeople.search("Al Pacino") }.exceptionOrNull()
+        assertTrue(error is CancellationException)
+    }
+
+    @Test fun movieVariantsAskTmdbPeopleOnce() = runBlocking {
+        val tmdbCalls = java.util.concurrent.atomic.AtomicInteger()
+        val tmdbUrls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        Net.apiTransport = { url, _, _ ->
+            tmdbCalls.incrementAndGet()
+            tmdbUrls.add(url)
+            """{"results":[{"id":1158,"name":"Dick und Doof","known_for_department":"Acting"}]}"""
+        }
+        val pageCalls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        Net.transport = { url ->
+            pageCalls.add(url)
+            when {
+                url.startsWith("https://filmo.to/search") -> filmoHtml()
+                url.startsWith("https://hdfilme.to/suche") -> noHits
+                else -> throw IllegalArgumentException("No fixture for $url")
+            }
+        }
+        installPeople()
+        val variants = SearchLogic.queries("Dick und Doof")
+        assertEquals(3, variants.size)
+        val hits = SearchLogic.one(Kind.MOVIE, "Dick und Doof")
+        assertEquals(1, tmdbCalls.get())
+        assertEquals(1, tmdbUrls.size)
+        assertEquals(
+            "https://api.themoviedb.org/3/search/person?query=Dick+und+Doof&language=de-DE&include_adult=false",
+            tmdbUrls.single()
+        )
+        for (variant in variants) {
+            val encoded = java.net.URLEncoder.encode(variant, "UTF-8")
+            assertTrue(variant, pageCalls.any { it == "https://filmo.to/search?q=$encoded" })
+            assertTrue(variant, pageCalls.any { it == "https://hdfilme.to/suche?q=$encoded" })
+        }
+        val person = hits.people.single()
+        assertEquals("Dick und Doof", person.name)
+        assertEquals("https://hdfilme.to/actors/dick-und-doof-1158", person.url)
+        assertEquals(SourceId.HD_FILME, person.source)
+        assertEquals(1158, person.tmdbId)
+    }
+
+    @Test fun fourVariantsStillAskTmdbPeopleOnce() = runBlocking {
+        val tmdbCalls = java.util.concurrent.atomic.AtomicInteger()
+        Net.apiTransport = { _, _, _ ->
+            tmdbCalls.incrementAndGet()
+            """{"results":[]}"""
+        }
+        val pageCalls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        Net.transport = { url ->
+            pageCalls.add(url)
+            ""
+        }
+        installPeople()
+        val query = "Dick und Doof and Friends"
+        val variants = SearchLogic.queries(query)
+        assertEquals(4, variants.size)
+        SearchLogic.one(Kind.MOVIE, query)
+        assertEquals(1, tmdbCalls.get())
+        for (variant in variants) {
+            val encoded = java.net.URLEncoder.encode(variant, "UTF-8")
+            assertTrue(variant, pageCalls.any { it == "https://filmo.to/search?q=$encoded" })
+            assertTrue(variant, pageCalls.any { it == "https://hdfilme.to/suche?q=$encoded" })
+        }
+    }
+
+    @Test fun movieSearchKeepsHdPersonWhenBothTitleSourcesFail() = runBlocking {
+        Net.transport = { url -> throw UnknownHostException("down: $url") }
+        HdFilmePeople.lookup = { listOf(DirectoryPerson(1158, "Al Pacino", "Acting")) }
+        val hits = SearchLogic.one(Kind.MOVIE, "Al Pacino")
+        assertTrue(hits.cards.isEmpty())
+        val person = hits.people.single()
+        assertEquals(SourceId.HD_FILME, person.source)
+        assertEquals("https://hdfilme.to/actors/al-pacino-1158", person.url)
+        assertEquals(1158, person.tmdbId)
+    }
+
+    @Test fun allKindsAskTmdbPeopleOnceForMovieVariants() = runBlocking {
+        val tmdbCalls = java.util.concurrent.atomic.AtomicInteger()
+        Net.apiTransport = { _, _, _ ->
+            tmdbCalls.incrementAndGet()
+            """{"results":[]}"""
+        }
+        Net.transport = { "" }
+        installPeople()
+        val hits = SearchLogic.all("Dick und Doof")
+        assertEquals(1, tmdbCalls.get())
+        assertTrue(hits.cards.isEmpty())
+        assertTrue(hits.people.isEmpty())
+    }
+
+    @Test fun movieVariantsKeepTitlesWhenPeopleLookupFailsOnce() = runBlocking {
+        val tmdbCalls = java.util.concurrent.atomic.AtomicInteger()
+        Net.apiTransport = { _, _, _ ->
+            tmdbCalls.incrementAndGet()
+            throw IOException("offline")
+        }
+        Net.transport = { url ->
+            when {
+                url.startsWith("https://filmo.to/search") -> filmoHtml()
+                url.startsWith("https://hdfilme.to/suche") ->
+                    hdSearchHtml("949-heat-stream", "Heat")
+                else -> throw IllegalArgumentException("No fixture for $url")
+            }
+        }
+        installPeople()
+        val hits = SearchLogic.one(Kind.MOVIE, "Dick und Doof")
+        assertEquals(1, tmdbCalls.get())
+        assertTrue(hits.people.isEmpty())
+        assertEquals(
+            listOf("https://hdfilme.to/filme1/949-heat-stream"),
+            hits.cards.map { it.url }
+        )
+    }
+
+    @Test fun movieVariantsRethrowPeopleCancellation() = runBlocking {
+        Net.transport = { "" }
+        HdFilmePeople.lookup = { throw CancellationException("stop") }
+        val error = runCatching { SearchLogic.one(Kind.MOVIE, "Dick und Doof") }.exceptionOrNull()
         assertTrue(error is CancellationException)
     }
 

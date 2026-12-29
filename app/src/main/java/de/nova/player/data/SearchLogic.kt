@@ -7,8 +7,11 @@ import de.nova.player.core.PersonLink
 import de.nova.player.core.SearchHits
 import de.nova.player.core.SourceId
 import de.nova.player.source.ContentSource
+import de.nova.player.source.HdFilmePeople
+import de.nova.player.source.HdFilmeSource
 import de.nova.player.source.SeriesAnimeFilter
 import de.nova.player.source.Sources
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -113,10 +116,16 @@ object SearchLogic {
         trace: (String) -> Unit
     ): Result<SearchHits> =
         coroutineScope {
+            // One TMDB people lookup per film search, shared by all spelling variants.
+            val moviePeople = if (kind == Kind.MOVIE) {
+                async { HdFilmePeople.search(variants.first()) }
+            } else {
+                null
+            }
             val jobs = variants.map { variant ->
                 async {
-                    if (kind == Kind.MOVIE) {
-                        searchMovieVariant(variant, trace)
+                    if (moviePeople != null) {
+                        searchMovieVariant(variant, moviePeople, trace)
                     } else {
                         searchSource(kind, Sources.of(kind), variant, trace)
                     }
@@ -143,7 +152,8 @@ object SearchLogic {
         kind: Kind,
         source: ContentSource,
         variant: String,
-        trace: (String) -> Unit
+        trace: (String) -> Unit,
+        call: suspend () -> SearchHits = { source.searchWithPeople(variant) }
     ): Result<SearchHits> {
         val started = System.currentTimeMillis()
         trace(
@@ -151,7 +161,7 @@ object SearchLogic {
                 "Suchbegriff=${TitleDiagnose.quoted(variant)}: Start"
         )
         return try {
-            val hits = source.searchWithPeople(variant)
+            val hits = call()
             trace(
                 "Art=${kind.name}, Quelle=${source.id.name}: " +
                     "${hits.cards.size} Treffer, ${hits.people.size} Personen in " +
@@ -173,12 +183,22 @@ object SearchLogic {
     /** Movies search Filmo and HD-Filme at the same time; Filmo results come first. */
     private suspend fun searchMovieVariant(
         variant: String,
+        hdPeople: Deferred<List<PersonHit>>,
         trace: (String) -> Unit
     ): Result<SearchHits> = coroutineScope {
         val primarySource = Sources.of(Kind.MOVIE)
         val hdSource = Sources.byId(SourceId.HD_FILME)
         val primaryJob = async { searchSource(Kind.MOVIE, primarySource, variant, trace) }
-        val hdJob = async { searchSource(Kind.MOVIE, hdSource, variant, trace) }
+        val hdJob = async {
+            val hd = hdSource as? HdFilmeSource
+            if (hd != null) {
+                searchSource(Kind.MOVIE, hd, variant, trace) {
+                    hd.searchWithPeople(variant) { hdPeople.await() }
+                }
+            } else {
+                searchSource(Kind.MOVIE, hdSource, variant, trace)
+            }
+        }
         val primary = primaryJob.await()
         val hd = hdJob.await()
         if (primary.isFailure && hd.isFailure) {

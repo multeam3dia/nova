@@ -983,6 +983,10 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.122 (29.12.2026)
+
+- Film-Suche: Die TMDB-Personensuche läuft einmal pro Suche. Vorher lief sie für jede Schreibvariante des Suchtexts einzeln, bis zu vier Mal. Alle Schreibweisen werden weiter durchsucht, Personen erscheinen wie bisher.
+
 ## Stand 0.9.121 (28.12.2026)
 
 - Film-Suche: HD-Filme ist als zweite Filmquelle dabei. Filmo bleibt zuerst. Gleiche Filme oder gleiche TMDB-Film-ID erscheinen nur einmal.

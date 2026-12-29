@@ -6,6 +6,7 @@ import de.nova.player.core.Episode
 import de.nova.player.core.Genre
 import de.nova.player.core.Hoster
 import de.nova.player.core.Kind
+import de.nova.player.core.PersonHit
 import de.nova.player.core.SearchHits
 import de.nova.player.core.SourceId
 import de.nova.player.core.Stream
@@ -30,7 +31,17 @@ class HdFilmeSource : ContentSource {
 
     override suspend fun byGenre(slug: String, page: Int): List<Card> = emptyList()
 
-    override suspend fun searchWithPeople(query: String): SearchHits {
+    override suspend fun searchWithPeople(query: String): SearchHits =
+        searchWithPeople(query) { HdFilmePeople.search(query) }
+
+    /**
+     * Searches titles and joins [people]. A shared lookup lets all spelling
+     * variants of one search use the same people result.
+     */
+    internal suspend fun searchWithPeople(
+        query: String,
+        people: suspend () -> List<PersonHit>
+    ): SearchHits {
         if (query.isBlank()) return SearchHits()
         return coroutineScope {
             val cardsJob = async {
@@ -42,13 +53,13 @@ class HdFilmeSource : ContentSource {
                     Result.failure<List<Card>>(t)
                 }
             }
-            val peopleJob = async { HdFilmePeople.search(query) }
+            val peopleJob = async { people() }
             val cards = cardsJob.await()
-            val people = peopleJob.await()
-            if (cards.isFailure && people.isEmpty()) {
+            val found = peopleJob.await()
+            if (cards.isFailure && found.isEmpty()) {
                 throw cards.exceptionOrNull() ?: IllegalStateException("Suche fehlgeschlagen")
             }
-            SearchHits(cards = cards.getOrNull().orEmpty(), people = people)
+            SearchHits(cards = cards.getOrNull().orEmpty(), people = found)
         }
     }
 
