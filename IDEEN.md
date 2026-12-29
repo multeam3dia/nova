@@ -1022,6 +1022,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.138 (29.12.2026)
+
+- Tracking: Bei Abgleichfehlern durch Verbindungsprobleme steht jetzt ein klarer Grund wie „Simkl: Netzwerkfehler“ statt nur „Fehler“. Das gilt für Meldungen im Abgleich, in den Einstellungen, bei der Zuordnung und nach dem Zuordnen.
+- Hinweis: Echte Konto- und Gerätetests mit Simkl, MAL und MDBList stehen weiter aus.
+
 ## Stand 0.9.137 (29.12.2026)
 
 - Tracking: In der „Filme“-Liste einer Serie oder eines Anime hat jetzt jeder Film einen eigenen Tracking-Eintrag. Die automatische Zuordnung nutzt die Metadaten des jeweiligen Films und gilt für alle Dienste; Anime-Filme werden je nach Dienst als Anime oder Film geführt. Ein kleines Link-Symbol an jeder Filmzeile öffnet die Zuordnung für genau diesen Film und zeigt an, ob er schon zugeordnet ist. Die allgemeinen Tracking-Knöpfe über der Filmliste entfallen, weil sie sonst den ganzen Titel zugeordnet hätten.

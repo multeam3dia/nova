@@ -3,6 +3,7 @@ package de.nova.player
 import de.nova.player.core.HttpError
 import de.nova.player.data.BackupLogic
 import de.nova.player.data.Settings
+import de.nova.player.tracking.TrackingApiException
 import de.nova.player.tracking.TrackingConfig
 import de.nova.player.tracking.TrackingDisconnect
 import de.nova.player.tracking.TrackingErrors
@@ -10,6 +11,8 @@ import de.nova.player.tracking.TrackingSelection
 import de.nova.player.tracking.TrackingService
 import de.nova.player.work.TrackingWorkDecision
 import de.nova.player.work.TrackingWorkPolicy
+import java.io.IOException
+import java.net.UnknownHostException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -96,6 +99,34 @@ class TrackingBackupTest {
             "Simkl: Fehler",
             TrackingErrors.publicMessage("SIMKL", "Schlüssel=geheim")
         )
+    }
+
+    @Test fun networkFailuresShowNetworkErrorReason() {
+        assertEquals(
+            "Simkl: Netzwerkfehler",
+            TrackingErrors.publicMessage(
+                TrackingService.SIMKL,
+                TrackingApiException(0, null, "Netzwerkfehler")
+            )
+        )
+        val io = TrackingErrors.publicMessage(
+            TrackingService.MDBLIST,
+            IOException("failed at https://api.mdblist.com?apikey=secret")
+        )
+        assertEquals("MDBList: Netzwerkfehler", io)
+        assertFalse(io.contains("secret"))
+        assertEquals(
+            "MAL: Netzwerkfehler",
+            TrackingErrors.publicMessage(
+                TrackingService.MAL,
+                IllegalStateException("wrap", UnknownHostException("api.myanimelist.net"))
+            )
+        )
+        val unsafe = TrackingErrors.publicMessage(
+            TrackingService.SIMKL,
+            TrackingApiException(0, null, "Bearer secret-token at https://api.simkl.com")
+        )
+        assertEquals("Simkl: Fehler", unsafe)
     }
 
     @Test fun disconnectClearsServiceStateAndCancelsWhenNoAccountRemains() = runBlocking {

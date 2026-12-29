@@ -87,5 +87,12 @@ class TrackingDetailLogicTest {
         assertEquals("Abgleich fehlgeschlagen: Simkl: HTTP 500", failed.text)
         val thrown = state.copy(report = null, error = "Simkl: HTTP 503")
         assertEquals("Abgleich fehlgeschlagen: Simkl: HTTP 503", TrackingDetailLogic.bindingSyncNote(thrown)?.text)
+        val networkReport = TrackingReport(
+            1L, listOf(ServiceReport("SIMKL", 1L, ok = false, failed = 1, error = "Netzwerkfehler"))
+        )
+        val network = state.copy(report = networkReport)
+        assertEquals("Abgleich fehlgeschlagen: Simkl: Netzwerkfehler", TrackingDetailLogic.bindingSyncNote(network)?.text)
+        val networkThrown = state.copy(report = null, error = "Simkl: Netzwerkfehler")
+        assertEquals("Abgleich fehlgeschlagen: Simkl: Netzwerkfehler", TrackingDetailLogic.bindingSyncNote(networkThrown)?.text)
     }
 }

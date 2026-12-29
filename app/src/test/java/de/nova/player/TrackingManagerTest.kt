@@ -351,6 +351,45 @@ class TrackingManagerTest {
         assertTrue(store.pending("p", TrackingService.SIMKL).isNotEmpty())
     }
 
+    @Test fun networkFailureShowsNetworkErrorReasonInReport() = runBlocking {
+        val source = Provider(TrackingService.SIMKL).apply {
+            pullError = TrackingApiException(0, null, "Netzwerkfehler")
+        }
+        val store = MemoryStore(); val library = ProgressPort(listOf(entry()))
+        val intent = TrackingIntent.Watch("/show", Kind.SERIES, "Show", SourceId.ANIWORLD, 1, 1, "ep-1", "w1", 100L)
+        assertTrue(store.enqueue("p", plan(), intent))
+        val report = manager(
+            TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL),
+            store, listOf(source), library
+        ).sync("p")
+        val serviceReport = report.services.single()
+        assertFalse(serviceReport.ok)
+        assertEquals("Simkl: Netzwerkfehler", serviceReport.error)
+    }
+
+    @Test fun networkPushFailureShowsNetworkErrorReason() = runBlocking {
+        val localEntry = entry(finished = true)
+        val store = MemoryStore()
+        val source = Provider(TrackingService.SIMKL).apply {
+            pushError = TrackingApiException(0, null, "Netzwerkfehler")
+            snapshot = RemoteSnapshot(
+                TrackingService.SIMKL,
+                listOf(RemoteItem(
+                    remoteId = "simkl:1", kind = TrackKind.SHOW,
+                    ids = TrackingIds(imdb = "tt1", tmdb = 1, tvdb = 22), title = "Show"
+                )),
+                1L
+            )
+        }
+        val library = ProgressPort(listOf(localEntry))
+        val config = TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL)
+        val report = manager(config, store, listOf(source), library).sync("p")
+        val serviceReport = report.services.single()
+        assertFalse(serviceReport.ok)
+        assertEquals("Simkl: Netzwerkfehler", serviceReport.error)
+        assertEquals("Simkl: Netzwerkfehler", store.outbox.single().lastError)
+    }
+
     @Test fun pendingOutboxIsResolvedPushedAndNotDuplicated() = runBlocking {
         val source = Provider(TrackingService.SIMKL).apply { snapshot = snapshot(TrackingService.SIMKL, emptySet()) }
         val store = MemoryStore(); val library = ProgressPort(listOf(entry(finished = true)))

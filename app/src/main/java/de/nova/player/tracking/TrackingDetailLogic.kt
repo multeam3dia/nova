@@ -46,7 +46,9 @@ object TrackingDetailLogic {
             it.service == state.service.name
         }
         val failure = state.error
+            ?.let { TrackingErrors.publicMessage(state.service.name, it) }
             ?: serviceReport?.takeIf { !it.ok }?.error
+                ?.let { TrackingErrors.publicMessage(state.service.name, it) }
             ?: (if (report == null) "Abgleich nicht verfügbar" else null)
             ?: (if (serviceReport == null) "Dienst ist nicht im Abgleich" else null)
         if (failure != null) {
