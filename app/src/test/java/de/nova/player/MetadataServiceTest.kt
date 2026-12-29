@@ -422,4 +422,46 @@ class MetadataServiceTest {
         assertNotNull(gotTmdb)
         assertNull(gotMdb)
     }
+
+    @Test
+    fun hdFilmeSourceIsPassedToLoadDetailsAndRecord() = runBlocking {
+        val store = MetadataStore({ null }, {})
+        var searchCalls = 0
+        val provider = object : MetadataProvider {
+            override val origin = MetadataOrigin.TMDB
+            override suspend fun search(title: String, year: Int?, kind: Kind?): List<MetadataCandidate> {
+                searchCalls += 1
+                return emptyList()
+            }
+            override suspend fun byTmdb(tmdbId: Int, kind: Kind): MetadataCandidate? {
+                assertEquals(949, tmdbId)
+                assertEquals(Kind.MOVIE, kind)
+                return MetadataCandidate(
+                    "Heat", 1995, MediaType.MOVIE, ExternalIds(imdb = "tt0113277", tmdb = 949),
+                    genres = listOf("Action", "Drama", "Krimi"), runtimeMinutes = 170
+                )
+            }
+        }
+        val url = "https://hdfilme.to/filme1/949-heat-stream"
+        var seenSource: SourceId? = null
+        val details = Details(
+            title = "Heat", url = url, source = SourceId.HD_FILME, kind = Kind.MOVIE, tmdbId = 949,
+            year = "1995", genres = listOf("Action", "Drama", "Krimi"), extra = "170 Min.",
+            directors = listOf("Michael Mann"), actors = listOf("Al Pacino")
+        )
+        val service = MetadataService(
+            CoroutineScope(SupervisorJob()), store, { MetadataCorrections() },
+            { _, source, _ -> seenSource = source; details },
+            { "tmdb-token" }, { null },
+            { _, _, corrections -> MetadataResolver(provider, null, corrections, store, tmdb = provider) },
+            now = { 1000L }
+        )
+        val rec = service.resolve(Kind.MOVIE, url, "Heat", SourceId.HD_FILME)
+        assertEquals(SourceId.HD_FILME, seenSource)
+        assertEquals(SourceId.HD_FILME, rec?.source)
+        assertEquals(949, rec?.ids?.tmdb)
+        assertEquals("tt0113277", rec?.ids?.imdb)
+        assertEquals(MetadataStatus.CONFIRMED, rec?.status)
+        assertEquals(0, searchCalls)
+    }
 }

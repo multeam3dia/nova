@@ -447,4 +447,24 @@ class DownloadLogicTest {
             DownloadLogic.decryptAes128(encrypted, ByteArray(16) { it.toByte() }, iv)
         )
     }
+
+    @Test fun hdFilmeDownloadUsesSourceAndCanonicalTitle() {
+        val url = "https://hdfilme.to/filme1/949-heat-stream"
+        val details = Details(
+            title = "Heat", url = url, source = SourceId.HD_FILME, kind = Kind.MOVIE,
+            single = true, seasons = listOf(Season("Film", url, 1))
+        )
+        val request = DownloadLogic.request(details, Episode("Heat", url, 1, 0, true), "")
+        assertEquals(SourceId.HD_FILME, request.source)
+        assertEquals(Kind.MOVIE, request.kind)
+        assertEquals(url, request.key)
+        val entry = DownloadEntry(
+            key = url, showTitle = "Heat", title = "Heat", kind = Kind.MOVIE,
+            source = SourceId.HD_FILME, pageUrl = url, localUri = "content://heat",
+            relativePath = "Nova/Heat", fileName = "Heat.mp4"
+        )
+        val pins = DownloadLogic.pinnedTitles(listOf(entry)) { key -> if (key == url) details else null }
+        assertEquals(setOf(url), pins.keys)
+        assertEquals(listOf(url), pins[url])
+    }
 }

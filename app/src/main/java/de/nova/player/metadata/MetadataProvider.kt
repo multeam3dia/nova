@@ -7,6 +7,7 @@ interface MetadataProvider {
     val origin: MetadataOrigin
     suspend fun search(title: String, year: Int? = null, kind: Kind? = null): List<MetadataCandidate>
     suspend fun byImdb(imdbId: String, kind: Kind): MetadataCandidate? = null
+    suspend fun byTmdb(tmdbId: Int, kind: Kind): MetadataCandidate? = null
 }
 
 sealed interface MdbListAuth {

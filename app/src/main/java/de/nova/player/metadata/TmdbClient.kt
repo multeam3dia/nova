@@ -165,6 +165,8 @@ class TmdbClient(private val token: String) : MetadataProvider {
         } catch (e: HttpError) {
             if (e.code == 401 || e.code == 403) throw e
             null
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
         } catch (t: Throwable) {
             null
         }
@@ -185,6 +187,8 @@ class TmdbClient(private val token: String) : MetadataProvider {
         } catch (e: HttpError) {
             if (e.code == 401 || e.code == 403) throw e
             null
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
         } catch (t: Throwable) {
             null
         }
@@ -224,6 +228,8 @@ class TmdbClient(private val token: String) : MetadataProvider {
         } catch (e: HttpError) {
             if (e.code == 401 || e.code == 403) throw e
             null
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
         } catch (t: Throwable) {
             null
         }
@@ -273,6 +279,23 @@ class TmdbClient(private val token: String) : MetadataProvider {
             out.add(TmdbPerson(id, name, department))
         }
         return out
+    }
+
+    override suspend fun byTmdb(tmdbId: Int, kind: Kind): MetadataCandidate? {
+        if (kind != Kind.MOVIE) return null
+        val root = get("/movie/$tmdbId?language=de-DE")
+        val localized = root["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val original = root["original_title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val name = localized.ifBlank { original }
+        if (name.isBlank()) return null
+        val alternatives = listOf(localized, original)
+            .filter { it.isNotBlank() && it != name }.distinct()
+        val date = root["release_date"]?.jsonPrimitive?.contentOrNull
+        val candidate = MetadataCandidate(
+            name, MetadataMatcher.parseYear(date), MediaType.MOVIE,
+            ExternalIds(tmdb = tmdbId), alternativeTitles = alternatives
+        )
+        return enrich(candidate)
     }
 
     override suspend fun byImdb(imdbId: String, kind: Kind): MetadataCandidate? {

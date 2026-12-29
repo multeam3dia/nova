@@ -411,6 +411,35 @@ class MetadataMatcherTest {
         assertTrue(MetadataPolicy.isDue(null, 0, false))
     }
 
+    @Test
+    fun sourceTmdbConfirmsCandidateEvenWithDifferentTitle() {
+        val query = MetadataQuery(
+            "https://hdfilme.to/filme1/949-heat-stream", "Heat", 1995, Kind.MOVIE,
+            SourceId.HD_FILME, null, sourceTmdb = 949
+        )
+        val candidate = MetadataCandidate(
+            "Heat – Jagd auf den Tod", 1996, MediaType.MOVIE, ExternalIds(tmdb = 949)
+        )
+        val r = MetadataMatcher.decide(query, listOf(candidate))
+        assertEquals(MetadataStatus.CONFIRMED, r.status)
+        assertEquals(949, r.ids.tmdb)
+    }
+
+    @Test
+    fun sourceTmdbIsKeptWhenNoCandidateMatches() {
+        val query = MetadataQuery(
+            "https://hdfilme.to/filme1/949-heat-stream", "Heat", 1995, Kind.MOVIE,
+            SourceId.HD_FILME, null, sourceTmdb = 949
+        )
+        val other = MetadataCandidate(
+            "Heat", 1995, MediaType.MOVIE, ExternalIds(imdb = "tt0097351", tmdb = 9604)
+        )
+        val r = MetadataMatcher.decide(query, listOf(other))
+        assertEquals(MetadataStatus.KEPT, r.status)
+        assertEquals(949, r.ids.tmdb)
+        assertNull(r.ids.imdb)
+    }
+
     private fun q(
         title: String = "Solo Leveling",
         year: Int? = 2024,

@@ -31,7 +31,8 @@ data class MetadataQuery(
     val description: String? = null,
     val directors: List<String> = emptyList(),
     val actors: List<String> = emptyList(),
-    val countries: List<String> = emptyList()
+    val countries: List<String> = emptyList(),
+    val sourceTmdb: Int? = null
 )
 
 @Serializable

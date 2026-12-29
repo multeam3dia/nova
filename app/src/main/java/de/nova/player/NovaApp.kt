@@ -54,6 +54,7 @@ import de.nova.player.skip.IntroDbProvider
 import de.nova.player.skip.SkipRepository
 import de.nova.player.skip.SkipStore
 import de.nova.player.skip.TheIntroDbProvider
+import de.nova.player.source.HdFilmePeople
 import de.nova.player.source.SeriesAnimeFilter
 import de.nova.player.source.SourceDomains
 import de.nova.player.source.Sources
@@ -327,6 +328,11 @@ class NovaApp : Application(), ImageLoaderFactory {
             fileWriter.submit("series_anime_index.json", text)
         }
         SeriesAnimeFilter.onTrace = { Diagnose.log("Anime-Filter", it) }
+        HdFilmePeople.install(
+            settings = settings.flow,
+            embeddedToken = EmbeddedSecrets.tmdbToken,
+            trace = { Diagnose.log("Film Quelle 2", it) }
+        )
         scope.launch {
             settings.flow
                 .map { it.metadataServicesEnabled }

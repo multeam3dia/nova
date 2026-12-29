@@ -117,4 +117,10 @@ class TrackingPersistenceTest {
             assertEquals(intent, TrackingCodec.decodeIntent(TrackingCodec.encodeIntent(intent)))
         }
     }
+
+    @Test fun intentCodecKeepsHdFilmeFilmSource() {
+        val url = "https://hdfilme.to/filme1/949-heat-stream"
+        val watch = TrackingIntent.Watch("w-hf", Kind.MOVIE, "Heat", SourceId.HD_FILME, 0, 0, url, "w-hf", 500L)
+        assertEquals(watch, TrackingCodec.decodeIntent(TrackingCodec.encodeIntent(watch)))
+    }
 }

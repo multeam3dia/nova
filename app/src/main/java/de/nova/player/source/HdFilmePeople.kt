@@ -3,8 +3,12 @@ package de.nova.player.source
 import de.nova.player.core.Kind
 import de.nova.player.core.PersonHit
 import de.nova.player.core.SourceId
+import de.nova.player.data.Settings
 import de.nova.player.data.TitleText
+import de.nova.player.metadata.TmdbClient
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 
 /** One person from the TMDB people search, before the source URL is built. */
 internal data class DirectoryPerson(val id: Int, val name: String, val department: String?)
@@ -54,6 +58,26 @@ internal object HdFilmePeople {
     fun clear() {
         lookup = null
         onTrace = null
+    }
+
+    /** Connects the TMDB people search; runs only while metadata services are on. */
+    fun install(settings: Flow<Settings>, embeddedToken: String, trace: (String) -> Unit = {}) {
+        onTrace = trace
+        lookup = { query ->
+            val prefs = settings.first()
+            if (!prefs.metadataServicesEnabled) {
+                emptyList()
+            } else {
+                val token = prefs.tmdbToken.ifBlank { embeddedToken }.trim()
+                if (token.isBlank()) {
+                    emptyList()
+                } else {
+                    TmdbClient(token).searchPeople(query).map { person ->
+                        DirectoryPerson(person.id, person.name, person.department)
+                    }
+                }
+            }
+        }
     }
 
     internal fun slug(name: String): String = TitleText.words(name).joinToString("-")

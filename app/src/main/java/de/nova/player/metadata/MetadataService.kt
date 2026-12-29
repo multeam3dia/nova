@@ -180,7 +180,8 @@ class MetadataService(
                 "${System.currentTimeMillis() - detailsStarted} ms, " +
                 "Ergebnis=${if (details != null) "ja" else "nein"}, " +
                 "Titel=${TitleDiagnose.quoted(details?.title.orEmpty())}, " +
-                "Quell-IMDb=${details?.imdbId ?: "keine"}"
+                "Quell-IMDb=${details?.imdbId ?: "keine"}, " +
+                "Quell-TMDB=${details?.tmdbId ?: "keine"}"
         )
         val query = MetadataQuery(
             key = titleUrl,
@@ -194,7 +195,8 @@ class MetadataService(
             description = details?.description,
             directors = details?.directors.orEmpty(),
             actors = details?.actors.orEmpty(),
-            countries = details?.countries.orEmpty()
+            countries = details?.countries.orEmpty(),
+            sourceTmdb = details?.tmdbId
         )
         val tmdb = token.trim().takeIf { it.isNotBlank() }?.let(::TmdbClient)
         val mdb = auth?.let(::MdbListClient)

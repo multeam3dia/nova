@@ -124,6 +124,7 @@ object MetadataMatcher {
         episodeCount: Int? = null
     ): MatchResult {
         val sourceImdb = query.sourceImdb?.takeIf { isValidImdb(it) }
+        val sourceTmdb = query.sourceTmdb
         val allowed = when (query.kind) {
             Kind.MOVIE -> setOf(MediaType.MOVIE)
             Kind.SERIES -> setOf(MediaType.SHOW)
@@ -132,12 +133,25 @@ object MetadataMatcher {
         val valid = candidates
             .filter { hasIdentityId(it.ids) && it.type in allowed }
             .distinctBy { identityKey(it.ids) }
-        val sourceIds = sourceImdb?.let { id ->
-            candidates.firstOrNull { it.ids.imdb == id }?.ids ?: ExternalIds(imdb = id)
+        val sourceIds = if (sourceTmdb != null) {
+            ExternalIds(imdb = sourceImdb, tmdb = sourceTmdb)
+        } else {
+            sourceImdb?.let { id ->
+                candidates.firstOrNull { it.ids.imdb == id }?.ids ?: ExternalIds(imdb = id)
+            }
         }
         val filtered = if (query.kind == Kind.ANIME && episodeCount != null && episodeCount > 1) {
             valid.filter { it.type != MediaType.MOVIE }
         } else valid
+        if (sourceTmdb != null) {
+            val sameTmdb = filtered.firstOrNull { it.ids.tmdb == sourceTmdb }
+            if (sameTmdb != null) {
+                return MatchResult(
+                    MetadataStatus.CONFIRMED, sameTmdb.ids, sameTmdb,
+                    evidence = listOf("source_tmdb"), assign = true
+                )
+            }
+        }
         if (filtered.isEmpty()) {
             val note = if (query.kind == Kind.ANIME && episodeCount != null && episodeCount > 1 &&
                 valid.isNotEmpty() && valid.all { it.type == MediaType.MOVIE }
@@ -284,9 +298,21 @@ object MetadataMatcher {
                     band = decision.band, margin = margin, evidence = evidence, assign = true
                 )
             }
-            val ids = same?.candidate?.ids ?: sourceIds ?: ExternalIds(imdb = sourceImdb)
+            val ids = if (sourceTmdb != null) {
+                sourceIds ?: ExternalIds(imdb = sourceImdb, tmdb = sourceTmdb)
+            } else {
+                same?.candidate?.ids ?: sourceIds ?: ExternalIds(imdb = sourceImdb)
+            }
             return MatchResult(
                 MetadataStatus.KEPT, ids, best.candidate,
+                note = if (decision.assign) "source_not_confirmed" else "coverage_review",
+                band = decision.band, margin = margin, evidence = evidence, assign = decision.assign
+            )
+        }
+
+        if (sourceTmdb != null) {
+            return MatchResult(
+                MetadataStatus.KEPT, sourceIds ?: ExternalIds(tmdb = sourceTmdb), best.candidate,
                 note = if (decision.assign) "source_not_confirmed" else "coverage_review",
                 band = decision.band, margin = margin, evidence = evidence, assign = decision.assign
             )
@@ -316,7 +342,7 @@ object MetadataMatcher {
         evidence: List<String> = emptyList(),
         assign: Boolean = false
     ): MatchResult =
-        if (sourceImdb != null) {
+        if (sourceImdb != null || sourceIds != null) {
             MatchResult(
                 MetadataStatus.KEPT, sourceIds ?: ExternalIds(imdb = sourceImdb), note = note,
                 band = band, margin = margin, evidence = evidence, assign = assign

@@ -90,12 +90,42 @@ class MetadataResolver(
             return cached
         }
 
+        var directTmdb: MetadataCandidate? = null
+        if (query.sourceTmdb != null && tmdb != null) {
+            val started = System.currentTimeMillis()
+            trace("Anbieter TMDB: Direktsuche ID=${query.sourceTmdb} Start")
+            try {
+                directTmdb = tmdb.byTmdb(query.sourceTmdb, query.kind)
+                trace(
+                    "Anbieter TMDB: Direktsuche ID=${query.sourceTmdb}: " +
+                        (if (directTmdb != null) "Treffer" else "kein Treffer") +
+                        " in ${System.currentTimeMillis() - started} ms"
+                )
+            } catch (e: CancellationException) {
+                trace(
+                    "Anbieter TMDB: Direktsuche abgebrochen nach " +
+                        "${System.currentTimeMillis() - started} ms"
+                )
+                throw e
+            } catch (t: Throwable) {
+                trace(
+                    "Anbieter TMDB: Direktsuche Fehler ${t.javaClass.simpleName}: ${t.message.orEmpty()} " +
+                        "nach ${System.currentTimeMillis() - started} ms"
+                )
+                onError(t)
+            }
+        }
+
         var candidates: List<MetadataCandidate> = emptyList()
         var origin = MetadataOrigin.IMDB
         var failed = false
         var mdbSearchOk = false
 
-        if (tmdb != null || mdb != null) {
+        val directHit = directTmdb
+        if (directHit != null) {
+            candidates = listOf(directHit)
+            origin = MetadataOrigin.TMDB
+        } else if (tmdb != null || mdb != null) {
             var tmdbOk = false
             var mdbOk = false
             var tmdbHits: List<MetadataCandidate>? = null
@@ -182,7 +212,10 @@ class MetadataResolver(
                 kind = query.kind,
                 source = query.source,
                 sourceImdb = query.sourceImdb,
-                ids = ExternalIds(imdb = query.sourceImdb?.takeIf { MetadataMatcher.isValidImdb(it) }),
+                ids = ExternalIds(
+                    imdb = query.sourceImdb?.takeIf { MetadataMatcher.isValidImdb(it) },
+                    tmdb = query.sourceTmdb
+                ),
                 status = MetadataStatus.FAILED,
                 origin = MetadataOrigin.IMDB,
                 checkedAt = ts,
