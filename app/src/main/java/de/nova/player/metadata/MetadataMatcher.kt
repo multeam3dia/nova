@@ -279,7 +279,9 @@ object MetadataMatcher {
             )
         }
 
-        if (sourceImdb != null) {
+        // A known source TMDB id is authoritative: when no candidate matches it,
+        // the source ids stay and no other film is assigned.
+        if (sourceImdb != null && sourceTmdb == null) {
             val same = scored.firstOrNull { it.candidate.ids.imdb == sourceImdb }
             if (same != null && same.titleScore >= 0.999 &&
                 (query.year == null || same.candidate.year == null || abs(query.year - same.candidate.year) <= 1)
@@ -298,11 +300,7 @@ object MetadataMatcher {
                     band = decision.band, margin = margin, evidence = evidence, assign = true
                 )
             }
-            val ids = if (sourceTmdb != null) {
-                sourceIds ?: ExternalIds(imdb = sourceImdb, tmdb = sourceTmdb)
-            } else {
-                same?.candidate?.ids ?: sourceIds ?: ExternalIds(imdb = sourceImdb)
-            }
+            val ids = same?.candidate?.ids ?: sourceIds ?: ExternalIds(imdb = sourceImdb)
             return MatchResult(
                 MetadataStatus.KEPT, ids, best.candidate,
                 note = if (decision.assign) "source_not_confirmed" else "coverage_review",

@@ -440,6 +440,21 @@ class MetadataMatcherTest {
         assertNull(r.ids.imdb)
     }
 
+    @Test
+    fun sourceTmdbWithImdbKeepsSourceIdsWhenNoCandidateMatches() {
+        val query = MetadataQuery(
+            "https://hdfilme.to/filme1/949-heat-stream", "Heat", 1995, Kind.MOVIE,
+            SourceId.HD_FILME, "tt0113277", sourceTmdb = 949
+        )
+        val other = MetadataCandidate(
+            "Heat", 1995, MediaType.MOVIE, ExternalIds(imdb = "tt0097351", tmdb = 9604)
+        )
+        val r = MetadataMatcher.decide(query, listOf(other))
+        assertEquals(MetadataStatus.KEPT, r.status)
+        assertEquals(949, r.ids.tmdb)
+        assertEquals("tt0113277", r.ids.imdb)
+    }
+
     private fun q(
         title: String = "Solo Leveling",
         year: Int? = 2024,
