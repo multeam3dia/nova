@@ -983,6 +983,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.124 (29.12.2026)
+
+- HD-Filme: Die Wiedergabe über dr0pstream, superplayer und MixDrop funktioniert wieder. Deren Stream-Token verlangt die gleiche Sprachkopfzeile (`Accept-Language`) wie die Embed-Seite; der Player sendet sie jetzt mit. MixDrop schreibt seine MP4-Adresse ohne `https:` (`//...`), sie wird jetzt ergänzt.
+- Doodstream bleibt wie bisher eingeschränkt (Cloudflare Turnstile); die anderen Hoster werden weiter versucht.
+- Hinweis: Mit Live-Daten über den App-Code geprüft (Playlist, Variante und MP4 lieferten 200). Echte Gerätetests stehen aus.
+
 ## Stand 0.9.123 (29.12.2026)
 
 - Film-Suche: HD-Filme benennt Hoster von byse.*-Domains jetzt einheitlich „Byse“ statt „Server N (host)“.

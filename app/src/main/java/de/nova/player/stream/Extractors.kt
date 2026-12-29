@@ -22,8 +22,10 @@ object Extractors {
     private const val TAG = "NovaHoster"
     private val junk = listOf("@$", "^^", "~@", "%?", "*~", "!!", "#&")
 
-    private val m3u8Regex = Regex("""https?://[^\s'"<>\\]+?\.m3u8[^'"<>\s\\]*""")
-    private val mp4Regex = Regex("""https?://[^\s'"<>\\]+?\.mp4[^'"<>\s\\]*""")
+    private val m3u8Regex = Regex("""(?:https?:)?//[^\s'"<>\\]+?\.m3u8[^'"<>\s\\]*""")
+    private val mp4Regex = Regex("""(?:https?:)?//[^\s'"<>\\]+?\.mp4[^'"<>\s\\]*""")
+    // Some CDNs bind the stream token to the Accept-Language header of the page request.
+    private val STREAM_HEADERS = mapOf("Accept-Language" to Net.ACCEPT_LANGUAGE)
     private val jsRedirectRegex = Regex(
         """(?:window\.)?location(?:\.href)?\s*=\s*['"]([^'"]+)['"]""" +
             """|location\.replace\(\s*['"]([^'"]+)['"]"""
@@ -54,7 +56,9 @@ object Extractors {
                 name.contains("voe") -> decodeVoe(html)?.let { Stream(it, null) }
                 name.contains("filemoon") || name.contains("byse") -> Byse.resolve(url, referer)
                 else -> null
-            } ?: generic(html)?.let { Stream(it, if (name.contains("voe")) null else url) }
+            } ?: generic(html)?.let {
+                Stream(it, if (name.contains("voe")) null else url, STREAM_HEADERS)
+            }
 
             stream ?: throw IllegalStateException("Kein Stream gefunden.")
         }
@@ -188,12 +192,15 @@ object Extractors {
             .replace("\\u0026", "&")
             .replace("&amp;", "&")
 
-        m3u8Regex.find(cleaned)?.let { return it.value }
+        m3u8Regex.find(cleaned)?.let { return mediaUrl(it.value) }
         Regex("""["'](?:hls|file|source|src)["']\s*:\s*["']([^"']+\.m3u8[^"']*)["']""")
-            .find(cleaned)?.let { return it.groupValues[1] }
-        mp4Regex.find(cleaned)?.let { return it.value }
+            .find(cleaned)?.let { return mediaUrl(it.groupValues[1]) }
+        mp4Regex.find(cleaned)?.let { return mediaUrl(it.value) }
         return null
     }
+
+    /** Adds HTTPS to protocol-relative media links, as some players write them. */
+    private fun mediaUrl(url: String): String = if (url.startsWith("//")) "https:$url" else url
 
     private fun unpackIfPacked(html: String): String? {
         val m = Regex(

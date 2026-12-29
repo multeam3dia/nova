@@ -46,6 +46,8 @@ object Net {
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
+    const val ACCEPT_LANGUAGE = "de-DE,de;q=0.9,en;q=0.6"
+
     /** Upper limit for one text response, so a faulty server cannot exhaust the memory. */
     const val MAX_BODY_BYTES = 16L * 1024 * 1024
 
@@ -93,7 +95,7 @@ object Net {
             .url(url)
             .header("User-Agent", UA)
             .header("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8")
-            .header("Accept-Language", "de-DE,de;q=0.9,en;q=0.6")
+            .header("Accept-Language", ACCEPT_LANGUAGE)
             .header("Upgrade-Insecure-Requests", "1")
             .apply { if (referer != null) header("Referer", referer) }
             .build()

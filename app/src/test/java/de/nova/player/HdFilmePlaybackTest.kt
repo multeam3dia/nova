@@ -175,6 +175,45 @@ class HdFilmePlaybackTest {
         assertEquals(url, stream.referer)
     }
 
+    @Test fun dr0pstreamStreamCarriesAcceptLanguageForToken() = runBlocking {
+        val embedUrl = "https://dr0pstream.com/e/qyt8rxltgfog"
+        Net.transport = { requested ->
+            assertEquals(embedUrl, requested)
+            fixture("hf_dr0pstream.html")
+        }
+        val stream = HdFilmeSource().resolve(Hoster("Server 1 (dr0pstream.com)", "Deutsch", embedUrl), page)
+        assertTrue(stream.url.startsWith("https://r1.dropcdn.io/hls2/01/00001/qyt8rxltgfog_n/master.m3u8?"))
+        assertEquals(embedUrl, stream.referer)
+        assertEquals("de-DE,de;q=0.9,en;q=0.6", stream.headers["Accept-Language"])
+    }
+
+    @Test fun superplayerStreamCarriesAcceptLanguageForToken() = runBlocking {
+        val embedUrl = "https://superplayer.ws/e/ioiq6ftcjfna"
+        Net.transport = { requested ->
+            assertEquals(embedUrl, requested)
+            fixture("hf_superplayer.html")
+        }
+        val stream = HdFilmeSource().resolve(Hoster("Server 2 (superplayer.ws)", "Deutsch", embedUrl), page)
+        assertTrue(stream.url.startsWith("https://srv3.supercdn.ws/hls2/01/00001/qyt8rxltgfog_n/master.m3u8?"))
+        assertEquals(embedUrl, stream.referer)
+        assertEquals("de-DE,de;q=0.9,en;q=0.6", stream.headers["Accept-Language"])
+    }
+
+    @Test fun mixdropReadsProtocolRelativeMp4() = runBlocking {
+        val embedUrl = "https://mxdrop.to/e/7kk0kq9qh3000x"
+        Net.transport = { requested ->
+            assertEquals(embedUrl, requested)
+            fixture("hf_mixdrop.html")
+        }
+        val stream = HdFilmeSource().resolve(Hoster("Server 3 (mxdrop.to)", "Deutsch", embedUrl), page)
+        assertTrue(
+            stream.url,
+            stream.url.startsWith("https://2dncph4n5u.mxcontent.net/v2/7kk0kq9qh3000x.mp4?")
+        )
+        assertEquals(embedUrl, stream.referer)
+        assertEquals("de-DE,de;q=0.9,en;q=0.6", stream.headers["Accept-Language"])
+    }
+
     @Test fun hostersCancellationIsRethrown() = runBlocking {
         Net.transport = { throw CancellationException("stop") }
         val error = runCatching { HdFilmeSource().hosters(page) }.exceptionOrNull()
