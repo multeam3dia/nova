@@ -206,10 +206,13 @@ class SimklTracker(
             ?: throw TrackingApiException(0, null, "Antwort ungültig")
         val result = (entry["result"] as? JsonPrimitive)?.contentOrNull
         val rawStatus = entry.str("list")
-        if (result == "not_found" || (result == "false" && rawStatus == null)) {
+        // Simkl answers result=false with a simkl ID when it matched the IDs
+        // but the title is not in the user's library yet. Keep that match so
+        // the title can be bound and later pushed with its IDs.
+        if (result == "not_found") {
             return TitleRefresh(null)
         }
-        if (result != "true" && rawStatus == null) {
+        if (result != "true" && result != "false" && rawStatus == null) {
             throw TrackingApiException(0, null, "Antwort ungültig")
         }
         val simkl = entry.int("simkl") ?: title.ids.simkl

@@ -721,6 +721,40 @@ class TrackingManagerTest {
         assertTrue(store.bindings.isEmpty())
     }
 
+    @Test fun applyRemoteToEpisodesBindsSimklMovieFromTmdbLookupWhenNotInLibrary() = runBlocking {
+        val url = "/film/muppets"
+        val titleKey = titleUrl(url)
+        val movie = Episode(title = "Film", url = url, number = 1, season = 0, isMovie = true)
+        val lookup = object : Lookup() {
+            override suspend fun metadata(kind: Kind, titleUrl: String, title: String, source: SourceId) =
+                TitleMetadata(
+                    titleUrl, "Die Muppets Weihnachtsgeschichte", 1992, kind, source,
+                    "tt0104940", ExternalIds(imdb = "tt0104940", tmdb = 10437),
+                    MetadataStatus.FILLED, MetadataOrigin.TMDB, 1L, null, null
+                )
+        }
+        val remoteItem = RemoteItem(
+            remoteId = "simkl:movie:64032", kind = TrackKind.MOVIE,
+            ids = TrackingIds(imdb = "tt0104940", tmdb = 10437, simkl = 64032),
+            title = "The Muppet Christmas Carol", year = 1992
+        )
+        val store = MemoryStore()
+        val library = ProgressPort(emptyList())
+        val source = Provider(TrackingService.SIMKL).apply {
+            refresh = TitleRefresh(remoteItem)
+        }
+        val config = TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL)
+        manager(config, store, listOf(source), library, lookup).applyRemoteToEpisodes(
+            "p", titleKey, Kind.MOVIE, "Die Muppets Weihnachtsgeschichte", SourceId.ANIWORLD,
+            listOf(movie), refreshRemote = true
+        )
+        val binding = store.bindings.single()
+        assertEquals("simkl:movie:64032", binding.remoteId)
+        assertEquals(64032, binding.remoteIds?.simkl)
+        assertEquals(10437, binding.remoteIds?.tmdb)
+        assertEquals(1, source.refreshCalls)
+    }
+
     @Test fun applyRemoteToEpisodesRefreshesLiveSimklStateOnOpen() = runBlocking {
         val url = "/show/staffel-1/episode-1"
         val titleKey = titleUrl(url)

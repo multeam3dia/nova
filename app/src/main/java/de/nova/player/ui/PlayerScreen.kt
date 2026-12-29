@@ -17,6 +17,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -70,6 +71,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -188,6 +190,7 @@ private data class NowPlaying(
 
 /** How long the phone skip button stays after a skip segment starts. */
 private const val PHONE_SKIP_VISIBLE_MS = 6_000L
+private const val LOCK_UNLOCK_VISIBLE_MS = 4_000L
 
 private sealed interface PlayState {
     data object Loading : PlayState
@@ -286,6 +289,9 @@ fun PlayerScreen(
     var paused by remember { mutableStateOf(false) }
     // Lock hides the controls and lets no tap open them on a phone.
     var controlsLocked by remember(now.url) { mutableStateOf(false) }
+    // The unlock button hides after a short time and returns on a tap.
+    var lockHintTick by remember(now.url) { mutableIntStateOf(0) }
+    var lockUnlockVisible by remember(now.url) { mutableStateOf(false) }
     // Set while another player is being opened, so Nova does not enter PiP.
     var externalHandoff by remember { mutableStateOf(false) }
     var externalChecking by remember { mutableStateOf(false) }
@@ -374,6 +380,18 @@ fun PlayerScreen(
             delay(4000)
             chrome = false
         }
+    }
+
+    // The unlock button shows after locking and after each tap, then it hides
+    // again like the controls in Streamflix.
+    LaunchedEffect(controlsLocked, lockHintTick) {
+        if (!controlsLocked) {
+            lockUnlockVisible = false
+            return@LaunchedEffect
+        }
+        lockUnlockVisible = true
+        delay(LOCK_UNLOCK_VISIBLE_MS)
+        lockUnlockVisible = false
     }
 
     // A film is longer than the screen timeout of a TV. On the phone the
@@ -1633,8 +1651,19 @@ fun PlayerScreen(
             )
         }
 
-        // While locked, only the unlock button is shown.
+        // While locked, a tap shows the unlock button again and nothing else.
         if (!isTv && controlsLocked && !inPip) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(now.url) {
+                        detectTapGestures { lockHintTick += 1 }
+                    }
+            )
+        }
+
+        // The unlock button hides after a short time.
+        if (!isTv && controlsLocked && !inPip && lockUnlockVisible) {
             Surface(
                 shape = CircleShape,
                 color = Color.Black.copy(alpha = 0.65f),

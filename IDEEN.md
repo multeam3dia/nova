@@ -983,6 +983,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.128 (29.12.2026)
+
+- Simkl: Ein Titel, den Simkl über die IDs (z. B. TMDB) findet, aber noch nicht im Konto hat, wird jetzt zugeordnet. Bisher galt diese Antwort als „nicht gefunden“, deshalb blieben solche Titel wie „Die Muppets Weihnachtsgeschichte“ ohne Zuordnung.
+- Smartphone-Player: Nach dem Sperren verschwindet der Entsperren-Knopf nach kurzer Zeit. Ein Tippen auf das Bild zeigt ihn wieder, entsperrt aber nicht versehentlich.
+
 ## Stand 0.9.127 (29.12.2026)
 
 - Diagnose: Ein gespeicherter Absturz von vor einem App-Update wird beim ersten Start gelöscht und nicht mehr angezeigt. Ein neuer Absturz erscheint weiterhin einmal beim direkten nächsten Start.

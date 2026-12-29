@@ -282,14 +282,14 @@ class SimklTrackerTest {
         assertTrue(body.contains("\"title\":\"Dexter\""))
     }
 
-    @Test fun refreshTitleParsesAnimeAndNotFound() = runBlocking {
+    @Test fun refreshTitleKeepsSimklMatchOutsideLibraryAndDropsNotFound() = runBlocking {
         var call = 0
         Net.jsonTransport = { _, _, _ ->
             call++
-            if (call == 1) {
-                """[{"result":true,"simkl":439744,"list":"watching","seasons":[{"number":1,"episodes":[{"number":26,"watched":true,"last_watched_at":"2026-01-02T00:00:00Z"}]}]}]"""
-            } else {
-                """[{"result":false,"simkl":53536,"list":null}]"""
+            when (call) {
+                1 -> """[{"result":true,"simkl":439744,"list":"watching","seasons":[{"number":1,"episodes":[{"number":26,"watched":true,"last_watched_at":"2026-01-02T00:00:00Z"}]}]}]"""
+                2 -> """[{"result":false,"simkl":53536,"list":null}]"""
+                else -> """[{"result":"not_found"}]"""
             }
         }
         val title = TrackingTitle(
@@ -299,7 +299,35 @@ class SimklTrackerTest {
         val item = tracker.refreshTitle(auth, title, TrackKind.ANIME)!!.item!!
         assertEquals("mal:25777", item.bucket)
         assertEquals(setOf(MediaKey(null, 26)), item.watched)
+        val matched = tracker.refreshTitle(auth, title, TrackKind.ANIME)!!.item!!
+        assertEquals(53536, matched.ids.simkl)
+        assertTrue(matched.watched.isEmpty())
+        assertNull(matched.status)
         assertNull(tracker.refreshTitle(auth, title, TrackKind.ANIME)?.item)
+    }
+
+    @Test fun refreshTitleMatchesMovieByTmdbIdWithoutLibraryEntry() = runBlocking {
+        var body = ""
+        Net.jsonTransport = { url, _, json ->
+            assertTrue(url.startsWith("https://api.simkl.com/sync/watched?"))
+            body = json
+            """[{"ids":{"imdb":"tt0104940","tmdb":10437},"result":false,"simkl":64032,"list":null,"last_watched_at":null}]"""
+        }
+        val title = TrackingTitle(
+            "/filme/10437-die-muppets-weihnachtsgeschichte-stream",
+            "Die Muppets Weihnachtsgeschichte", Kind.MOVIE, SourceId.HD_FILME, 1992,
+            TrackingIds(imdb = "tt0104940", tmdb = 10437), null
+        )
+        val item = tracker.refreshTitle(auth, title, TrackKind.MOVIE)!!.item!!
+        assertEquals("simkl:movie:64032", item.remoteId)
+        assertEquals(TrackKind.MOVIE, item.kind)
+        assertEquals(64032, item.ids.simkl)
+        assertEquals(10437, item.ids.tmdb)
+        assertEquals("tt0104940", item.ids.imdb)
+        assertTrue(item.watched.isEmpty())
+        assertNull(item.status)
+        assertTrue(body.contains("\"tmdb\":10437"))
+        assertTrue(body.contains("\"imdb\":\"tt0104940\""))
     }
 
     @Test fun refreshTitleRejectsUnexpectedResponse() = runBlocking {
