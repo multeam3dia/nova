@@ -1,5 +1,6 @@
 package de.nova.player.player
 
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import de.nova.player.core.Net
 import de.nova.player.core.Stream
@@ -23,6 +24,7 @@ internal fun playbackHeaders(stream: Stream, defaultUserAgent: String = Net.UA):
     }
 
 /** Builds the player data source with one User-Agent header only. */
+@androidx.annotation.OptIn(UnstableApi::class)
 internal fun playbackDataSourceFactory(stream: Stream): OkHttpDataSource.Factory =
     OkHttpDataSource.Factory(Net.streamClient)
         .setDefaultRequestProperties(playbackHeaders(stream))

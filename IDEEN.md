@@ -983,6 +983,10 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.126 (29.12.2026)
+
+- Build: Die neue Kopfzeilen-Hilfsklasse für den Player ist jetzt für die Media3-API freigegeben, damit Lint durchläuft. Für die App selbst ändert sich gegenüber 0.9.125 nichts.
+
 ## Stand 0.9.125 (29.12.2026)
 
 - HD-Filme: Die Wiedergabe über dr0pstream, superplayer und MixDrop klappt jetzt. Der Player hat den User-Agent doppelt gesendet (`setUserAgent` und zusätzlich in den Kopfzeilen); die CDN der Hoster lehnen doppelte Kopfzeilen mit HTTP 403 ab. Jetzt wird er nur einmal gesendet, wie bei Streamflix.
