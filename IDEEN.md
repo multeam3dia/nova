@@ -983,6 +983,10 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.127 (29.12.2026)
+
+- Diagnose: Ein gespeicherter Absturz von vor einem App-Update wird beim ersten Start gelöscht und nicht mehr angezeigt. Ein neuer Absturz erscheint weiterhin einmal beim direkten nächsten Start.
+
 ## Stand 0.9.126 (29.12.2026)
 
 - Build: Die neue Kopfzeilen-Hilfsklasse für den Player ist jetzt für die Media3-API freigegeben, damit Lint durchläuft. Für die App selbst ändert sich gegenüber 0.9.125 nichts.

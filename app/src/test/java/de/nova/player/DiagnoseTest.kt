@@ -103,6 +103,32 @@ class DiagnoseTest {
     }
 
     @Test
+    fun crashFromBeforeUpdateIsRemovedWithoutShowing() {
+        val file = File.createTempFile("nova-crash", ".txt")
+        file.writeText("26.12. 06:14:16 #3 Absturz in main\nIllegalStateException: Alt")
+        Diagnose.loadCrash(file, file.lastModified() + 1_000L)
+        assertFalse(Diagnose.hasCrash())
+        assertFalse(Diagnose.dump().contains("Absturz in main"))
+        assertFalse(file.exists())
+        assertNull(Diagnose.takeCrashFile(file, file.lastModified() + 1_000L))
+    }
+
+    @Test
+    fun crashAfterUpdateIsShownOnceOnNextStart() {
+        val file = File.createTempFile("nova-crash", ".txt")
+        file.writeText("29.12. 08:00:00 #4 Absturz in main\nIllegalStateException: Neu")
+        val updatedAt = file.lastModified() - 1_000L
+        Diagnose.loadCrash(file, updatedAt)
+        assertTrue(Diagnose.hasCrash())
+        assertTrue(Diagnose.dump().contains("Absturz in main"))
+        assertFalse(file.exists())
+        Diagnose.clear()
+        Diagnose.loadCrash(file, updatedAt)
+        assertFalse(Diagnose.hasCrash())
+        file.delete()
+    }
+
+    @Test
     fun recordUsesScubbedMessage() {
         Diagnose.record("Test", IllegalStateException("Abruf https://geheim.example/x fehlgeschlagen"))
         val dump = Diagnose.dump()

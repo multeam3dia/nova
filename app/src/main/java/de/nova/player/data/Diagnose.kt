@@ -39,9 +39,12 @@ object Diagnose {
         synchronized(this) {
             if (installed) return
             installed = true
-            // A crash is shown on the next start and then removed. Keeping the
-            // file would put the same old entry on top of every protocol.
-            loadCrash(crashFile)
+            // A crash is shown on the next start and then removed. A crash from
+            // before an app update is removed without showing it.
+            val updatedAt = runCatching {
+                app.packageManager.getPackageInfo(app.packageName, 0).lastUpdateTime
+            }.getOrDefault(0L)
+            loadCrash(crashFile, updatedAt)
         }
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
@@ -91,14 +94,18 @@ object Diagnose {
         runCatching { crashFile?.delete() }
     }
 
-    internal fun loadCrash(file: File?) {
-        synchronized(this) { lastCrash = takeCrashFile(file) }
+    internal fun loadCrash(file: File?, discardBefore: Long = 0L) {
+        synchronized(this) { lastCrash = takeCrashFile(file, discardBefore) }
     }
 
-    /** Reads a saved crash once and deletes the file, so it is not repeated. */
-    internal fun takeCrashFile(file: File?): String? {
+    /**
+     * Reads a saved crash once and deletes the file, so it is not repeated.
+     * A crash older than [discardBefore] (the last app update) is dropped.
+     */
+    internal fun takeCrashFile(file: File?, discardBefore: Long = 0L): String? {
         val text = runCatching {
-            file?.takeIf { it.isFile }?.readText()?.trim()
+            file?.takeIf { it.isFile && it.lastModified() >= discardBefore }
+                ?.readText()?.trim()
         }.getOrNull()
         runCatching { file?.delete() }
         return text?.takeIf { it.isNotBlank() }
