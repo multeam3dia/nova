@@ -274,4 +274,29 @@ class AnimeEpisodeMapTest {
         val rules = fetchMalRelationRules(16498)
         assertEquals(listOf(MalRelationRule(26, 37, 25777, 1, 12)), rules)
     }
+
+    @Test
+    fun openEndedRuleMapsLaterSeasonToOwnEntry() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            assertTrue(url.endsWith("/relation-rules/34572"))
+            """{"statusCode":200,"found":true,"rules":[{"from":{"start":171},"to":{"malId":61967,"start":1}}]}"""
+        }
+        val rules = fetchMalRelationRules(34572)
+        assertEquals(listOf(MalRelationRule(171, Int.MAX_VALUE, 61967, 1, Int.MAX_VALUE)), rules)
+        val seasons = listOf(Season("Staffel 1", "s1", 1), Season("Staffel 2", "s2", 2))
+        val mapper = AnimeEpisodeMapper(
+            store = AnimeEpisodeMapStore({ null }, {}),
+            loadDetails = { _, _ -> details(SourceId.ANIWORLD, seasons) },
+            loadEpisodes = { _, url -> if (url == "s1") episodes(1, 170) else episodes(2, 12) },
+            loadRules = { rules }
+        )
+        val first = mapper.map("https://aniworld.to/anime/black-clover", SourceId.ANIWORLD, 34572, 2, 1)
+        assertEquals(61967, first?.malId)
+        assertEquals(1, first?.episode)
+        assertEquals(171, first?.absoluteEpisode)
+        assertTrue(first?.ruleApplied == true)
+        val second = mapper.map("https://aniworld.to/anime/black-clover", SourceId.ANIWORLD, 34572, 2, 2)
+        assertEquals(61967, second?.malId)
+        assertEquals(2, second?.episode)
+    }
 }

@@ -4,6 +4,7 @@ import de.nova.player.core.HttpError
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
 import de.nova.player.core.SourceId
+import de.nova.player.metadata.ServiceEpisode
 import de.nova.player.tracking.MediaKey
 import de.nova.player.tracking.PlaybackSignal
 import de.nova.player.tracking.PushCommand
@@ -343,6 +344,28 @@ class SimklTrackerTest {
             failed = true
         }
         assertTrue(failed)
+    }
+
+    @Test fun animePullRequestsTvdbMappingAndKeepsCoordinates() = runBlocking {
+        val urls = mutableListOf<String>()
+        Net.apiTransport = { url, _, _ ->
+            urls += url
+            when {
+                url.contains("/sync/all-items/anime") -> """{"anime":[{"show":{"title":"Black Clover 2nd Season","year":2019,"ids":{"simkl":2829490,"mal":61967,"tvdb":331753,"tmdb":336735}},"mapped_tvdb_seasons":[5],"status":"watching","episodes":[{"number":1,"tvdb":{"season":5,"episode":1},"last_watched_at":"2026-01-02T00:00:00Z"},{"number":2,"tvdb":{"season":5,"episode":2}}]}]}"""
+                url.contains("/sync/all-items/shows") -> """{"shows":[]}"""
+                url.contains("/sync/all-items/movies") -> """{"movies":[]}"""
+                else -> "[]"
+            }
+        }
+        val snapshot = tracker.pull(auth)
+        val anime = snapshot.items.single()
+        assertEquals("mal:61967", anime.bucket)
+        assertEquals(listOf(5), anime.mappedTvdbSeasons)
+        assertEquals(ServiceEpisode(5, 1), anime.tvdbEpisodes[MediaKey(null, 1)])
+        assertEquals(ServiceEpisode(5, 2), anime.tvdbEpisodes[MediaKey(null, 2)])
+        assertEquals(setOf(MediaKey(null, 1)), anime.watched)
+        val animeUrl = urls.first { it.contains("/sync/all-items/anime") }
+        assertTrue(animeUrl.contains("extended=full_anime_seasons"))
     }
 
     @Test fun pullAsksForExternalIdsAndEpisodes() = runBlocking {

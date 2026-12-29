@@ -168,6 +168,7 @@ import de.nova.player.source.ContentSource
 import de.nova.player.source.Sources
 import de.nova.player.tracking.PlaybackContext
 import de.nova.player.tracking.PlaybackStart
+import de.nova.player.tracking.TrackingKeys
 import de.nova.player.tracking.TrackingPlan
 import de.nova.player.tracking.TrackingPlaybackReporter
 import de.nova.player.tracking.TrackingSelection
@@ -250,15 +251,24 @@ fun PlayerScreen(
     val reporter = remember(prefs.profile, now.url) {
         TrackingPlaybackReporter(prefs.profile, app.trackingRecorder)
     }
-    fun playbackContextFor(play: NowPlaying): PlaybackContext = PlaybackContext(
-        titleKey = runCatching { Sources.byId(source.id).titleUrl(play.url) }.getOrDefault(play.url),
-        kind = kind,
-        title = showTitle.ifBlank { play.title },
-        source = source.id,
-        season = play.season,
-        number = play.number,
-        episodeKey = play.url
-    )
+    fun playbackContextFor(play: NowPlaying): PlaybackContext {
+        val baseKey = runCatching { Sources.byId(source.id).titleUrl(play.url) }
+            .getOrDefault(play.url)
+        val embeddedFilm = kind != Kind.MOVIE && play.season <= 0 && play.number > 0
+        return PlaybackContext(
+            titleKey = TrackingKeys.titleKey(baseKey, kind, play.season, play.number),
+            kind = if (embeddedFilm) TrackingKeys.filmKind(kind) else kind,
+            title = if (embeddedFilm) {
+                play.title.ifBlank { showTitle }
+            } else {
+                showTitle.ifBlank { play.title }
+            },
+            source = source.id,
+            season = play.season,
+            number = play.number,
+            episodeKey = play.url
+        )
+    }
     LaunchedEffect(now.url, trackingPlan.active, prefs.profile) {
         remotePercent = if (trackingPlan.active) {
             app.tracking.resumePercent(prefs.profile, now.url)

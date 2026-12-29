@@ -1,5 +1,8 @@
 package de.nova.player.tracking
 
+import de.nova.player.core.Kind
+import de.nova.player.metadata.ServiceEpisode
+
 enum class TrackingService { SIMKL, MDBLIST, MAL }
 
 enum class MediaScope { VIDEO, ANIME }
@@ -63,8 +66,27 @@ data class RemoteItem(
     val status: WatchStatus? = null,
     val watched: Set<MediaKey> = emptySet(),
     val watchedAt: Map<MediaKey, Long> = emptyMap(),
-    val resume: List<RemoteResume> = emptyList()
+    val resume: List<RemoteResume> = emptyList(),
+    val tvdbEpisodes: Map<MediaKey, ServiceEpisode> = emptyMap(),
+    val mappedTvdbSeasons: List<Int> = emptyList()
 )
+
+/** Keys for films that live inside the "Filme" list of a series or anime. */
+object TrackingKeys {
+    private const val FILM_MARKER = "#film="
+
+    fun titleKey(seriesTitleKey: String, kind: Kind, season: Int, number: Int): String =
+        if (kind != Kind.MOVIE && season <= 0 && number > 0) filmKey(seriesTitleKey, number)
+        else seriesTitleKey
+
+    fun filmKey(seriesTitleKey: String, number: Int): String =
+        "$seriesTitleKey$FILM_MARKER$number"
+
+    fun isFilmKey(key: String): Boolean = key.contains(FILM_MARKER)
+
+    /** Series films are resolved as movies; anime films keep their anime metadata. */
+    fun filmKind(kind: Kind): Kind = if (kind == Kind.SERIES) Kind.MOVIE else kind
+}
 
 data class RemoteRef(
     val kind: TrackKind,

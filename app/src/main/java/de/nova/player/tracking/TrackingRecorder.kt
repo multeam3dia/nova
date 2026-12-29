@@ -76,15 +76,22 @@ class TrackingRecorder(
         watch: Boolean
     ): TrackingIntent? {
         val source = runCatching { SourceId.valueOf(entry.source) }.getOrNull()
-        val titleKey = source?.let {
+        val baseKey = source?.let {
             runCatching { Sources.byId(it).titleUrl(entry.url) }.getOrNull()
         }
-        if (source == null || titleKey.isNullOrBlank()) {
+        if (source == null || baseKey.isNullOrBlank()) {
             logSkippedUrl(entry.url)
             return null
         }
-        val kind = runCatching { Kind.valueOf(entry.kind) }.getOrNull() ?: return null
-        val title = entry.showTitle.ifBlank { entry.title }
+        val originalKind = runCatching { Kind.valueOf(entry.kind) }.getOrNull() ?: return null
+        val embeddedFilm = originalKind != Kind.MOVIE && entry.season <= 0 && entry.number > 0
+        val titleKey = TrackingKeys.titleKey(baseKey, originalKind, entry.season, entry.number)
+        val kind = if (embeddedFilm) TrackingKeys.filmKind(originalKind) else originalKind
+        val title = if (embeddedFilm) {
+            entry.title.ifBlank { entry.showTitle }
+        } else {
+            entry.showTitle.ifBlank { entry.title }
+        }
         return if (watch) {
             TrackingIntent.Watch(
                 titleKey = titleKey,

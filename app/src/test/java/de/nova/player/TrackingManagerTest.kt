@@ -438,6 +438,115 @@ class TrackingManagerTest {
         assertTrue(library.progress.first { it.key == "ep2" }.finished)
     }
 
+    @Test fun simklSplitAnimeSeasonsBindByTvdbCoordinatesWithoutMalRules() = runBlocking {
+        val lookup = object : Lookup() {
+            override suspend fun metadata(
+                kind: Kind,
+                titleUrl: String,
+                title: String,
+                source: SourceId
+            ) = TitleMetadata(
+                titleUrl, "Black Clover", 2017, kind, source, "tt7441658",
+                ExternalIds(
+                    imdb = "tt7441658", tmdb = 73223, tvdb = 331753, mal = 34572
+                ),
+                MetadataStatus.FILLED, MetadataOrigin.MDBLIST, 1L, null, null
+            )
+        }
+        val base = RemoteItem(
+            remoteId = "simkl:anime:644079", kind = TrackKind.ANIME,
+            ids = TrackingIds(
+                imdb = "tt7441658", tmdb = 73223, tvdb = 331753, mal = 34572, simkl = 644079
+            ),
+            title = "Black Clover", year = 2017, bucket = "mal:34572",
+            tvdbEpisodes = mapOf(MediaKey(null, 1) to ServiceEpisode(1, 1))
+        )
+        val split = RemoteItem(
+            remoteId = "simkl:anime:2829490", kind = TrackKind.ANIME,
+            ids = TrackingIds(
+                imdb = "tt7441658", tmdb = 336735, tvdb = 331753, mal = 61967, simkl = 2829490
+            ),
+            title = "Black Clover 2nd Season", year = 2019, bucket = "mal:61967",
+            watched = setOf(MediaKey(null, 1)),
+            watchedAt = mapOf(MediaKey(null, 1) to 5_000L),
+            tvdbEpisodes = mapOf(MediaKey(null, 1) to ServiceEpisode(5, 1)),
+            mappedTvdbSeasons = listOf(5)
+        )
+        val source = Provider(TrackingService.SIMKL).apply {
+            snapshot = RemoteSnapshot(TrackingService.SIMKL, listOf(base, split), 1L)
+        }
+        val store = MemoryStore()
+        val ep1 = entry(
+            key = "ep1", season = 1, number = 1, finished = false, positionMs = 50_000L,
+            kind = Kind.ANIME, url = "/anime/show/staffel-1/episode-1"
+        )
+        val ep5 = entry(
+            key = "ep5", season = 5, number = 1, finished = false, positionMs = 50_000L,
+            kind = Kind.ANIME, url = "/anime/show/staffel-5/episode-1"
+        )
+        val library = ProgressPort(listOf(ep1, ep5))
+        manager(
+            TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL),
+            store, listOf(source), library, lookup
+        ).sync("p")
+        val bindings = store.bindings.filter { it.service == TrackingService.SIMKL }
+        assertEquals(setOf("mal:34572", "mal:61967"), bindings.map { it.bucket }.toSet())
+        assertEquals(
+            "simkl:anime:2829490",
+            bindings.first { it.bucket == "mal:61967" }.remoteId
+        )
+        assertFalse(library.progress.first { it.key == "ep1" }.finished)
+        assertTrue(library.progress.first { it.key == "ep5" }.finished)
+    }
+
+    @Test fun filmInMoviesListUsesOwnMetadataAndMovieTarget() = runBlocking {
+        val lookup = object : Lookup() {
+            override suspend fun metadata(
+                kind: Kind,
+                titleUrl: String,
+                title: String,
+                source: SourceId
+            ): TitleMetadata {
+                if (titleUrl.contains("#film=")) {
+                    assertEquals(Kind.MOVIE, kind)
+                    assertEquals("Der Film", title)
+                    return TitleMetadata(
+                        titleUrl, title, 2020, Kind.MOVIE, source, "tt555",
+                        ExternalIds(imdb = "tt555", tmdb = 555),
+                        MetadataStatus.FILLED, MetadataOrigin.TMDB, 1L, null, null
+                    )
+                }
+                return super.metadata(kind, titleUrl, title, source)
+            }
+        }
+        val film = ProgressEntry(
+            key = "/serie/show/staffel-0/episode-5", title = "Der Film", showTitle = "Show",
+            url = "/serie/show/staffel-0/episode-5", source = SourceId.SERIENSTREAM.name,
+            kind = Kind.SERIES.name, season = 0, number = 5,
+            positionMs = 1_000L, durationMs = 100_000L
+        )
+        val remote = RemoteItem(
+            remoteId = "simkl:movie:555", kind = TrackKind.MOVIE,
+            ids = TrackingIds(imdb = "tt555", tmdb = 555), title = "Der Film",
+            watched = setOf(MediaKey.MOVIE), watchedAt = mapOf(MediaKey.MOVIE to 9_000L)
+        )
+        val source = Provider(TrackingService.SIMKL).apply {
+            snapshot = RemoteSnapshot(TrackingService.SIMKL, listOf(remote), 1L)
+        }
+        val store = MemoryStore()
+        val library = ProgressPort(listOf(film))
+        val report = manager(
+            TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL),
+            store, listOf(source), library, lookup
+        ).sync("p")
+        val binding = store.bindings.single()
+        assertTrue(binding.titleKey.endsWith("#film=5"))
+        assertEquals("title", binding.bucket)
+        assertEquals("simkl:movie:555", binding.remoteId)
+        assertTrue(library.progress.single { it.key == film.key }.finished)
+        assertEquals(0, report.unassigned)
+    }
+
     @Test fun conflictResolveLocalQueuesPushAndRemoteAppliesWithoutEcho() = runBlocking {
         val localEntry = entry(finished = false, positionMs = 50_000L, durationMs = 100_000L)
         val conflictTitle = titleUrl(localEntry.url)

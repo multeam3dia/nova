@@ -70,6 +70,7 @@ import de.nova.player.tracking.TokenRefresher
 import de.nova.player.tracking.TrackerProvider
 import de.nova.player.tracking.TrackingAuthManager
 import de.nova.player.tracking.TrackingCoordinator
+import de.nova.player.tracking.TrackingKeys
 import de.nova.player.tracking.TrackingManager
 import de.nova.player.tracking.TrackingMediaLookup
 import de.nova.player.tracking.TrackingRecorder
@@ -471,7 +472,11 @@ class NovaApp : Application(), ImageLoaderFactory {
                 titleUrl: String,
                 title: String,
                 source: SourceId
-            ): TitleMetadata? = metadataService.resolve(kind, titleUrl, title, source)
+            ): TitleMetadata? = if (TrackingKeys.isFilmKey(titleUrl)) {
+                metadataService.resolveByTitle(kind, titleUrl, title, source)
+            } else {
+                metadataService.resolve(kind, titleUrl, title, source)
+            }
 
             override suspend fun malEpisode(
                 titleUrl: String,

@@ -1022,6 +1022,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.135 (29.12.2026)
+
+- Tracking: Filme in der „Filme“-Liste einer Serie oder eines Anime werden jetzt wie eigene Titel behandelt. Nova lädt ihre Metadaten über den Filmtitel und ordnet sie als Film zu (Anime-Filme mit MAL-Kennung weiter als Anime). Das gilt für Metadaten, Wiedergabe, Verlauf und alle Tracking-Dienste.
+- Tracking: Simkl-Einträge, die eine Anime-Staffel als eigenen Titel führen (zum Beispiel Black Clover Staffel 5), werden über die TVDB-Koordinaten der Folgen erkannt und getrennt zugeordnet. Dazu liest Nova jetzt die erweiterte Anime-Season-Zuordnung von Simkl mit. Regeln mit offenem Ende („ab Folge 171“) werden nicht mehr verworfen.
+- Hinweis: Echte Konto- und Gerätetests mit Simkl, MAL und MDBList stehen weiter aus; die Änderungen sind über Unit-Tests mit angenommenen Antworten geprüft.
+
 ## Stand 0.9.134 (29.12.2026)
 
 - Tracking: Nach dem Zuordnen eines Titels startet Nova den Abgleich sofort selbst im Hintergrund. Er läuft auch weiter, wenn die Detailseite schon geschlossen ist. Die offene Meldung „Zuordnung fehlt“ verschwindet danach, sobald der Dienst den Eintrag angenommen hat.

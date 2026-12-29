@@ -2,6 +2,7 @@ package de.nova.player
 
 import de.nova.player.core.Kind
 import de.nova.player.core.SourceId
+import de.nova.player.metadata.ServiceEpisode
 import de.nova.player.tracking.MediaKey
 import de.nova.player.tracking.PlaybackSignal
 import de.nova.player.tracking.RemoteItem
@@ -91,7 +92,9 @@ class TrackingPersistenceTest {
             remoteId = "simkl:show:11121", kind = TrackKind.SHOW,
             ids = TrackingIds(imdb = "tt0773262", tmdb = 1405, simkl = 11121),
             title = "Dexter", year = 2006, bucket = "title",
-            watched = setOf(MediaKey(1, 1))
+            watched = setOf(MediaKey(1, 1)),
+            tvdbEpisodes = mapOf(MediaKey(null, 1) to ServiceEpisode(5, 1)),
+            mappedTvdbSeasons = listOf(5)
         )
         val snapshot = RemoteSnapshot(TrackingService.SIMKL, listOf(item), 1L)
         assertEquals(snapshot, TrackingCodec.decodeRemoteSnapshot(TrackingCodec.encodeRemoteSnapshot(snapshot)))

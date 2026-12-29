@@ -223,6 +223,30 @@ class TrackingManager(
         }
     }
 
+    private data class EntryIdentity(
+        val source: SourceId,
+        val titleKey: String,
+        val kind: Kind,
+        val title: String
+    )
+
+    private fun progressIdentity(entry: ProgressEntry): EntryIdentity? {
+        val source = runCatching { SourceId.valueOf(entry.source) }.getOrNull() ?: return null
+        val kind = runCatching { Kind.valueOf(entry.kind) }.getOrNull() ?: return null
+        val baseKey = runCatching { Sources.byId(source).titleUrl(entry.url) }.getOrNull() ?: return null
+        val embeddedFilm = kind != Kind.MOVIE && entry.season <= 0 && entry.number > 0
+        return EntryIdentity(
+            source = source,
+            titleKey = TrackingKeys.titleKey(baseKey, kind, entry.season, entry.number),
+            kind = if (embeddedFilm) TrackingKeys.filmKind(kind) else kind,
+            title = if (embeddedFilm) {
+                entry.title.ifBlank { entry.showTitle }
+            } else {
+                entry.showTitle.ifBlank { entry.title }
+            }
+        )
+    }
+
     private suspend fun collectLocalTitles(profile: String): List<LocalTitle> {
         class Accum(val text: String) {
             val progress = mutableListOf<ProgressEntry>()
@@ -231,11 +255,9 @@ class TrackingManager(
 
         val groups = LinkedHashMap<Triple<String, Kind, SourceId>, Accum>()
         for (entry in libraryPort.progress(profile)) {
-            val source = runCatching { SourceId.valueOf(entry.source) }.getOrNull() ?: continue
-            val kind = runCatching { Kind.valueOf(entry.kind) }.getOrNull() ?: continue
-            val titleKey = runCatching { Sources.byId(source).titleUrl(entry.url) }.getOrNull() ?: continue
-            val key = Triple(titleKey, kind, source)
-            val accum = groups.getOrPut(key) { Accum(entry.showTitle.ifBlank { entry.title }) }
+            val identity = progressIdentity(entry) ?: continue
+            val key = Triple(identity.titleKey, identity.kind, identity.source)
+            val accum = groups.getOrPut(key) { Accum(identity.title) }
             accum.progress += entry
         }
         for (entry in libraryPort.watchlist(profile)) {
@@ -294,6 +316,26 @@ class TrackingManager(
                 } ?: continue
                 if (addAutoBinding(profile, local, service, item, target.key, known, bindings)) {
                     added = true
+                }
+            }
+            // Simkl stores split anime seasons as separate titles. Their TVDB
+            // coordinates show which source episodes belong to which entry,
+            // even when no MAL relation rule exists.
+            if (service == TrackingService.SIMKL && local.kind == Kind.ANIME) {
+                for (entry in local.progress) {
+                    if (entry.season <= 0 || entry.number <= 0) continue
+                    for (item in snapshot.items) {
+                        if (item.kind != TrackKind.ANIME) continue
+                        val key = item.tvdbEpisodes.entries
+                            .firstOrNull { (_, coordinate) ->
+                                coordinate.season == entry.season &&
+                                    coordinate.episode == entry.number
+                            }?.key ?: continue
+                        if (!sharesAnyId(local.resolved.ids, item.ids)) continue
+                        if (addAutoBinding(profile, local, service, item, key, known, bindings)) {
+                            added = true
+                        }
+                    }
                 }
             }
             if (!added) {
@@ -420,7 +462,7 @@ class TrackingManager(
                 }
             if (remote == null && !binding.manual) continue
             if (remote != null) boundItems += remote.remoteId to remote.bucket
-            val mapping = mapLocalEntries(local, service, binding)
+            val mapping = mapLocalEntries(local, service, binding, snapshot)
             val localState = localState(profile, mapping, service, storedResume = true)
             val fullRemote = if (remote != null) remoteState(remote) else TrackingState()
             val known = mapping.keys
@@ -537,7 +579,7 @@ class TrackingManager(
                         idsMatch(local.resolved.ids, it.ids)
                 }
             if (remote == null && !binding.manual) continue
-            val mapping = mapLocalEntries(local, service, binding)
+            val mapping = mapLocalEntries(local, service, binding, snapshot)
             val localState = localState(profile, mapping, service, storedResume = false).forCapabilities(caps)
             val targetState = (if (remote != null) remoteState(remote) else TrackingState())
                 .forCapabilities(caps)
@@ -875,13 +917,15 @@ class TrackingManager(
         val snapshot = store.remote(profile, TrackingService.MAL)
         for (entry in libraryPort.progress(profile)) {
             if (!entry.finished) continue
-            val source = runCatching { SourceId.valueOf(entry.source) }.getOrNull() ?: continue
-            val kind = runCatching { Kind.valueOf(entry.kind) }.getOrNull() ?: continue
-            val titleKey = runCatching { Sources.byId(source).titleUrl(entry.url) }.getOrNull() ?: continue
-            val localTitle = if (titleKey == title.titleKey && kind == title.kind && source == title.source) {
+            val identity = progressIdentity(entry) ?: continue
+            val localTitle = if (identity.titleKey == title.titleKey &&
+                identity.kind == title.kind && identity.source == title.source
+            ) {
                 title
             } else {
-                resolver.resolveTitle(profile, kind, titleKey, entry.showTitle.ifBlank { entry.title }, source) ?: continue
+                resolver.resolveTitle(
+                    profile, identity.kind, identity.titleKey, identity.title, identity.source
+                ) ?: continue
             }
             val target = deliveredTarget(
                 profile, localTitle, TrackingService.MAL, entry.season, entry.number, snapshot, bindings
@@ -1029,17 +1073,19 @@ class TrackingManager(
         val bindings = store.bindings(profile)
         val snapshot = store.remote(profile, conflict.service)
         for (entry in libraryPort.progress(profile)) {
-            val source = runCatching { SourceId.valueOf(entry.source) }.getOrNull() ?: continue
-            val kind = runCatching { Kind.valueOf(entry.kind) }.getOrNull() ?: continue
-            val key = runCatching { Sources.byId(source).titleUrl(entry.url) }.getOrNull() ?: continue
-            if (key != conflict.titleKey) continue
-            val title = resolver.resolveTitle(profile, kind, key, entry.showTitle.ifBlank { entry.title }, source) ?: continue
+            val identity = progressIdentity(entry) ?: continue
+            if (identity.titleKey != conflict.titleKey) continue
+            val title = resolver.resolveTitle(
+                profile, identity.kind, identity.titleKey, identity.title, identity.source
+            ) ?: continue
             val target = deliveredTarget(
                 profile, title, conflict.service, entry.season, entry.number, snapshot, bindings
             ) ?: continue
             if (target.ref.bucket != conflict.bucket) continue
             if (conflict.mediaKey != null && target.key != conflict.mediaKey) continue
-            return ConflictContext(title, kind, source, entry.season, entry.number, entry.url, entry)
+            return ConflictContext(
+                title, identity.kind, identity.source, entry.season, entry.number, entry.url, entry
+            )
         }
         for (watch in libraryPort.watchlist(profile)) {
             val source = runCatching { SourceId.valueOf(watch.source) }.getOrNull() ?: continue
@@ -1130,47 +1176,83 @@ class TrackingManager(
         if (!plan.active) return 0
         val scope = scopeOf(kind)
         val service = plan.imports(scope) ?: return 0
-        val resolvedTitle = resolver.resolveTitle(profile, kind, titleKey, title, source) ?: return 0
+        val hasEmbeddedFilms = kind != Kind.MOVIE && episodes.any {
+            it.season <= 0 && it.number > 0
+        }
+        val resolvedTitle = resolver.resolveTitle(profile, kind, titleKey, title, source)
+        if (resolvedTitle == null && !hasEmbeddedFilms) return 0
         val stored = store.remote(profile, service)
         if (stored == null && !refreshRemote) return 0
-        val snapshot = if (refreshRemote) {
+        val snapshot = if (refreshRemote && resolvedTitle != null) {
             refreshSnapshotForTitle(
                 profile, resolvedTitle, kind, service,
                 stored ?: RemoteSnapshot(service, emptyList(), 0L)
             )
-        } else stored ?: return 0
-        var bindings = store.bindings(profile).filter {
-            it.service == service && it.titleKey == resolvedTitle.titleKey
-        }
-        if (bindings.isEmpty()) {
+        } else stored ?: RemoteSnapshot(service, emptyList(), 0L)
+        val baseTitleKey = resolvedTitle?.titleKey ?: titleKey
+        var bindings = if (resolvedTitle != null) {
+            store.bindings(profile).filter {
+                it.service == service && it.titleKey == resolvedTitle.titleKey
+            }
+        } else emptyList()
+        if (resolvedTitle != null && bindings.isEmpty()) {
             // Opening a detail page is the moment the episodes are known. Find
             // the remote title now, even when it is not in progress or on the
             // watchlist, and import its watched state below.
             bindings = autoBindForTitle(
-                profile, resolvedTitle, kind, title, source, service, snapshot
+                profile, resolvedTitle, kind, title, source, service, snapshot, episodes
             )
         }
-        if (bindings.isEmpty()) return 0
-        val workingTitle = if (kind == Kind.ANIME && resolvedTitle.malId == null) {
+        val workingTitle = if (resolvedTitle != null && kind == Kind.ANIME && resolvedTitle.malId == null) {
             val remoteMal = bindings.firstNotNullOfOrNull { it.remoteIds?.mal }
                 ?: bindings.firstNotNullOfOrNull { snapshotItemFor(snapshot, it)?.ids?.mal }
-                ?: snapshot.items.firstOrNull { it.bucket == bindings.first().bucket }?.ids?.mal
+                ?: bindings.firstOrNull()?.let { binding ->
+                    snapshot.items.firstOrNull { it.bucket == binding.bucket }?.ids?.mal
+                }
             if (remoteMal != null) {
                 resolvedTitle.copy(malId = remoteMal, ids = resolvedTitle.ids.copy(mal = remoteMal))
             } else resolvedTitle
         } else resolvedTitle
         var changed = 0
         for (episode in episodes) {
+            val embeddedFilm = kind != Kind.MOVIE && episode.season <= 0 && episode.number > 0
+            val episodeKind = if (embeddedFilm) TrackingKeys.filmKind(kind) else kind
+            val localTitle: TrackingTitle
+            var localBindings: List<TrackingBinding>
+            if (embeddedFilm) {
+                val filmName = episode.title.ifBlank { title }
+                val filmKey = TrackingKeys.filmKey(baseTitleKey, episode.number)
+                localTitle = resolver.resolveTitle(
+                    profile, episodeKind, filmKey, filmName, source
+                ) ?: continue
+                localBindings = store.bindings(profile).filter {
+                    it.service == service && it.titleKey == filmKey
+                }
+                if (localBindings.isEmpty()) {
+                    localBindings = autoBindForTitle(
+                        profile, localTitle, episodeKind, filmName, source, service,
+                        snapshot, listOf(episode)
+                    )
+                }
+                if (localBindings.isEmpty()) continue
+            } else {
+                localTitle = workingTitle ?: continue
+                localBindings = bindings
+                if (localBindings.isEmpty()) continue
+            }
             var target = deliveredTarget(
-                profile, workingTitle, service, episode.season, episode.number, snapshot, bindings
+                profile, localTitle, service, episode.season, episode.number,
+                snapshot, localBindings
             )
-            if (target == null && kind == Kind.ANIME && service == TrackingService.SIMKL) {
+            if (target == null && !embeddedFilm && kind == Kind.ANIME &&
+                service == TrackingService.SIMKL
+            ) {
                 // A Simkl-only anime has absolute episode numbers. Map the
                 // local episode without a MAL entry when the IDs allow it.
-                val binding = bindings.firstOrNull()
+                val binding = localBindings.firstOrNull()
                 val item = binding?.let { snapshotItemFor(snapshot, it) }
                 val ids = binding?.remoteIds
-                val absolute = resolver.absoluteEpisode(workingTitle, episode.season, episode.number)
+                val absolute = resolver.absoluteEpisode(localTitle, episode.season, episode.number)
                 if (binding != null && item != null && ids != null && absolute != null) {
                     target = TrackingTarget(
                         service,
@@ -1180,7 +1262,9 @@ class TrackingManager(
                 }
             }
             val resolvedTarget = target ?: continue
-            val binding = bindings.firstOrNull { it.bucket == resolvedTarget.ref.bucket } ?: continue
+            val binding = localBindings.firstOrNull { it.bucket == resolvedTarget.ref.bucket }
+                ?: (if (embeddedFilm) localBindings.firstOrNull() else null)
+                ?: continue
             val item = snapshotItemFor(snapshot, binding) ?: snapshot.items.firstOrNull {
                 it.bucket == binding.bucket && idsMatch(resolvedTarget.ref.ids, it.ids)
             } ?: continue
@@ -1268,7 +1352,16 @@ class TrackingManager(
                 "mal:${ids.mal}"
             } else item.bucket
             val resume = if (item.resume.isEmpty()) old?.resume.orEmpty() else item.resume
-            items += item.copy(ids = ids, bucket = bucket, resume = resume)
+            val tvdb = if (item.tvdbEpisodes.isEmpty()) {
+                old?.tvdbEpisodes.orEmpty()
+            } else item.tvdbEpisodes
+            val seasons = if (item.mappedTvdbSeasons.isEmpty()) {
+                old?.mappedTvdbSeasons.orEmpty()
+            } else item.mappedTvdbSeasons
+            items += item.copy(
+                ids = ids, bucket = bucket, resume = resume,
+                tvdbEpisodes = tvdb, mappedTvdbSeasons = seasons
+            )
         }
         val next = stored.copy(items = items, fetchedAt = now())
         store.saveRemote(profile, next)
@@ -1282,36 +1375,84 @@ class TrackingManager(
         localTitle: String,
         source: SourceId,
         service: TrackingService,
-        snapshot: RemoteSnapshot
+        snapshot: RemoteSnapshot,
+        episodes: List<Episode> = emptyList()
     ): List<TrackingBinding> {
         val existing = store.bindings(profile).filter {
             it.service == service && it.titleKey == title.titleKey
         }
-        if (existing.isNotEmpty()) return existing
-        val name = localTitle.ifBlank { title.title }
-        // Only items from the remote account count. A catalog search hit would
-        // create bindings for titles the user does not track.
-        val matched = snapshot.items.firstOrNull { remote ->
-            kindCompatible(kind, remote.kind, service) && idsMatch(title.ids, remote.ids)
-        } ?: bestTitleItem(name, title.year, kind, service, snapshot.items)
-            ?: return emptyList()
-        val binding = TrackingBinding(
-            profile = profile,
-            titleKey = title.titleKey,
-            service = service,
-            bucket = matched.bucket,
-            remoteId = matched.remoteId,
-            manual = false,
-            numbering = numberingFor(kind, null, matched),
-            title = title.title.ifBlank { localTitle },
-            updatedAt = now(),
-            kind = kind,
-            source = source,
-            remoteKind = matched.kind,
-            remoteIds = matched.ids
-        )
-        store.putBinding(binding)
-        return listOf(binding)
+        var added = false
+        if (existing.isEmpty()) {
+            val name = localTitle.ifBlank { title.title }
+            // Only items from the remote account count. A catalog search hit would
+            // create bindings for titles the user does not track.
+            val matched = snapshot.items.firstOrNull { remote ->
+                kindCompatible(kind, remote.kind, service) && idsMatch(title.ids, remote.ids)
+            } ?: bestTitleItem(name, title.year, kind, service, snapshot.items)
+            if (matched != null) {
+                store.putBinding(
+                    TrackingBinding(
+                        profile = profile,
+                        titleKey = title.titleKey,
+                        service = service,
+                        bucket = matched.bucket,
+                        remoteId = matched.remoteId,
+                        manual = false,
+                        numbering = numberingFor(kind, null, matched),
+                        title = title.title.ifBlank { localTitle },
+                        updatedAt = now(),
+                        kind = kind,
+                        source = source,
+                        remoteKind = matched.kind,
+                        remoteIds = matched.ids
+                    )
+                )
+                added = true
+            }
+        }
+        if (service == TrackingService.SIMKL && kind == Kind.ANIME && episodes.isNotEmpty()) {
+            val known = store.bindings(profile)
+                .filter { it.service == service && it.titleKey == title.titleKey }
+                .map { Triple(it.titleKey, it.service, it.bucket) }
+                .toMutableSet()
+            for (episode in episodes) {
+                if (episode.season <= 0 || episode.number <= 0) continue
+                for (item in snapshot.items) {
+                    if (item.kind != TrackKind.ANIME) continue
+                    val key = item.tvdbEpisodes.entries
+                        .firstOrNull { (_, coordinate) ->
+                            coordinate.season == episode.season &&
+                                coordinate.episode == episode.number
+                        }?.key ?: continue
+                    if (!sharesAnyId(title.ids, item.ids)) continue
+                    val mark = Triple(title.titleKey, service, item.bucket)
+                    if (mark in known) continue
+                    store.putBinding(
+                        TrackingBinding(
+                            profile = profile,
+                            titleKey = title.titleKey,
+                            service = service,
+                            bucket = item.bucket,
+                            remoteId = item.remoteId,
+                            manual = false,
+                            numbering = numberingFor(kind, key, item),
+                            title = title.title.ifBlank { localTitle },
+                            updatedAt = now(),
+                            kind = kind,
+                            source = source,
+                            remoteKind = item.kind,
+                            remoteIds = item.ids
+                        )
+                    )
+                    known += mark
+                    added = true
+                }
+            }
+        }
+        val result = store.bindings(profile).filter {
+            it.service == service && it.titleKey == title.titleKey
+        }
+        return if (added) result else existing
     }
 
     suspend fun searchForBinding(
@@ -1394,13 +1535,29 @@ class TrackingManager(
     private suspend fun mapLocalEntries(
         local: LocalTitle,
         service: TrackingService,
-        binding: TrackingBinding
+        binding: TrackingBinding,
+        snapshot: RemoteSnapshot? = null
     ): Map<MediaKey, ProgressEntry> {
         val result = LinkedHashMap<MediaKey, ProgressEntry>()
+        val item = if (service == TrackingService.SIMKL && local.kind == Kind.ANIME) {
+            snapshotItemFor(snapshot, binding)
+        } else null
         for (entry in local.progress) {
             val computed = resolver.target(local.resolved, service, entry.season, entry.number)
+            val tvdbKey = if (service == TrackingService.SIMKL && local.kind == Kind.ANIME &&
+                item != null && entry.season > 0 && entry.number > 0
+            ) {
+                item.tvdbEpisodes.entries.firstOrNull { (_, coordinate) ->
+                    coordinate.season == entry.season && coordinate.episode == entry.number
+                }?.key
+            } else null
             val key = when {
+                service == TrackingService.SIMKL && local.kind == Kind.ANIME &&
+                    item != null && item.tvdbEpisodes.isNotEmpty() -> tvdbKey ?:
+                    if (binding.manual) manualKey(local.kind, entry.season, entry.number, binding)
+                    else null
                 computed != null && (computed.ref.bucket == binding.bucket || binding.manual) -> computed.key
+                tvdbKey != null -> tvdbKey
                 binding.manual -> manualKey(local.kind, entry.season, entry.number, binding)
                 else -> null
             } ?: continue
@@ -1423,6 +1580,23 @@ class TrackingManager(
         val all = bindings ?: store.bindings(profile)
         val forTitle = all.filter { it.service == service && it.titleKey == title.titleKey }
         if (forTitle.isEmpty()) return computed
+        if (service == TrackingService.SIMKL && title.kind == Kind.ANIME &&
+            season > 0 && number > 0
+        ) {
+            val ordered = forTitle.filter { it.manual } + forTitle.filterNot { it.manual }
+            for (candidate in ordered) {
+                val item = snapshotItemFor(snapshot, candidate) ?: continue
+                val key = item.tvdbEpisodes.entries.firstOrNull { (_, coordinate) ->
+                    coordinate.season == season && coordinate.episode == number
+                }?.key ?: continue
+                val ref = RemoteRef(
+                    item.kind, item.ids, candidate.bucket,
+                    item.title.ifBlank { candidate.title }.ifBlank { title.title },
+                    item.year ?: title.year
+                )
+                return TrackingTarget(service, ref, key)
+            }
+        }
         val candidates = forTitle.filter { it.manual }.ifEmpty { forTitle }
         val binding = candidates.firstOrNull { it.bucket == computed?.ref?.bucket }
             ?: candidates.singleOrNull()?.takeIf { computed == null || it.manual }
@@ -1460,7 +1634,7 @@ class TrackingManager(
     ): MediaKey? = when {
         kind == Kind.MOVIE -> MediaKey.MOVIE
         kind == Kind.SERIES && season > 0 && number > 0 -> MediaKey(season, number)
-        kind == Kind.ANIME && number <= 0 ->
+        kind == Kind.ANIME && (number <= 0 || season <= 0) ->
             if (binding.bucket.startsWith("mal:") || binding.bucket.startsWith("simkl:")) {
                 MediaKey(null, 1)
             } else MediaKey.MOVIE
@@ -1707,6 +1881,20 @@ class TrackingManager(
             }
         }
         return shared
+    }
+
+    /** Shares at least one ID. Split Simkl anime entries can differ in other IDs. */
+    private fun sharesAnyId(a: TrackingIds, b: TrackingIds): Boolean {
+        val pairs: List<Pair<Any?, Any?>> = listOf(
+            a.imdb?.takeIf { it.isNotBlank() } to b.imdb?.takeIf { it.isNotBlank() },
+            a.tmdb to b.tmdb,
+            a.tvdb to b.tvdb,
+            a.mal to b.mal,
+            a.kitsu to b.kitsu,
+            a.mdblist?.takeIf { it.isNotBlank() } to b.mdblist?.takeIf { it.isNotBlank() },
+            a.simkl to b.simkl
+        )
+        return pairs.any { (x, y) -> x != null && y != null && x == y }
     }
 
     private fun bindable(remote: RemoteItem): Boolean =

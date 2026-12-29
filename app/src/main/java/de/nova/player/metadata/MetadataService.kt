@@ -78,11 +78,23 @@ class MetadataService(
         return withTimeoutOrNull(RESOLVE_WAIT_MS) { lookup.await() }
     }
 
+    /** Resolves a title inside a list (for example a film in "Filme") by its own name. */
+    suspend fun resolveByTitle(
+        kind: Kind,
+        key: String,
+        title: String,
+        source: SourceId
+    ): TitleMetadata? {
+        val lookup = startOrJoin(kind, key, title, source, directTitleOnly = true)
+        return withTimeoutOrNull(RESOLVE_WAIT_MS) { lookup.await() }
+    }
+
     private fun startOrJoin(
         kind: Kind,
         titleUrl: String,
         title: String,
-        source: SourceId
+        source: SourceId,
+        directTitleOnly: Boolean = false
     ): Deferred<TitleMetadata?> {
         var start = false
         var shared: Deferred<TitleMetadata?>? = null
@@ -94,7 +106,7 @@ class MetadataService(
             }
             val lookup = scope.async(start = CoroutineStart.LAZY) {
                 try {
-                    resolveOnce(kind, titleUrl, title, source)
+                    resolveOnce(kind, titleUrl, title, source, directTitleOnly)
                 } catch (c: CancellationException) {
                     throw c
                 } catch (t: Throwable) {
@@ -123,7 +135,8 @@ class MetadataService(
         kind: Kind,
         titleUrl: String,
         title: String,
-        source: SourceId
+        source: SourceId,
+        directTitleOnly: Boolean = false
     ): TitleMetadata? {
         val token = try {
             tmdbToken()
@@ -166,8 +179,11 @@ class MetadataService(
                 (if (old != null) ", Alter=${ageText(old.checkedAt)}" else "") + ")"
         )
         val detailsStarted = System.currentTimeMillis()
-        trace("Details-Schritt Titel-Slug=$slug, Quelle=$source: Start")
-        val details = try {
+        trace(
+            "Details-Schritt Titel-Slug=$slug, Quelle=$source: " +
+                if (directTitleOnly) "übersprungen (Titel in Liste)" else "Start"
+        )
+        val details = if (directTitleOnly) null else try {
             loadDetails(kind, source, titleUrl)
         } catch (c: CancellationException) {
             throw c
@@ -175,28 +191,30 @@ class MetadataService(
             onError(t)
             null
         }
-        trace(
-            "Details-Schritt Titel-Slug=$slug, Quelle=$source: fertig in " +
-                "${System.currentTimeMillis() - detailsStarted} ms, " +
-                "Ergebnis=${if (details != null) "ja" else "nein"}, " +
-                "Titel=${TitleDiagnose.quoted(details?.title.orEmpty())}, " +
-                "Quell-IMDb=${details?.imdbId ?: "keine"}, " +
-                "Quell-TMDB=${details?.tmdbId ?: "keine"}"
-        )
+        if (!directTitleOnly) {
+            trace(
+                "Details-Schritt Titel-Slug=$slug, Quelle=$source: fertig in " +
+                    "${System.currentTimeMillis() - detailsStarted} ms, " +
+                    "Ergebnis=${if (details != null) "ja" else "nein"}, " +
+                    "Titel=${TitleDiagnose.quoted(details?.title.orEmpty())}, " +
+                    "Quell-IMDb=${details?.imdbId ?: "keine"}, " +
+                    "Quell-TMDB=${details?.tmdbId ?: "keine"}"
+            )
+        }
         val query = MetadataQuery(
             key = titleUrl,
             title = details?.title?.takeIf { it.isNotBlank() } ?: title,
-            year = MetadataMatcher.parseYear(details?.year),
+            year = if (directTitleOnly) null else MetadataMatcher.parseYear(details?.year),
             kind = kind,
             source = source,
-            sourceImdb = details?.imdbId,
-            genres = details?.genres.orEmpty(),
-            runtimeMinutes = parseRuntimeMinutes(details?.extra),
-            description = details?.description,
-            directors = details?.directors.orEmpty(),
-            actors = details?.actors.orEmpty(),
-            countries = details?.countries.orEmpty(),
-            sourceTmdb = details?.tmdbId
+            sourceImdb = if (directTitleOnly) null else details?.imdbId,
+            genres = if (directTitleOnly) emptyList() else details?.genres.orEmpty(),
+            runtimeMinutes = if (directTitleOnly) null else parseRuntimeMinutes(details?.extra),
+            description = if (directTitleOnly) null else details?.description,
+            directors = if (directTitleOnly) emptyList() else details?.directors.orEmpty(),
+            actors = if (directTitleOnly) emptyList() else details?.actors.orEmpty(),
+            countries = if (directTitleOnly) emptyList() else details?.countries.orEmpty(),
+            sourceTmdb = if (directTitleOnly) null else details?.tmdbId
         )
         val tmdb = token.trim().takeIf { it.isNotBlank() }?.let(::TmdbClient)
         val mdb = auth?.let(::MdbListClient)

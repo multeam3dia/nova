@@ -2,6 +2,7 @@ package de.nova.player.tracking
 
 import de.nova.player.core.HttpError
 import de.nova.player.core.Net
+import de.nova.player.metadata.ServiceEpisode
 import java.io.IOException
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
@@ -54,7 +55,7 @@ class SimklTracker(
         fetchEpisodes("$base/sync/all-items/shows", token) { root ->
             parseShows(root, builders)
         }
-        fetchEpisodes("$base/sync/all-items/anime", token) { root ->
+        fetchEpisodes("$base/sync/all-items/anime", token, animeSeasons = true) { root ->
             parseAnime(root, builders)
         }
         fetchCollection("$base/sync/playback", token) { root ->
@@ -236,6 +237,31 @@ class SimklTracker(
                 if (at > 0L) watchedAt[MediaKey.MOVIE] = at
             }
         } else {
+            if (kind == TrackKind.ANIME) {
+                val tvdbMap = linkedMapOf<MediaKey, ServiceEpisode>()
+                val source = entry["show"] as? JsonObject ?: entry["anime"] as? JsonObject ?: entry
+                for (parsed in parseAnimeEpisodes(source, entry)) {
+                    parsed.tvdb?.let { tvdbMap[parsed.key] = it }
+                    if (!parsed.watched) continue
+                    watched += parsed.key
+                    if (parsed.at > 0L) watchedAt[parsed.key] = parsed.at
+                }
+                return TitleRefresh(
+                    RemoteItem(
+                        remoteId = "simkl:${kind.name.lowercase(Locale.US)}:$idPart",
+                        kind = kind,
+                        ids = outIds,
+                        title = title.title,
+                        year = title.year,
+                        bucket = bucket,
+                        status = watchStatus(rawStatus),
+                        watched = watched,
+                        watchedAt = watchedAt,
+                        tvdbEpisodes = tvdbMap,
+                        mappedTvdbSeasons = parseTvdbSeasons(source, entry)
+                    )
+                )
+            }
             for ((key, at) in parseWatchedEpisodes(entry, kind)) {
                 watched += key
                 if (at > 0L) watchedAt[key] = at
@@ -297,22 +323,36 @@ class SimklTracker(
     private suspend fun fetchEpisodes(
         path: String,
         token: String,
+        animeSeasons: Boolean = false,
         onRoot: (JsonElement) -> Unit
     ) {
-        val variants = listOf(
-            listOf(
-                "extended" to "full",
-                "episode_watched_at" to "yes",
-                "include_all_episodes" to "yes"
-            ),
+        val extended = if (animeSeasons) "full_anime_seasons" else "full"
+        val variants = buildList {
+            add(
+                listOf(
+                    "extended" to extended,
+                    "episode_watched_at" to "yes",
+                    "include_all_episodes" to "yes"
+                )
+            )
             // A very large library can hit the episode limit. "original"
             // returns only recorded episodes and is much smaller.
-            listOf(
-                "extended" to "full",
-                "episode_watched_at" to "yes",
-                "include_all_episodes" to "original"
+            add(
+                listOf(
+                    "extended" to extended,
+                    "episode_watched_at" to "yes",
+                    "include_all_episodes" to "original"
+                )
             )
-        )
+            // Older API versions may not know full_anime_seasons.
+            if (animeSeasons) add(
+                listOf(
+                    "extended" to "full",
+                    "episode_watched_at" to "yes",
+                    "include_all_episodes" to "original"
+                )
+            )
+        }
         var failure: TrackingApiException? = null
         for (extra in variants) {
             try {
@@ -703,10 +743,29 @@ class SimklTracker(
             val builder = builderFor(
                 builders, info, TrackKind.ANIME, title, year, watchStatus(rawStatus)
             ) ?: continue
-            for ((key, at) in parseAnimeEpisodes(anime, entry)) {
-                builder.addWatched(key, at)
+            val tvdbSeasons = parseTvdbSeasons(anime, entry)
+            if (tvdbSeasons.isNotEmpty()) builder.mappedTvdbSeasons = tvdbSeasons
+            for (parsed in parseAnimeEpisodes(anime, entry)) {
+                parsed.tvdb?.let { builder.addTvdb(parsed.key, it) }
+                if (parsed.watched) builder.addWatched(parsed.key, parsed.at)
             }
         }
+    }
+
+    private fun parseTvdbSeasons(anime: JsonObject, entry: JsonObject): List<Int> {
+        val arrays = buildList {
+            (anime["mapped_tvdb_seasons"] as? JsonArray)?.let(::add)
+            if (entry !== anime) (entry["mapped_tvdb_seasons"] as? JsonArray)?.let(::add)
+        }
+        val out = linkedSetOf<Int>()
+        for (array in arrays) {
+            for (element in array) {
+                val value = (element as? JsonPrimitive)?.intOrNull
+                    ?: (element as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+                if (value != null) out += value
+            }
+        }
+        return out.toList()
     }
 
     private fun parseShowEpisodes(show: JsonObject, entry: JsonObject): List<Pair<MediaKey, Long>> {
@@ -735,8 +794,32 @@ class SimklTracker(
         return out
     }
 
-    private fun parseAnimeEpisodes(anime: JsonObject, entry: JsonObject): List<Pair<MediaKey, Long>> {
-        val out = ArrayList<Pair<MediaKey, Long>>()
+    private data class ParsedAnimeEpisode(
+        val key: MediaKey,
+        val watched: Boolean,
+        val at: Long,
+        val tvdb: ServiceEpisode?
+    )
+
+    private fun parseAnimeEpisodes(anime: JsonObject, entry: JsonObject): List<ParsedAnimeEpisode> {
+        val byKey = LinkedHashMap<MediaKey, ParsedAnimeEpisode>()
+        fun addEpisode(episodeEntry: JsonObject, episode: JsonObject, number: Int) {
+            if (number <= 0) return
+            val key = MediaKey(null, number)
+            val old = byKey[key]
+            val tvdbObj = episode["tvdb"] as? JsonObject ?: episodeEntry["tvdb"] as? JsonObject
+            val tvdb = tvdbObj?.let {
+                val season = it.int("season") ?: 0
+                val ep = it.int("episode") ?: it.int("number") ?: 0
+                if (season >= 0 && ep > 0) ServiceEpisode(season, ep) else null
+            } ?: old?.tvdb
+            val watched = old?.watched == true || isWatched(episodeEntry, episode)
+            val at = maxOf(
+                old?.at ?: 0L,
+                if (watched) epoch(watchedAt(episodeEntry, episode)) else 0L
+            )
+            byKey[key] = ParsedAnimeEpisode(key, watched, at, tvdb)
+        }
         val episodeArrays = buildList {
             (anime["episodes"] as? JsonArray)?.let(::add)
             if (entry !== anime) (entry["episodes"] as? JsonArray)?.let(::add)
@@ -746,10 +829,7 @@ class SimklTracker(
                 val episodeEntry = episodeElement as? JsonObject ?: continue
                 val episode = episodeEntry["episode"] as? JsonObject ?: episodeEntry
                 val number = episode.int("number") ?: episodeEntry.int("number") ?: continue
-                if (number <= 0) continue
-                if (!isWatched(episodeEntry, episode)) continue
-                val at = epoch(watchedAt(episodeEntry, episode))
-                out += MediaKey(null, number) to at
+                addEpisode(episodeEntry, episode, number)
             }
         }
         val seasonsArrays = buildList {
@@ -764,14 +844,11 @@ class SimklTracker(
                     val episodeEntry = episodeElement as? JsonObject ?: continue
                     val episode = episodeEntry["episode"] as? JsonObject ?: episodeEntry
                     val number = episode.int("number") ?: episodeEntry.int("number") ?: continue
-                    if (number <= 0) continue
-                    if (!isWatched(episodeEntry, episode)) continue
-                    val at = epoch(watchedAt(episodeEntry, episode))
-                    out += MediaKey(null, number) to at
+                    addEpisode(episodeEntry, episode, number)
                 }
             }
         }
-        return out
+        return byKey.values.toList()
     }
 
     private fun isWatched(entry: JsonObject, episode: JsonObject): Boolean {
@@ -783,7 +860,8 @@ class SimklTracker(
     }
 
     private fun watchedAt(entry: JsonObject, episode: JsonObject): String? =
-        entry.str("watched_at") ?: episode.str("watched_at")
+        episode.str("last_watched_at") ?: episode.str("watched_at") ?:
+            entry.str("last_watched_at") ?: entry.str("watched_at")
 
     private fun parsePlayback(root: JsonElement, builders: MutableMap<String, ItemBuilder>) {
         for (element in playbackEntries(root)) {
@@ -1150,10 +1228,16 @@ class SimklTracker(
         private val watched = linkedSetOf<MediaKey>()
         private val watchedAt = linkedMapOf<MediaKey, Long>()
         private val resume = linkedMapOf<MediaKey, RemoteResume>()
+        private val tvdbEpisodes = linkedMapOf<MediaKey, ServiceEpisode>()
+        var mappedTvdbSeasons: List<Int> = emptyList()
 
         fun addWatched(key: MediaKey, at: Long) {
             watched += key
             if (at > 0L) watchedAt[key] = at
+        }
+
+        fun addTvdb(key: MediaKey, coordinate: ServiceEpisode) {
+            tvdbEpisodes[key] = coordinate
         }
 
         fun addResume(value: RemoteResume) {
@@ -1173,7 +1257,9 @@ class SimklTracker(
             status = status,
             watched = watched.toSet(),
             watchedAt = watchedAt.toMap(),
-            resume = resume.values.toList()
+            resume = resume.values.toList(),
+            tvdbEpisodes = tvdbEpisodes.toMap(),
+            mappedTvdbSeasons = mappedTvdbSeasons
         )
     }
 

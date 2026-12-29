@@ -81,9 +81,14 @@ class TrackingResolver(private val lookup: TrackingMediaLookup) {
         season: Int,
         number: Int
     ): TrackingTarget? {
-        val isMovie = title.kind == Kind.MOVIE || (title.kind == Kind.ANIME && number <= 0)
+        val isMovie = title.kind == Kind.MOVIE ||
+            (title.kind == Kind.ANIME && (number <= 0 ||
+                (season <= 0 && TrackingKeys.isFilmKey(title.titleKey))))
         if (isMovie) {
-            if (service == TrackingService.MAL) {
+            // Anime films live in the anime catalog on Simkl when a MAL ID is known.
+            if (service == TrackingService.MAL ||
+                (service == TrackingService.SIMKL && title.kind == Kind.ANIME && title.ids.mal != null)
+            ) {
                 if (title.kind != Kind.ANIME) return null
                 val malId = title.ids.mal ?: return null
                 return TrackingTarget(

@@ -397,10 +397,11 @@ suspend fun fetchMalRelationRules(malId: Int): List<MalRelationRule> {
         val from = obj["from"] as? JsonObject ?: continue
         val to = obj["to"] as? JsonObject ?: continue
         val fromStart = from.int("start") ?: continue
-        val fromEnd = from.int("end") ?: continue
+        // Open-ended rules only carry a start. They cover the rest of the main entry.
+        val fromEnd = from.int("end") ?: Int.MAX_VALUE
         val targetMal = to.int("malId") ?: continue
         val toStart = to.int("start") ?: continue
-        val toEnd = to.int("end") ?: toStart
+        val toEnd = to.int("end") ?: Int.MAX_VALUE
         if (fromStart <= 0 || fromEnd < fromStart || targetMal <= 0 || toStart <= 0 || toEnd < toStart) continue
         out.add(MalRelationRule(fromStart, fromEnd, targetMal, toStart, toEnd))
     }

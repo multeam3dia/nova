@@ -250,7 +250,8 @@ class AniworldSource : ContentSource {
                 if (movieSeason) {
                     val m = FILM.find(abs) ?: continue
                     val n = m.groupValues[1].toIntOrNull() ?: continue
-                    out.putIfAbsent(abs, Episode("Film $n", abs, n, 0, true))
+                    val title = a.text().trim().takeIf { it.isNotEmpty() } ?: "Film $n"
+                    out.putIfAbsent(abs, Episode(title, abs, n, 0, true))
                 } else {
                     val m = EPISODE.find(abs) ?: continue
                     val s = m.groupValues[1].toIntOrNull() ?: continue

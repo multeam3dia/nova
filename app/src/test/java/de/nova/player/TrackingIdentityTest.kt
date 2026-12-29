@@ -124,6 +124,23 @@ class TrackingIdentityTest {
         assertEquals(16498, target.ref.ids.mal)
     }
 
+    @Test fun animeFilmInsideMoviesListUsesItsOwnMetadata() = runBlocking {
+        val resolver = TrackingResolver(FakeLookup(meta(Kind.ANIME, mal = 61967)))
+        val title = resolver.resolveTitle(
+            "p", Kind.ANIME, "/anime/show#film=5", "Film", SourceId.ANIWORLD
+        )!!
+        val mal = resolver.target(title, TrackingService.MAL, 0, 5)!!
+        assertEquals("mal:61967", mal.ref.bucket)
+        assertEquals(MediaKey(null, 1), mal.key)
+        val simkl = resolver.target(title, TrackingService.SIMKL, 0, 5)!!
+        assertEquals(TrackKind.ANIME, simkl.ref.kind)
+        assertEquals("mal:61967", simkl.ref.bucket)
+        assertEquals(MediaKey(null, 1), simkl.key)
+        val mdb = resolver.target(title, TrackingService.MDBLIST, 0, 5)!!
+        assertEquals(TrackKind.MOVIE, mdb.ref.kind)
+        assertEquals(MediaKey.MOVIE, mdb.key)
+    }
+
     @Test fun mdbListClientReadsKitsuId() = runBlocking {
         Net.apiTransport = { url, _, _ ->
             assertTrue(url.contains("/imdb/show/tt2560140"))

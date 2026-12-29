@@ -11,6 +11,7 @@ import de.nova.player.data.db.TrackingOutboxEntity
 import de.nova.player.data.db.TrackingRemoteEntity
 import de.nova.player.data.db.TrackingResumeEntity
 import de.nova.player.data.db.TrackingSyncStateEntity
+import de.nova.player.metadata.ServiceEpisode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
@@ -216,6 +217,22 @@ object TrackingCodec {
                 })
             }
         })
+        if (item.tvdbEpisodes.isNotEmpty()) {
+            put("tvdbEpisodes", buildJsonArray {
+                item.tvdbEpisodes.forEach { (key, coordinate) ->
+                    add(buildJsonObject {
+                        put("key", key.wire())
+                        put("season", coordinate.season)
+                        put("episode", coordinate.episode)
+                    })
+                }
+            })
+        }
+        if (item.mappedTvdbSeasons.isNotEmpty()) {
+            put("mappedTvdbSeasons", buildJsonArray {
+                item.mappedTvdbSeasons.forEach { add(JsonPrimitive(it)) }
+            })
+        }
     }
 
     private fun decodeRemoteItem(obj: JsonObject): RemoteItem? {
@@ -242,6 +259,18 @@ object TrackingCodec {
                 entry.long("pausedAt") ?: 0L
             )
         }
+        val tvdbEpisodes = obj.arr("tvdbEpisodes").orEmpty().mapNotNull { element ->
+            val entry = element as? JsonObject ?: return@mapNotNull null
+            val key = entry.text("key")?.let { runCatching { MediaKey.parse(it) }.getOrNull() }
+                ?: return@mapNotNull null
+            val season = entry.int("season") ?: return@mapNotNull null
+            val episode = entry.int("episode") ?: return@mapNotNull null
+            key to ServiceEpisode(season, episode)
+        }.toMap()
+        val mappedTvdbSeasons = obj.arr("mappedTvdbSeasons").orEmpty().mapNotNull { element ->
+            (element as? JsonPrimitive)?.intOrNull
+                ?: (element as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+        }
         return RemoteItem(
             remoteId = obj.text("remoteId") ?: error("remoteId fehlt"),
             kind = TrackKind.valueOf(obj.text("kind") ?: error("kind fehlt")),
@@ -252,7 +281,9 @@ object TrackingCodec {
             status = WatchStatus.entries.firstOrNull { it.name == obj.text("status") },
             watched = watched,
             watchedAt = watchedAt,
-            resume = resume
+            resume = resume,
+            tvdbEpisodes = tvdbEpisodes,
+            mappedTvdbSeasons = mappedTvdbSeasons
         )
     }
 
