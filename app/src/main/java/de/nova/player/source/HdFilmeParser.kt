@@ -178,6 +178,7 @@ internal object HdFilmeParser {
         host.startsWith("doodstream.") -> "Doodstream"
         host.startsWith("filemoon.") -> "Filemoon"
         host.startsWith("vidmoly.") -> "Vidmoly"
+        host.startsWith("byse.") -> "Byse"
         else -> null
     }
 

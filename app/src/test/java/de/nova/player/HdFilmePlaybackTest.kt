@@ -3,6 +3,7 @@ package de.nova.player
 import de.nova.player.core.Hoster
 import de.nova.player.core.Net
 import de.nova.player.core.SourceId
+import de.nova.player.source.HdFilmeParser
 import de.nova.player.source.HdFilmeSource
 import de.nova.player.source.SourceDomains
 import kotlinx.coroutines.CancellationException
@@ -103,6 +104,25 @@ class HdFilmePlaybackTest {
                 "https://other.test/e/six"
             ),
             hosters.map { it.url }
+        )
+    }
+
+    @Test fun byseHostIsNamedByseAndUsesBysePath() = runBlocking {
+        Net.transport = { "" }
+        val apiUrls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        Net.apiTransport = { url, _, _ ->
+            apiUrls.add(url)
+            "{}"
+        }
+        val hosters = HdFilmeParser.resolveSources(
+            """{"ok":true,"sources":[{"url":"https://byse.example/e/code1"}]}"""
+        )
+        assertEquals(listOf("Byse"), hosters.map { it.name })
+        val error = runCatching { HdFilmeSource().resolve(hosters.single(), page) }.exceptionOrNull()
+        assertTrue(error is IllegalStateException)
+        assertEquals(
+            listOf("https://byse.example/api/videos/code1/embed/details"),
+            apiUrls
         )
     }
 
