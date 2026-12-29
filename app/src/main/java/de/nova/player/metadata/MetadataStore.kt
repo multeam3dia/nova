@@ -1,5 +1,6 @@
 package de.nova.player.metadata
 
+import de.nova.player.data.TitleDiagnose
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.encodeToString
@@ -114,7 +115,8 @@ class MetadataStore(
     @Synchronized
     fun reportText(): String {
         load()
-        return pretty.encodeToString(ListSerializer(MetadataReport.serializer()), reports())
+        val raw = pretty.encodeToString(ListSerializer(MetadataReport.serializer()), reports())
+        return TitleDiagnose.neutralizeSources(raw)
     }
 
     companion object {

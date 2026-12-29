@@ -151,7 +151,7 @@ class ByseTest {
         mockByse("https://byse.example", "")
         Extractors.resolve("Byse", link, "https://filmo.to/")
         val dump = Diagnose.dump()
-        assertTrue(dump, dump.contains("Byse: Start: Host=byse.example, Typ=d, Seite=filmo.to"))
+        assertTrue(dump, dump.contains("Byse: Start: Host=byse.example, Typ=d, Seite=Filmquelle 1"))
         for (step in listOf(
             "Details: ok",
             "Einstellungen: ok, Captcha=ja",
@@ -176,7 +176,7 @@ class ByseTest {
         }
         assertTrue(failed.isFailure)
         val log = Diagnose.dump()
-        assertTrue(log, log.contains("Byse: Start: Host=filemoon.to, Typ=e, Seite=aniworld.to"))
+        assertTrue(log, log.contains("Byse: Start: Host=filemoon.to, Typ=e, Seite=Animequelle"))
         assertTrue(log, log.contains("Byse: Details: fehlgeschlagen: HTTP 403"))
     }
 

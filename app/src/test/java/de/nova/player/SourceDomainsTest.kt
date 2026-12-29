@@ -55,7 +55,7 @@ class SourceDomainsTest {
         }
         SourceDomains.checkAtStart(SourceId.ANIWORLD)
         assertEquals("https://aniworld.to", SourceDomains.base(SourceId.ANIWORLD))
-        assertTrue(logs.any { it == "Anime Quelle: aktuelle Domain ist gültig" })
+        assertTrue(logs.any { it == "Animequelle: aktuelle Domain ist gültig" })
     }
 
     @Test
@@ -76,7 +76,7 @@ class SourceDomainsTest {
         SourceDomains.checkAtStart(SourceId.ANIWORLD)
         assertEquals("https://aniworld.cc", SourceDomains.base(SourceId.ANIWORLD))
         assertEquals("https://aniworld.cc", AniworldSource().base)
-        assertTrue(logs.any { it == "Anime Quelle: gültige Domain aus Domainliste übernommen" })
+        assertTrue(logs.any { it == "Animequelle: gültige Domain aus Domainliste übernommen" })
         assertTrue(
             "site name leaked in logs: $logs",
             logs.none {
@@ -226,7 +226,7 @@ class SourceDomainsTest {
         Net.transport = { throw UnknownHostException("no dns") }
         runCatching { AniworldSource().search("dark") }
         assertTrue(DnsIssue.visible.value)
-        assertTrue(logs.any { it == "Anime Quelle: DNS-Problem erkannt" })
+        assertTrue(logs.any { it == "Animequelle: DNS-Problem erkannt" })
     }
 
     @Test

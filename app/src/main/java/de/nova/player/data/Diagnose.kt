@@ -129,11 +129,13 @@ object Diagnose {
     }
 
     /**
-     * Removes links, common secret fields and long token-like strings from a
-     * line, so the log can be shared without private data.
+     * Replaces source names with neutral labels and removes links, common
+     * secret fields and long token-like strings from a line, so the log can
+     * be shared without private data or source names.
      */
     fun scrub(text: String): String {
-        var out = linkPattern.replace(text, "[Link]")
+        var out = TitleDiagnose.neutralizeSources(text)
+        out = linkPattern.replace(out, "[Link]")
         out = wwwPattern.replace(out, "[Link]")
         out = secretPattern.replace(out, "[verborgen]")
         out = tokenPattern.replace(out, "[verborgen]")

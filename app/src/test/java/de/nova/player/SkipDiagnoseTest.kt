@@ -75,10 +75,10 @@ class SkipDiagnoseTest {
             )
         )
         val line = SkipDiagnose.line(context(mapped = mapped), result)
-        assertTrue(line.contains("Titel=\"Detektiv Conan\" (1996), Art=ANIME, Quelle=ANIWORLD, S2/E17"))
+        assertTrue(line.contains("Titel=\"Detektiv Conan\" (1996), Art=ANIME, Quelle=Animequelle, S2/E17"))
         assertTrue(line.contains("IDs: IMDb=tt0131179, TMDB=30983, TVDB=72454, MAL=235, Trakt=1234, MDBList=mdblist-1"))
         assertTrue(line.contains("Metadaten: Status=CONFIRMED, Herkunft=TMDB, Notiz=matched, Band=HIGH"))
-        assertTrue(line.contains("Anime-Herkunft: AniWorld (Anime-Katalog, keine Serien-Migration)"))
+        assertTrue(line.contains("Anime-Herkunft: Animequelle (Anime-Katalog, keine Serien-Migration)"))
         assertTrue(line.contains("Dauer=1400,0s"))
         assertTrue(line.contains("Zuordnung: MAL 25777, Folge 3 (S2/E4, absolut 28, Regel=ja)"))
         assertTrue(line.contains("TheIntroDB: S1/E46; IntroDB: S2/E18"))
@@ -98,8 +98,8 @@ class SkipDiagnoseTest {
             )
         )
         val line = SkipDiagnose.line(context(meta = sourceMeta, source = SourceId.SERIENSTREAM), result)
-        assertTrue(line.contains("Quelle=SERIENSTREAM"))
-        assertTrue(line.contains("Anime-Herkunft: Serienstream (Serien-Migration: aus Serien-Katalog als Anime übernommen)"))
+        assertTrue(line.contains("Quelle=Serienquelle"))
+        assertTrue(line.contains("Anime-Herkunft: Serienquelle (Serien-Migration: aus Serien-Katalog als Anime übernommen)"))
         assertTrue(line.contains("Versuche: AniSkip=Fehler (HttpError: 404); TheIntroDB=1"))
     }
 
@@ -148,10 +148,10 @@ class SkipDiagnoseTest {
             "Vido", "Deutsch", fallback = true, failures = listOf("Luluvdo: HttpError"),
             meta = meta(source = SourceId.SERIENSTREAM)
         )
-        assertTrue(line.contains("Titel=\"Detektiv Conan\" (1996), Art=ANIME, Quelle=SERIENSTREAM, S2/E17"))
+        assertTrue(line.contains("Titel=\"Detektiv Conan\" (1996), Art=ANIME, Quelle=Serienquelle, S2/E17"))
         assertTrue(line.contains("IDs: IMDb=tt0131179, TMDB=30983, TVDB=72454, MAL=235"))
         assertTrue(line.contains("Metadaten: Status=CONFIRMED, Herkunft=TMDB, Notiz=matched"))
-        assertTrue(line.contains("Anime-Herkunft: Serienstream (Serien-Migration: aus Serien-Katalog als Anime übernommen)"))
+        assertTrue(line.contains("Anime-Herkunft: Serienquelle (Serien-Migration: aus Serien-Katalog als Anime übernommen)"))
         assertTrue(line.contains("Hoster=Vido, Spur=\"Deutsch\", Fallback=ja"))
         assertTrue(line.contains("Fehlversuche=Luluvdo: HttpError"))
     }
@@ -189,6 +189,6 @@ class SkipDiagnoseTest {
         assertTrue(line.contains("Titel=\"Detektiv Conan\" (1996)"))
         assertTrue(line.contains("IDs: IMDb=tt0131179, TMDB=30983, TVDB=72454, MAL=235, Trakt=1234, MDBList=mdblist-1"))
         assertTrue(line.contains("Notiz=matched"))
-        assertTrue(line.contains("Anime-Herkunft: AniWorld (Anime-Katalog, keine Serien-Migration)"))
+        assertTrue(line.contains("Anime-Herkunft: Animequelle (Anime-Katalog, keine Serien-Migration)"))
     }
 }

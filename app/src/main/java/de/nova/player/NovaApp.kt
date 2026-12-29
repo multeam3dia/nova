@@ -331,7 +331,7 @@ class NovaApp : Application(), ImageLoaderFactory {
         HdFilmePeople.install(
             settings = settings.flow,
             embeddedToken = EmbeddedSecrets.tmdbToken,
-            trace = { Diagnose.log("Film Quelle 2", it) }
+            trace = { Diagnose.log("Filmquelle 2", it) }
         )
         scope.launch {
             settings.flow

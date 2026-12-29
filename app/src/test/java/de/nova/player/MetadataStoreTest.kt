@@ -9,6 +9,7 @@ import de.nova.player.metadata.MetadataStatus
 import de.nova.player.metadata.MetadataStore
 import de.nova.player.metadata.TitleMetadata
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,17 +21,21 @@ class MetadataStoreTest {
         var file: String? = null
         fun store() = MetadataStore(read = { file }, write = { file = it })
         val rec = TitleMetadata(
-            "k", "Titel", 2024, Kind.ANIME, SourceId.ANIWORLD, null,
+            "https://aniworld.to/anime/titel", "Titel", 2024, Kind.ANIME, SourceId.ANIWORLD, null,
             ExternalIds(imdb = "tt21209876", mal = 52299), MetadataStatus.FILLED,
             MetadataOrigin.MDBLIST, 100, null
         )
         store().put(rec)
         store().putReport(MetadataReport(rec))
         val again = store()
-        assertEquals("tt21209876", again.get("k")?.ids?.imdb)
+        assertEquals("tt21209876", again.get("https://aniworld.to/anime/titel")?.ids?.imdb)
         assertEquals(52299, again.reports().single().record.ids.mal)
-        assertTrue(again.reportText().contains("Titel"))
-        assertTrue(again.reportText().contains("k"))
+        val report = again.reportText()
+        assertTrue(report.contains("Titel"))
+        assertTrue(report.contains("anime/titel"))
+        assertTrue(report.contains("Animequelle"))
+        assertFalse(report.contains("aniworld"))
+        assertFalse(report.contains("ANIWORLD"))
     }
 
     @Test

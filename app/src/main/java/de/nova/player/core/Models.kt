@@ -11,7 +11,12 @@ enum class Kind(val label: String, val single: String) {
 }
 
 @Serializable
-enum class SourceId { ANIWORLD, SERIENSTREAM, FILMO, HD_FILME }
+enum class SourceId(val neutralLabel: String) {
+    ANIWORLD("Animequelle"),
+    SERIENSTREAM("Serienquelle"),
+    FILMO("Filmquelle 1"),
+    HD_FILME("Filmquelle 2")
+}
 
 /** One entry of a list page. */
 @Serializable

@@ -47,6 +47,23 @@ class DiagnoseTest {
     }
 
     @Test
+    fun scrubReplacesSourceNamesHostsAndIdsWithNeutralLabels() {
+        val text = "Quelle=HD_FILME, GET aniworld.to/anime/titel, " +
+            "Serienstream-Index, FilmoSource, SERIENSTREAM, 45.10.243.23"
+        val clean = Diagnose.scrub(text)
+        assertTrue(clean.contains("Quelle=Filmquelle 2"))
+        assertTrue(clean.contains("GET Animequelle/anime/titel"))
+        assertTrue(clean.contains("Serienquelle-Index"))
+        assertTrue(clean.contains("Filmquelle 1Source"))
+        assertTrue(clean.contains("Serienquelle"))
+        assertTrue(clean.contains("Filmquelle 1"))
+        for (name in listOf("hdfilme", "hd_filme", "aniworld", "serienstream", "filmo")) {
+            assertFalse(clean.lowercase().contains(name))
+        }
+        assertFalse(clean.contains("45.10.243.23"))
+    }
+
+    @Test
     fun logKeepsOnlyTheLastLines() {
         val lines = 1030
         for (i in 1..lines) Diagnose.log("Test", "Zeile $i")
@@ -67,7 +84,7 @@ class DiagnoseTest {
             IllegalStateException("Abruf https://geheim.example/x fehlgeschlagen")
         )
         val dump = Diagnose.dump()
-        assertTrue(dump.contains("Player: Titel=\"Test\", Art=ANIME, Quelle=SERIENSTREAM:"))
+        assertTrue(dump.contains("Player: Titel=\"Test\", Art=ANIME, Quelle=Serienquelle:"))
         assertTrue(dump.contains("IllegalStateException:"))
         assertFalse(dump.contains("geheim.example"))
     }

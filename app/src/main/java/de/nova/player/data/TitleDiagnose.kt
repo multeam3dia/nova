@@ -17,12 +17,46 @@ object TitleDiagnose {
 
     fun quoted(text: String): String = "\"" + text.replace("\"", "'") + "\""
 
+    /**
+     * Source names, IDs, hosts and known source addresses that can appear in
+     * logs, traces and reports. Visible output uses only the neutral labels.
+     */
+    private val neutralSources: List<Pair<Regex, String>> = listOf(
+        Regex("""(?i)\baniworld\.(?:to|cc|io|domains)\b""") to "Animequelle",
+        Regex("""(?i)\banicloud\.(?:io|to)\b""") to "Animequelle",
+        Regex("""(?i)\bserienstream\.(?:to|cx)\b""") to "Serienquelle",
+        Regex("""(?i)\bserien\.domains\b""") to "Serienquelle",
+        Regex("""(?i)\bs\.to\b""") to "Serienquelle",
+        Regex("""(?i)\bfilmo\.(?:to|domains)\b""") to "Filmquelle 1",
+        Regex("""(?i)\bhd-?filme\.(?:to|today|stream)\b""") to "Filmquelle 2",
+        Regex("""\b186\.2\.175\.111\b""") to "Animequelle",
+        Regex("""\b186\.2\.175\.5\b""") to "Serienquelle",
+        Regex("""\b45\.10\.243\.23\b""") to "Filmquelle 1",
+        Regex("""\b(?:AniWorld|Aniworld|ANIWORLD)(?=[A-Z]|\b)""") to "Animequelle",
+        Regex("""\b(?:Anicloud|AniCloud|ANICLOUD)(?=[A-Z]|\b)""") to "Animequelle",
+        Regex("""\b(?:Serienstream|SerienStream|SERIENSTREAM)(?=[A-Z]|\b)""") to "Serienquelle",
+        Regex("""\b(?:HdFilme|HDFilme|Hdfilme|HD_FILME)(?=[A-Z]|\b)""") to "Filmquelle 2",
+        Regex("""\b(?:Filmo|FILMO)(?=[A-Z]|\b)""") to "Filmquelle 1",
+        Regex("""(?i)\baniworld\b""") to "Animequelle",
+        Regex("""(?i)\banicloud\b""") to "Animequelle",
+        Regex("""(?i)\bserienstream\b""") to "Serienquelle",
+        Regex("""(?i)\bhd-?filme\b""") to "Filmquelle 2",
+        Regex("""(?i)\bfilmo\b""") to "Filmquelle 1"
+    )
+
+    fun neutralizeSources(text: String): String {
+        var out = text
+        for ((pattern, label) in neutralSources) out = pattern.replace(out, label)
+        return out
+    }
+
     fun animeOrigin(kind: Kind, source: SourceId): String = when {
         kind != Kind.ANIME -> "nicht zutreffend"
         source == SourceId.SERIENSTREAM ->
-            "Serienstream (Serien-Migration: aus Serien-Katalog als Anime übernommen)"
-        source == SourceId.ANIWORLD -> "AniWorld (Anime-Katalog, keine Serien-Migration)"
-        else -> "${source.name} (keine Serien-Migration)"
+            "${source.neutralLabel} (Serien-Migration: aus Serien-Katalog als Anime übernommen)"
+        source == SourceId.ANIWORLD ->
+            "${source.neutralLabel} (Anime-Katalog, keine Serien-Migration)"
+        else -> "${source.neutralLabel} (keine Serien-Migration)"
     }
 
     fun titlePart(
@@ -40,14 +74,14 @@ object TitleDiagnose {
             else -> "E$episode"
         }
         return "Titel=${quoted(title)}$yearPart, Art=${kind.name}, " +
-            "Quelle=${source.name}, $episodePart"
+            "Quelle=${source.neutralLabel}, $episodePart"
     }
 
     /** Short page name for lists. Links stay out of the log. */
     fun slug(url: String): String = url.substringAfterLast('/').substringBefore('?').ifBlank { "-" }
 
     fun card(card: Card): String =
-        "${quoted(card.title)} [${card.kind.name}/${card.source.name}] ${slug(card.url)}"
+        "${quoted(card.title)} [${card.kind.name}/${card.source.neutralLabel}] ${slug(card.url)}"
 
     /** Up to [max] search or catalog results in one line. */
     fun cardList(cards: List<Card>, max: Int = 20): String {
@@ -70,7 +104,7 @@ object TitleDiagnose {
             "Status=${meta.status.name}, Herkunft=${meta.origin.name}, " +
                 "Notiz=${meta.note ?: "-"}, IDs: ${ids(meta.ids)}"
         }
-        return "Titel=${quoted(d.title)}, Art=${kind.name}, Quelle=${source.name}, " +
+        return "Titel=${quoted(d.title)}, Art=${kind.name}, Quelle=${source.neutralLabel}, " +
             "Jahr=${d.year ?: "-"}, Quell-IMDb=$sourceImdb, " +
             "Staffeln=[${d.seasons.mapNotNull { it.number }.joinToString(",")}], " +
             "Anime-Herkunft: ${animeOrigin(kind, source)}, " +
@@ -90,7 +124,7 @@ object TitleDiagnose {
         val range = if (list.isEmpty()) "" else {
             ", Erste=${list.minOf { it.number }}, Letzte=${list.maxOf { it.number }}"
         }
-        return "Titel=${quoted(d.title)}, Art=${kind.name}, Quelle=${source.name}, " +
+        return "Titel=${quoted(d.title)}, Art=${kind.name}, Quelle=${source.neutralLabel}, " +
             "Quell-IMDb=$sourceImdb, Metadaten-IDs: ${ids(meta?.ids)}, " +
             "Staffel=${season.label}, Folgen=${list.size}$range, " +
             "Cache=${if (cached) "ja" else "nein"}"

@@ -1022,6 +1022,10 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.130 (29.12.2026)
+
+- Diagnose und Metadaten-Bericht: Quellen erscheinen nur noch als neutrale Bezeichnungen. Namen, Kürzel und Adressen der Quellen werden ersetzt; Titel, Kennungen, Seiten-Slugs und Zeiten bleiben erhalten. Die Hinweise in den Einstellungen sagen das jetzt.
+
 ## Stand 0.9.129 (29.12.2026)
 
 - Einstellungen: Die zusätzliche Filmquelle lässt sich jetzt unter „Filmquelle“ abschalten. Mit „Aus“ durchsucht Nova Filme und Personen nur über die erste Filmquelle und lässt die zusätzliche Quelle ganz weg. Das kann die Suche beschleunigen und spart Daten. Standard ist „An“. Die Wahl wird mit der Sicherung übertragen.

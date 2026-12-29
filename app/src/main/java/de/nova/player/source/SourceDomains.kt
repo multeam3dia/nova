@@ -48,7 +48,7 @@ object SourceDomains {
 
     private val sites: Map<SourceId, Site> = mapOf(
         SourceId.ANIWORLD to Site(
-            label = "Anime Quelle",
+            label = "Animequelle",
             defaultBase = "https://aniworld.to",
             infoUrl = "https://aniworld.domains/",
             known = listOf(
@@ -61,7 +61,7 @@ object SourceDomains {
             markers = listOf("/anime/", "/genre/", "aniworld", "anicloud")
         ),
         SourceId.SERIENSTREAM to Site(
-            label = "Serien Quelle",
+            label = "Serienquelle",
             defaultBase = "https://serienstream.to",
             infoUrl = "https://serien.domains/",
             known = listOf(
@@ -73,7 +73,7 @@ object SourceDomains {
             markers = listOf("/serie/", "/genre/", "serienstream", "s.to")
         ),
         SourceId.FILMO to Site(
-            label = "Film Quelle",
+            label = "Filmquelle 1",
             defaultBase = "https://filmo.to",
             infoUrl = "https://filmo.domains/",
             known = listOf(
@@ -83,7 +83,7 @@ object SourceDomains {
             markers = listOf("/movies/", "/genres/", "filmo")
         ),
         SourceId.HD_FILME to Site(
-            label = "Film Quelle 2",
+            label = "Filmquelle 2",
             defaultBase = "https://hdfilme.to",
             infoUrl = "",
             known = listOf(

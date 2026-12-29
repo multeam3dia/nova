@@ -123,7 +123,7 @@ class TitleDiagnoseTest {
             )
         }
         val text = TitleDiagnose.cardList(cards)
-        assertTrue(text.contains("\"Titel 1\" [ANIME/ANIWORLD] titel-1"))
+        assertTrue(text.contains("\"Titel 1\" [ANIME/Animequelle] titel-1"))
         assertTrue(text.contains("… und 5 weitere"))
         assertFalse(text.contains("titel-21"))
         assertFalse(text.contains("https://"))

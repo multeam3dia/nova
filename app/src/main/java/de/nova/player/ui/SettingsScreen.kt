@@ -1620,7 +1620,8 @@ private fun DiagnoseSection(metadata: MetadataStore) {
 
     SectionTitle("Diagnose")
     Text(
-        text = "Fehlerprotokoll der letzten Zeit. Links und Zugangsdaten werden ausgeblendet. " +
+        text = "Fehlerprotokoll der letzten Zeit. Quellennamen werden durch neutrale " +
+            "Bezeichnungen ersetzt. Links und Zugangsdaten werden ausgeblendet. " +
             "Ein Absturz wird beim nächsten Start angezeigt.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1655,7 +1656,7 @@ private fun DiagnoseSection(metadata: MetadataStore) {
                 .focusRing(RoundedCornerShape(24.dp))
                 .buttonHint(
                     "Protokoll teilen",
-                    "Öffnet das Fehlerprotokoll zum Teilen. Links und Zugangsdaten sind ausgeblendet."
+                    "Öffnet das Fehlerprotokoll zum Teilen. Quellennamen sind neutral, Links und Zugangsdaten sind ausgeblendet."
                 )
         ) { Text("Protokoll teilen", maxLines = 1, softWrap = false) }
         FilledTonalButton(
@@ -1713,8 +1714,8 @@ private fun DiagnoseSection(metadata: MetadataStore) {
     }
     Text(
         text = "Der Metadaten-Bericht enthält Titel, Jahre, Kennungen, Coverage-Stufe, " +
-            "Abstand, Belege und den Quell-Schlüssel, aber keine Tokens oder API-Schlüssel. " +
-            "Er wird nur geteilt, wenn du ihn sendest.",
+            "Abstand, Belege und den Quell-Schlüssel mit neutralem Quellnamen, aber keine " +
+            "Tokens oder API-Schlüssel. Er wird nur geteilt, wenn du ihn sendest.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
