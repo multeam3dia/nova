@@ -1022,6 +1022,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.132 (29.12.2026)
+
+- Tracking-Status: Fehlende Zuordnungen zeigen jetzt die betroffenen Titel mit Dienst und Folge. Dazu steht dabei, wie man sie zuordnet: Titel öffnen, „Zuordnen“ wählen und danach abgleichen.
+- „Nicht zugeordnet“ ist keine Fehlermeldung mehr: Die Zahl erscheint als Info mit dem Hinweis, dass es meist Titel sind, die nur beim Dienst gespeichert sind. Die bisherigen Zahlen und Fehlermeldungen bleiben erhalten.
+
 ## Stand 0.9.131 (29.12.2026)
 
 - Einstellungen: Die Bereiche sind klarer aufgeteilt. Statt „Allgemein“ gibt es jetzt „Darstellung“, „Dienste & Netz“ und „Daten & Geräte“. In „Dienste & Netz“ stehen Filmquelle, Neue Folgen, DNS, Skip, Metadaten und Tracking als eigene Bereiche. So sind Funktionen mit externen Diensten und möglichen Auswirkungen auf Daten und Tempo an einem Ort.

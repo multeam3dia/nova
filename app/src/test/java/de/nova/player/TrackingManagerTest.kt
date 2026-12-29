@@ -197,6 +197,9 @@ class TrackingManagerTest {
             it.profile == profile &&
                 (it.state == OutboxState.PENDING || it.state == OutboxState.NEEDS_BINDING)
         })
+        override fun needsBinding(profile: String) = flowOf(outbox.filter {
+            it.profile == profile && it.state == OutboxState.NEEDS_BINDING
+        })
         override suspend fun saveConflict(profile: String, conflict: TrackingConflict): Long {
             val id = nextId++
             conflicts += conflict.copy(id = id)

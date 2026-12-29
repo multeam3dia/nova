@@ -1,7 +1,12 @@
 package de.nova.player
 
+import de.nova.player.core.Kind
+import de.nova.player.core.SourceId
+import de.nova.player.tracking.OutboxState
 import de.nova.player.tracking.ServiceReport
 import de.nova.player.tracking.TrackingConfig
+import de.nova.player.tracking.TrackingIntent
+import de.nova.player.tracking.TrackingOutboxRow
 import de.nova.player.tracking.TrackingSelection
 import de.nova.player.tracking.TrackingService
 import de.nova.player.tracking.TrackingSettingsLogic
@@ -46,7 +51,7 @@ class TrackingSettingsLogicTest {
             ServiceReport("SIMKL", 1L, true, imported = 2, pushed = 3, failed = 0, unassigned = 4),
             ServiceReport("MDBLIST", 2L, false, failed = 1, error = "HTTP 401")
         ))
-        assertEquals("Simkl: 2 importiert, 3 gesendet, 0 Fehler, 4 nicht zugeordnet", lines[0])
+        assertEquals("Simkl: 2 importiert, 3 gesendet, 0 Fehler", lines[0])
         assertEquals("MDBList: 0 importiert, 0 gesendet, 1 Fehler", lines[1])
         assertFalse(lines.joinToString().contains("token"))
     }
@@ -68,4 +73,68 @@ class TrackingSettingsLogicTest {
             messages
         )
     }
+
+    @Test fun reportMessagesMarkUnassignedEntriesAsHarmlessInfo() {
+        val messages = TrackingSettingsLogic.reportMessages(listOf(
+            ServiceReport("SIMKL", 1L, true, unassigned = 988)
+        ))
+        assertEquals(
+            listOf(
+                "Simkl: 0 importiert, 0 gesendet, 0 Fehler",
+                "Info: 988 Simkl-Einträge nicht zugeordnet. Meist sind das Titel, " +
+                    "die nur bei Simkl gespeichert sind. Das ist kein Fehler."
+            ),
+            messages
+        )
+        assertFalse(messages.joinToString().contains("token"))
+    }
+
+    @Test fun missingBindingLinesNameTitlesAndEpisodes() {
+        val lines = TrackingSettingsLogic.missingBindingLines(listOf(
+            pendingRow(1L, "Serie B", Kind.SERIES, 1, 2, "b"),
+            pendingRow(2L, "Film A", Kind.MOVIE, 0, 0, "a"),
+            pendingRow(3L, "Serie A", Kind.SERIES, 2, 1, "c"),
+            pendingRow(4L, "Serie A", Kind.SERIES, 2, 3, "c"),
+            pendingRow(5L, "Serie C", Kind.SERIES, 1, 1, "d", TrackingService.MDBLIST)
+        ))
+        assertEquals(
+            listOf(
+                "MDBList: „Serie C“ (Staffel 1, Folge 1) – Titel öffnen, „Zuordnen“ wählen, dann abgleichen.",
+                "Simkl: „Film A“ (Film) – Titel öffnen, „Zuordnen“ wählen, dann abgleichen.",
+                "Simkl: „Serie A“ (Staffel 2, Folge 1, Staffel 2, Folge 3) – " +
+                    "Titel öffnen, „Zuordnen“ wählen, dann abgleichen.",
+                "Simkl: „Serie B“ (Staffel 1, Folge 2) – Titel öffnen, „Zuordnen“ wählen, dann abgleichen."
+            ),
+            lines
+        )
+    }
+
+    private fun pendingRow(
+        id: Long,
+        title: String,
+        kind: Kind,
+        season: Int,
+        number: Int,
+        titleKey: String,
+        service: TrackingService = TrackingService.SIMKL
+    ) = TrackingOutboxRow(
+        id = id,
+        profile = "p",
+        service = service,
+        intent = TrackingIntent.Watch(
+            titleKey = titleKey,
+            kind = kind,
+            title = title,
+            source = SourceId.ANIWORLD,
+            season = season,
+            number = number,
+            episodeKey = "$titleKey-$season-$number",
+            eventId = "e$id",
+            at = 0L
+        ),
+        state = OutboxState.NEEDS_BINDING,
+        attempts = 0,
+        nextAttemptAt = 0L,
+        lastError = "Zuordnung fehlt"
+    )
 }

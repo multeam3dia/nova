@@ -89,6 +89,7 @@ private fun TrackingSettingsOn(
     val scope = rememberCoroutineScope()
     val connected = settings.trackingConnectedServices
     val pending by app.tracking.pendingCount(profile).collectAsState(initial = 0)
+    val missingBindings by app.tracking.needsBinding(profile).collectAsState(initial = emptyList())
     val conflicts by app.tracking.conflicts(profile).collectAsState(initial = emptyList())
     val reports by app.tracking.reports(profile).collectAsState(initial = emptyList())
 
@@ -289,6 +290,11 @@ private fun TrackingSettingsOn(
     TrackingDivider()
     SectionTitle("Status")
     TrackingHint("Offene Meldungen: $pending")
+    if (missingBindings.isNotEmpty()) {
+        val countLabel = if (missingBindings.size == 1) "1 Meldung" else "${missingBindings.size} Meldungen"
+        TrackingHint("Fehlende Zuordnung ($countLabel):")
+        TrackingSettingsLogic.missingBindingLines(missingBindings).forEach { TrackingHint(it) }
+    }
     conflicts.forEach { conflict ->
         ConflictRow(conflict) { chooseLocal ->
             scope.launch { app.tracking.resolveConflict(profile, conflict.id, chooseLocal) }

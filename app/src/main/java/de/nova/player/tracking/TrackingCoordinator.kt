@@ -38,6 +38,8 @@ class TrackingCoordinator(
 
     fun pendingCount(profile: String): Flow<Int> = store.pendingCount(profile)
 
+    fun needsBinding(profile: String): Flow<List<TrackingOutboxRow>> = store.needsBinding(profile)
+
     suspend fun sync(profile: String): TrackingReport {
         if (!plan(profile).active) return TrackingReport(now())
         return manager.sync(profile)

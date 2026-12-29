@@ -330,6 +330,7 @@ interface TrackingStore {
     suspend fun pending(profile: String, service: TrackingService): List<TrackingOutboxRow>
     suspend fun updateOutbox(id: Long, state: OutboxState, nextAttemptAt: Long, lastError: String?)
     fun pendingCount(profile: String): Flow<Int>
+    fun needsBinding(profile: String): Flow<List<TrackingOutboxRow>>
     suspend fun saveConflict(profile: String, conflict: TrackingConflict): Long
     fun conflicts(profile: String): Flow<List<TrackingConflict>>
     suspend fun conflict(profile: String, id: Long): TrackingConflict?
@@ -519,29 +520,16 @@ class TrackingRepository(private val db: NovaDatabase) : TrackingStore {
     )
 
     override suspend fun pending(profile: String, service: TrackingService): List<TrackingOutboxRow> =
-        dao.pending(profile, service.name).mapNotNull { row ->
-            val intent = runCatching { TrackingCodec.decodeIntent(row.payload) }.getOrNull()
-                ?: return@mapNotNull null
-            val rowService = TrackingService.entries.firstOrNull { it.name == row.service }
-                ?: return@mapNotNull null
-            val state = OutboxState.entries.firstOrNull { it.name == row.state } ?: OutboxState.PENDING
-            TrackingOutboxRow(
-                id = row.id,
-                profile = row.profile,
-                service = rowService,
-                intent = intent,
-                state = state,
-                attempts = row.attempts,
-                nextAttemptAt = row.nextAttemptAt,
-                lastError = row.lastError
-            )
-        }
+        dao.pending(profile, service.name).mapNotNull { row -> row.toOutboxRow() }
 
     override suspend fun updateOutbox(id: Long, state: OutboxState, nextAttemptAt: Long, lastError: String?) {
         dao.updateOutbox(id, state.name, nextAttemptAt, lastError, System.currentTimeMillis())
     }
 
     override fun pendingCount(profile: String): Flow<Int> = dao.pendingCount(profile)
+
+    override fun needsBinding(profile: String): Flow<List<TrackingOutboxRow>> =
+        dao.needsBinding(profile).map { rows -> rows.mapNotNull { it.toOutboxRow() } }
 
     override suspend fun saveConflict(profile: String, conflict: TrackingConflict): Long =
         dao.insertConflict(
@@ -599,6 +587,24 @@ class TrackingRepository(private val db: NovaDatabase) : TrackingStore {
             dao.deleteSyncState(profile, name)
         }
     }
+}
+
+private fun TrackingOutboxEntity.toOutboxRow(): TrackingOutboxRow? {
+    val intent = runCatching { TrackingCodec.decodeIntent(payload) }.getOrNull()
+        ?: return null
+    val rowService = TrackingService.entries.firstOrNull { it.name == service }
+        ?: return null
+    val state = OutboxState.entries.firstOrNull { it.name == state } ?: OutboxState.PENDING
+    return TrackingOutboxRow(
+        id = id,
+        profile = profile,
+        service = rowService,
+        intent = intent,
+        state = state,
+        attempts = attempts,
+        nextAttemptAt = nextAttemptAt,
+        lastError = lastError
+    )
 }
 
 private fun TrackingBindingEntity.toDomain(): TrackingBinding? {

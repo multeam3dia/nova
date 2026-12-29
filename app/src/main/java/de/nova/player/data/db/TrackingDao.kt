@@ -55,6 +55,9 @@ interface TrackingDao {
     @Query("SELECT COUNT(*) FROM tracking_outbox WHERE profile = :profile AND state IN ('PENDING', 'NEEDS_BINDING')")
     fun pendingCount(profile: String): Flow<Int>
 
+    @Query("SELECT * FROM tracking_outbox WHERE profile = :profile AND state = 'NEEDS_BINDING' ORDER BY id ASC")
+    fun needsBinding(profile: String): Flow<List<TrackingOutboxEntity>>
+
     @Query("SELECT * FROM tracking_outbox WHERE profile = :profile AND service = :service AND coalesceKey = :coalesceKey AND state IN ('PENDING', 'NEEDS_BINDING') ORDER BY id DESC LIMIT 1")
     suspend fun lastPendingPlayback(profile: String, service: String, coalesceKey: String): TrackingOutboxEntity?
 
