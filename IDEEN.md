@@ -1022,6 +1022,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.131 (29.12.2026)
+
+- Einstellungen: Die Bereiche sind klarer aufgeteilt. Statt „Allgemein“ gibt es jetzt „Darstellung“, „Dienste & Netz“ und „Daten & Geräte“. In „Dienste & Netz“ stehen Filmquelle, Neue Folgen, DNS, Skip, Metadaten und Tracking als eigene Bereiche. So sind Funktionen mit externen Diensten und möglichen Auswirkungen auf Daten und Tempo an einem Ort.
+- Jede Kategorie zeigt unter den Knöpfen einen kurzen Satz, was sie enthält. Downloads stehen jetzt bei „Wiedergabe“, Profile und Speicher bei „Daten & Geräte“.
+
 ## Stand 0.9.130 (29.12.2026)
 
 - Diagnose und Metadaten-Bericht: Quellen erscheinen nur noch als neutrale Bezeichnungen. Namen, Kürzel und Adressen der Quellen werden ersetzt; Titel, Kennungen, Seiten-Slugs und Zeiten bleiben erhalten. Die Hinweise in den Einstellungen sagen das jetzt.

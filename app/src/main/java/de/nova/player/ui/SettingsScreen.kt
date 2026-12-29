@@ -73,12 +73,27 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** The settings are split into a few areas, so only one area is shown at a time. */
-private enum class SettingsCategory(val label: String) {
-    PLAYBACK("Wiedergabe"),
-    GENERAL("Allgemein"),
-    TRACKING("Tracking"),
-    DATA("Sicherung & Updates"),
-    INFO("Diagnose & Info")
+private enum class SettingsCategory(val label: String, val hint: String) {
+    PLAYBACK(
+        "Wiedergabe",
+        "Tonspur, Anbieter, Autoplay, Nachtmodus, Untertitel und Downloads."
+    ),
+    APPEARANCE(
+        "Darstellung",
+        "Layout, Listenname, Startseite, Weiterschauen und Schnellinfo."
+    ),
+    SERVICES(
+        "Dienste & Netz",
+        "Filmquelle, Neue Folgen, DNS, Skip, Metadaten und Tracking."
+    ),
+    DATA(
+        "Daten & Geräte",
+        "Profile, Sicherung, Übertragung, Updates und Speicher."
+    ),
+    INFO(
+        "Diagnose & Info",
+        "Fehlerprotokoll und Angaben zur App."
+    )
 }
 
 @Composable
@@ -103,18 +118,15 @@ fun SettingsScreen(
             selected = chosen.ordinal,
             onSelect = { category = it },
             hint = { index, _ ->
-                when (SettingsCategory.entries.getOrNull(index)) {
-                    SettingsCategory.PLAYBACK ->
-                        "Tonspur, Anbieter, Autoplay, Nachtmodus und Untertitel."
-                    SettingsCategory.GENERAL ->
-                        "Filmquelle, Neue Folgen, Darstellung, Startseite, Schnellinfo, " +
-                            "Downloads, Profile, Skip und Metadaten."
-                    SettingsCategory.TRACKING -> "Simkl, MDBList und MAL verbinden und abgleichen."
-                    SettingsCategory.DATA -> "Sicherung, Übertragung im WLAN und Updates."
-                    else -> "Speicher, Fehlerprotokoll und Angaben zur App."
-                }
+                SettingsCategory.entries.getOrNull(index)?.hint.orEmpty()
             },
             markSelected = true
+        )
+        Text(
+            text = chosen.hint,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 2.dp)
         )
         Column(
             Modifier
@@ -124,8 +136,8 @@ fun SettingsScreen(
         ) {
             when (chosen) {
                 SettingsCategory.PLAYBACK -> PlaybackSettings(store, settings)
-                SettingsCategory.GENERAL -> GeneralSettings(store, settings)
-                SettingsCategory.TRACKING -> TrackingSettings(app, store, library, settings)
+                SettingsCategory.APPEARANCE -> AppearanceSettings(store, settings)
+                SettingsCategory.SERVICES -> ServicesSettings(app, store, settings, library)
                 SettingsCategory.DATA -> DataSettings(store, settings, library)
                 SettingsCategory.INFO -> InfoSettings(metadata)
             }
@@ -287,11 +299,35 @@ private fun PlaybackSettings(store: SettingsStore, settings: Settings) {
         if (index == 0) "Zeigt die Untertitel unten am Bildrand."
         else "Hebt die Untertitel höher in die Mitte des Bildes."
     })
+
+    SettingsDivider()
+
+    SectionTitle("Downloads")
+    Text(
+        text = "Direkt-Download (MP4): Lädt HLS-Streams bevorzugt als direkte MP4-Datei. " +
+            "Die Auflösung kann schlechter sein. Die Datei ist dann oft kleiner. " +
+            "Gibt es keinen passenden MP4-Stream, lädt Nova wie bisher.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    val directChoices = listOf("An", "Aus")
+    ChipRow(directChoices, if (settings.directDownload) 0 else 1, onSelect = {
+        scope.launch { store.setDirectDownload(it == 0) }
+    }, hint = { index, _ ->
+        if (index == 0) "Lädt HLS-Streams bevorzugt als direkte MP4-Datei. Die Auflösung kann " +
+            "schlechter sein, die Datei ist oft kleiner."
+        else "Lädt wie bisher. Es wird kein direkter MP4-Download versucht."
+    })
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun GeneralSettings(store: SettingsStore, settings: Settings) {
+private fun ServicesSettings(
+    app: NovaApp,
+    store: SettingsStore,
+    settings: Settings,
+    library: LibraryStore
+) {
     val scope = rememberCoroutineScope()
 
     SectionTitle("Neue Folgen")
@@ -416,6 +452,26 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
     }
 
     SettingsDivider()
+
+    DnsSettingsSection(store, settings)
+
+    SettingsDivider()
+
+    SkipSettingsSection(store, settings)
+
+    SettingsDivider()
+
+    MetadataSettings(store, settings)
+
+    SettingsDivider()
+
+    TrackingSettings(app, store, library, settings)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppearanceSettings(store: SettingsStore, settings: Settings) {
+    val scope = rememberCoroutineScope()
 
     SectionTitle("Darstellung")
     Text(
@@ -650,104 +706,6 @@ private fun GeneralSettings(store: SettingsStore, settings: Settings) {
             )
         }
     }
-
-    SettingsDivider()
-
-    SectionTitle("Downloads")
-    Text(
-        text = "Direkt-Download (MP4): Lädt HLS-Streams bevorzugt als direkte MP4-Datei. " +
-            "Die Auflösung kann schlechter sein. Die Datei ist dann oft kleiner. " +
-            "Gibt es keinen passenden MP4-Stream, lädt Nova wie bisher.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-    )
-    val directChoices = listOf("An", "Aus")
-    ChipRow(directChoices, if (settings.directDownload) 0 else 1, onSelect = {
-        scope.launch { store.setDirectDownload(it == 0) }
-    }, hint = { index, _ ->
-        if (index == 0) "Lädt HLS-Streams bevorzugt als direkte MP4-Datei. Die Auflösung kann " +
-            "schlechter sein, die Datei ist oft kleiner."
-        else "Lädt wie bisher. Es wird kein direkter MP4-Download versucht."
-    })
-
-    SettingsDivider()
-
-    DnsSettingsSection(store, settings)
-
-    SettingsDivider()
-
-    SectionTitle("Profile")
-    Text(
-        text = "Jedes Profil hat eine eigene ${settings.savedList.label} und einen eigenen Fortschritt. " +
-            "Der Umschalter gilt sofort für die ganze App.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-    )
-    val profileIds = settings.profiles
-    val profileIndex = profileIds.indexOf(settings.profile).coerceAtLeast(0)
-    ChipRow(
-        labels = profileIds.map { Profiles.label(it) },
-        selected = profileIndex,
-        onSelect = { index ->
-            val id = profileIds.getOrNull(index) ?: return@ChipRow
-            scope.launch { store.setProfile(id) }
-        },
-        hint = { _, label ->
-            "Wechselt zum Profil „$label“. ${settings.savedList.label} und Fortschritt " +
-                "gelten dann für dieses Profil."
-        },
-        markSelected = true
-    )
-    var newProfile by rememberSaveable { mutableStateOf("") }
-    var profileNote by remember { mutableStateOf<String?>(null) }
-    FieldWithButton(
-        field = {
-            TvTextField(
-                value = newProfile,
-                onValueChange = { newProfile = it },
-                label = "Neues Profil (Name)",
-                modifier = Modifier.fillMaxWidth()
-            )
-        },
-        button = {
-            FilledTonalButton(
-                onClick = {
-                    scope.launch {
-                        val ok = store.addProfile(newProfile)
-                        if (ok) {
-                            newProfile = ""
-                            profileNote = null
-                        } else {
-                            profileNote = "Name fehlt, ist zu lang, schon vergeben oder die Liste ist voll."
-                        }
-                    }
-                },
-                modifier = Modifier
-                    .focusRing(RoundedCornerShape(24.dp))
-                    .buttonHint("Anlegen", "Erstellt ein neues Profil und wechselt direkt dahin.")
-            ) {
-                Text("Anlegen", maxLines = 1, softWrap = false)
-            }
-        }
-    )
-    profileNote?.let { note ->
-        Text(
-            text = note,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-        )
-    }
-
-    SettingsDivider()
-
-    SkipSettingsSection(store, settings)
-
-    SettingsDivider()
-
-    MetadataSettings(store, settings)
 }
 
 @Composable
@@ -1333,6 +1291,72 @@ private fun DataSettings(store: SettingsStore, settings: Settings, library: Libr
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
+    SectionTitle("Profile")
+    Text(
+        text = "Jedes Profil hat eine eigene ${settings.savedList.label} und einen eigenen Fortschritt. " +
+            "Der Umschalter gilt sofort für die ganze App.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    val profileIds = settings.profiles
+    val profileIndex = profileIds.indexOf(settings.profile).coerceAtLeast(0)
+    ChipRow(
+        labels = profileIds.map { Profiles.label(it) },
+        selected = profileIndex,
+        onSelect = { index ->
+            val id = profileIds.getOrNull(index) ?: return@ChipRow
+            scope.launch { store.setProfile(id) }
+        },
+        hint = { _, label ->
+            "Wechselt zum Profil „$label“. ${settings.savedList.label} und Fortschritt " +
+                "gelten dann für dieses Profil."
+        },
+        markSelected = true
+    )
+    var newProfile by rememberSaveable { mutableStateOf("") }
+    var profileNote by remember { mutableStateOf<String?>(null) }
+    FieldWithButton(
+        field = {
+            TvTextField(
+                value = newProfile,
+                onValueChange = { newProfile = it },
+                label = "Neues Profil (Name)",
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        button = {
+            FilledTonalButton(
+                onClick = {
+                    scope.launch {
+                        val ok = store.addProfile(newProfile)
+                        if (ok) {
+                            newProfile = ""
+                            profileNote = null
+                        } else {
+                            profileNote = "Name fehlt, ist zu lang, schon vergeben oder die Liste ist voll."
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .focusRing(RoundedCornerShape(24.dp))
+                    .buttonHint("Anlegen", "Erstellt ein neues Profil und wechselt direkt dahin.")
+            ) {
+                Text("Anlegen", maxLines = 1, softWrap = false)
+            }
+        }
+    )
+    profileNote?.let { note ->
+        Text(
+            text = note,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+    }
+
+    SettingsDivider()
+
     SectionTitle("Sicherung")
     Text(
         text = "Erstellt eine Datei mit ${settings.savedList.label} und Fortschritt des Profils " +
@@ -1467,15 +1491,15 @@ private fun DataSettings(store: SettingsStore, settings: Settings, library: Libr
         store = store,
         currentVersion = Updater.currentVersion(context)
     )
+
+    SettingsDivider()
+
+    StorageSection()
 }
 
 @Composable
 private fun InfoSettings(metadata: MetadataStore) {
     val listLabel = LocalAppSettings.current.savedList.label
-    StorageSection()
-
-    SettingsDivider()
-
     DiagnoseSection(metadata)
 
     SettingsDivider()
