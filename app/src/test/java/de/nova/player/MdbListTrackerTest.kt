@@ -256,6 +256,7 @@ class MdbListTrackerTest {
         )
         val item = MdbListTracker("1.0").refreshTitle(auth, title, TrackKind.SHOW)!!.item!!
         assertEquals(setOf(MediaKey(1, 2)), item.watched)
+        assertEquals(setOf(1), item.coveredSeasons)
         assertTrue(urls.any { it.contains("/sync/watched") })
     }
 

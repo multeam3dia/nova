@@ -1022,6 +1022,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.137 (29.12.2026)
+
+- Tracking: In der „Filme“-Liste einer Serie oder eines Anime hat jetzt jeder Film einen eigenen Tracking-Eintrag. Die automatische Zuordnung nutzt die Metadaten des jeweiligen Films und gilt für alle Dienste; Anime-Filme werden je nach Dienst als Anime oder Film geführt. Ein kleines Link-Symbol an jeder Filmzeile öffnet die Zuordnung für genau diesen Film und zeigt an, ob er schon zugeordnet ist. Die allgemeinen Tracking-Knöpfe über der Filmliste entfallen, weil sie sonst den ganzen Titel zugeordnet hätten.
+- Tracking: Geteilte Einträge und Staffeln werden jetzt generisch für alle Tracking-Dienste und auch für Serien erkannt. Teilen sich mehrere Einträge Kennungen und decken unterschiedliche Staffeln ab, geht jede Folge an den passenden Eintrag. Das betrifft etwa geteilte Simkl-Anime-Staffeln (wie Black Clover Staffel 5) auch ohne lokale TVDB-Daten oder eigene Regeln sowie geteilte Serien-Einträge bei Simkl und MDBList. Mehrere Zuordnungen eines Titels je Dienst werden getrennt gespeichert, und Hinweise nach dem Zuordnen berücksichtigen auch Filme.
+- Hinweis: Echte Konto- und Gerätetests mit Simkl, MAL und MDBList stehen weiter aus; die Änderungen sind über Unit-Tests mit angenommenen Antworten geprüft.
+
 ## Stand 0.9.136 (29.12.2026)
 
 - Tracking: Nach dem Zuordnen zeigt Nova kurz an, ob der automatische Abgleich die offene Meldung erledigt hat. Während des Abgleichs erscheint „Abgleich läuft …“; danach steht dort zum Beispiel „Abgleich erledigt: Die offene Meldung ist weg.“ oder „Abgleich fehlgeschlagen: …“ mit dem Grund (etwa HTTP-Code, nicht verbunden oder Zuordnung fehlt weiterhin).

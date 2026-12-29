@@ -361,6 +361,7 @@ class SimklTrackerTest {
         val anime = snapshot.items.single()
         assertEquals("mal:61967", anime.bucket)
         assertEquals(listOf(5), anime.mappedTvdbSeasons)
+        assertTrue(5 in anime.coveredSeasons)
         assertEquals(ServiceEpisode(5, 1), anime.tvdbEpisodes[MediaKey(null, 1)])
         assertEquals(ServiceEpisode(5, 2), anime.tvdbEpisodes[MediaKey(null, 2)])
         assertEquals(setOf(MediaKey(null, 1)), anime.watched)
@@ -387,6 +388,7 @@ class SimklTrackerTest {
         assertEquals(1405, show.ids.tmdb)
         assertEquals("tt0773262", show.ids.imdb)
         assertEquals(79349, show.ids.tvdb)
+        assertEquals(setOf(1), show.coveredSeasons)
         assertEquals(setOf(MediaKey(1, 1)), show.watched)
         val showsUrl = urls.first { it.contains("/sync/all-items/shows") }
         assertTrue(showsUrl.contains("extended=full"))

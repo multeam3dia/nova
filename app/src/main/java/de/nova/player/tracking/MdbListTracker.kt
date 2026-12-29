@@ -520,6 +520,7 @@ class MdbListTracker(
                 builders, primary, TrackKind.SHOW, ids,
                 show.str("title").orEmpty(), show.int("year")
             )
+            builder.addSeason(season)
             val at = epoch(entry.str("watched_at") ?: episode.str("watched_at"))
             builder.addWatched(MediaKey(season, number), at)
         }
@@ -529,13 +530,16 @@ class MdbListTracker(
             val show = entry["show"] as? JsonObject ?: entry
             val ids = parseIds(show["ids"] as? JsonObject)
             val primary = ids.primary() ?: continue
-            val explicit = parseSeasons(show["seasons"] as? JsonArray) +
-                parseSeasons(entry["seasons"] as? JsonArray)
+            val showsA = show["seasons"] as? JsonArray
+            val entriesA = entry["seasons"] as? JsonArray
+            val explicit = parseSeasons(showsA) + parseSeasons(entriesA)
             if (explicit.isEmpty()) continue
             val builder = builderFor(
                 builders, primary, TrackKind.SHOW, ids,
                 show.str("title").orEmpty(), show.int("year")
             )
+            seasonNumbers(showsA).forEach { builder.addSeason(it) }
+            seasonNumbers(entriesA).forEach { builder.addSeason(it) }
             explicit.forEach { (key, at) -> builder.addWatched(key, at) }
         }
         val seasons = root["seasons"] as? JsonArray ?: JsonArray(emptyList())
@@ -546,19 +550,38 @@ class MdbListTracker(
             val primary = ids.primary() ?: continue
             val seasonNumber = entry.int("number") ?: entry.int("season")
             val explicitArray = entry["episodes"] as? JsonArray
+            val nestedEntry = entry["seasons"] as? JsonArray
+            val nestedShow = show["seasons"] as? JsonArray
             val parsedEpisodes = if (seasonNumber != null && explicitArray != null) {
                 parseEpisodes(explicitArray, seasonNumber)
             } else {
-                parseSeasons(entry["seasons"] as? JsonArray) +
-                    parseSeasons(show["seasons"] as? JsonArray)
+                parseSeasons(nestedEntry) + parseSeasons(nestedShow)
             }
             if (parsedEpisodes.isEmpty()) continue
             val builder = builderFor(
                 builders, primary, TrackKind.SHOW, ids,
                 show.str("title").orEmpty(), show.int("year")
             )
+            seasonNumber?.let { if (it > 0) builder.addSeason(it) }
+            seasonNumbers(nestedEntry).forEach { builder.addSeason(it) }
+            seasonNumbers(nestedShow).forEach { builder.addSeason(it) }
             parsedEpisodes.forEach { (key, at) -> builder.addWatched(key, at) }
         }
+    }
+
+    private fun seasonNumbers(seasons: JsonArray?): List<Int> {
+        if (seasons == null) return emptyList()
+        val out = ArrayList<Int>()
+        for (element in seasons) {
+            val seasonNumber = when (element) {
+                is JsonObject -> element.int("number") ?: element.int("season")
+                is JsonPrimitive -> element.intOrNull
+                    ?: element.contentOrNull?.toIntOrNull()
+                else -> null
+            } ?: continue
+            if (seasonNumber > 0) out += seasonNumber
+        }
+        return out
     }
 
     private fun parseSeasons(seasons: JsonArray?): List<Pair<MediaKey, Long>> {
@@ -770,13 +793,20 @@ class MdbListTracker(
         private val watched = linkedSetOf<MediaKey>()
         private val watchedAt = linkedMapOf<MediaKey, Long>()
         private val resume = linkedMapOf<MediaKey, RemoteResume>()
+        private val coveredSeasons = linkedSetOf<Int>()
 
         fun addWatched(key: MediaKey, at: Long) {
             watched += key
+            key.season?.let { if (it > 0) coveredSeasons += it }
             if (at > 0L) watchedAt[key] = at
         }
 
+        fun addSeason(season: Int) {
+            if (season > 0) coveredSeasons += season
+        }
+
         fun addResume(value: RemoteResume) {
+            value.key.season?.let { if (it > 0) coveredSeasons += it }
             val old = resume[value.key]
             if (old == null || value.pausedAt >= old.pausedAt) {
                 resume[value.key] = value
@@ -793,7 +823,8 @@ class MdbListTracker(
             status = null,
             watched = watched.toSet(),
             watchedAt = watchedAt.toMap(),
-            resume = resume.values.toList()
+            resume = resume.values.toList(),
+            coveredSeasons = coveredSeasons.toSet()
         )
     }
 

@@ -68,7 +68,9 @@ data class RemoteItem(
     val watchedAt: Map<MediaKey, Long> = emptyMap(),
     val resume: List<RemoteResume> = emptyList(),
     val tvdbEpisodes: Map<MediaKey, ServiceEpisode> = emptyMap(),
-    val mappedTvdbSeasons: List<Int> = emptyList()
+    val mappedTvdbSeasons: List<Int> = emptyList(),
+    /** Seasons this remote entry lists. Helps split entries cover parts of a local title. */
+    val coveredSeasons: Set<Int> = emptySet()
 )
 
 /** Keys for films that live inside the "Filme" list of a series or anime. */
@@ -83,6 +85,9 @@ object TrackingKeys {
         "$seriesTitleKey$FILM_MARKER$number"
 
     fun isFilmKey(key: String): Boolean = key.contains(FILM_MARKER)
+
+    fun isFilmOf(key: String, seriesTitleKey: String): Boolean =
+        key.startsWith("$seriesTitleKey$FILM_MARKER")
 
     /** Series films are resolved as movies; anime films keep their anime metadata. */
     fun filmKind(kind: Kind): Kind = if (kind == Kind.SERIES) Kind.MOVIE else kind

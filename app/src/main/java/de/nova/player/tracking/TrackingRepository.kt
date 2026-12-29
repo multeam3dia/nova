@@ -233,6 +233,11 @@ object TrackingCodec {
                 item.mappedTvdbSeasons.forEach { add(JsonPrimitive(it)) }
             })
         }
+        if (item.coveredSeasons.isNotEmpty()) {
+            put("coveredSeasons", buildJsonArray {
+                item.coveredSeasons.sorted().forEach { add(JsonPrimitive(it)) }
+            })
+        }
     }
 
     private fun decodeRemoteItem(obj: JsonObject): RemoteItem? {
@@ -271,6 +276,10 @@ object TrackingCodec {
             (element as? JsonPrimitive)?.intOrNull
                 ?: (element as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
         }
+        val coveredSeasons = obj.arr("coveredSeasons").orEmpty().mapNotNull { element ->
+            (element as? JsonPrimitive)?.intOrNull
+                ?: (element as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+        }.toSet()
         return RemoteItem(
             remoteId = obj.text("remoteId") ?: error("remoteId fehlt"),
             kind = TrackKind.valueOf(obj.text("kind") ?: error("kind fehlt")),
@@ -283,7 +292,8 @@ object TrackingCodec {
             watchedAt = watchedAt,
             resume = resume,
             tvdbEpisodes = tvdbEpisodes,
-            mappedTvdbSeasons = mappedTvdbSeasons
+            mappedTvdbSeasons = mappedTvdbSeasons,
+            coveredSeasons = coveredSeasons
         )
     }
 

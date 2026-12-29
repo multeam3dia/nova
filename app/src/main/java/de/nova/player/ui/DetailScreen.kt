@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material3.ButtonDefaults
@@ -96,6 +97,7 @@ import de.nova.player.source.SeriesAnimeFilter
 import de.nova.player.source.Sources
 import de.nova.player.tracking.TrackingBinding
 import de.nova.player.tracking.TrackingDetailLogic
+import de.nova.player.tracking.TrackingKeys
 import de.nova.player.tracking.TrackingPlan
 import de.nova.player.tracking.TrackingSelection
 import de.nova.player.tracking.TrackingService
@@ -112,6 +114,15 @@ private data class PendingDownload(
     val episode: Episode,
     val seasonLabel: String,
     val seasonEpisodes: List<Episode>
+)
+
+/** One title or film that the tracking assignment dialog is opened for. */
+private data class TrackingBindTarget(
+    val service: TrackingService,
+    val titleKey: String,
+    val kind: Kind,
+    val title: String,
+    val episodes: List<Episode>
 )
 
 @Composable
@@ -220,13 +231,13 @@ fun DetailScreen(
     var trackingRefreshed by remember(activeUrl, profile, settings.trackingEnabled) {
         mutableStateOf(false)
     }
-    var trackingDialogService by remember(profile, settings.trackingEnabled) {
-        mutableStateOf<TrackingService?>(null)
+    var trackingTarget by remember(profile, settings.trackingEnabled) {
+        mutableStateOf<TrackingBindTarget?>(null)
     }
-    LaunchedEffect(activeUrl) { trackingDialogService = null }
+    LaunchedEffect(activeUrl) { trackingTarget = null }
     LaunchedEffect(settings.trackingEnabled, trackingPlan.active, trackingServices) {
         if (!settings.trackingEnabled || !trackingPlan.active || trackingServices.isEmpty()) {
-            trackingDialogService = null
+            trackingTarget = null
         }
     }
     val savedDownloads by downloads.entries.collectAsState()
@@ -366,7 +377,8 @@ fun DetailScreen(
     }
     LaunchedEffect(bindingSync, activeUrl, profile) {
         val state = bindingSync ?: return@LaunchedEffect
-        if (state.profile != profile || state.titleKey != activeUrl) return@LaunchedEffect
+        val belongs = state.titleKey == activeUrl || TrackingKeys.isFilmOf(state.titleKey, activeUrl)
+        if (state.profile != profile || !belongs) return@LaunchedEffect
         val note = TrackingDetailLogic.bindingSyncNote(state) ?: return@LaunchedEffect
         showNote(note.text, good = !note.failed)
         if (!state.running) app.tracking.clearBindingSync(state.id)
@@ -498,9 +510,14 @@ fun DetailScreen(
                     seasonFocusDone = true
                     seasonFocus++
                 }
+                val episodeList = loadedEpisodes.orEmpty()
+                val isFilmList = kind != Kind.MOVIE && episodeList.isNotEmpty() &&
+                    episodeList.all { it.season <= 0 && it.number > 0 }
                 val trackingChips: (@Composable () -> Unit)? =
-                    if (settings.trackingEnabled && trackingPlan.active && trackingServices.isNotEmpty()) {
-                        val list = loadedEpisodes.orEmpty()
+                    if (settings.trackingEnabled && trackingPlan.active &&
+                        trackingServices.isNotEmpty() && !isFilmList
+                    ) {
+                        val list = episodeList
                         val watchedCount = list.count { progress[it.url]?.finished == true }
                         val total = loadedEpisodes?.count { it.number > 0 }?.takeIf { it > 0 }
                         val chips: (@Composable () -> Unit) = {
@@ -510,7 +527,15 @@ fun DetailScreen(
                                 total = total,
                                 titleKey = activeUrl,
                                 bindings = bindings,
-                                onBind = { service -> trackingDialogService = service },
+                                onBind = { service ->
+                                    trackingTarget = TrackingBindTarget(
+                                        service = service,
+                                        titleKey = activeUrl,
+                                        kind = kind,
+                                        title = d.title,
+                                        episodes = list
+                                    )
+                                },
                                 showUnbound = inTrackingLibrary,
                                 modifier = Modifier.padding(top = 6.dp)
                             )
@@ -757,6 +782,19 @@ fun DetailScreen(
                             }
                             items(shown, key = { it.url }, contentType = { "episode" }) { episode ->
                                 val entry = progress[episode.url]
+                                val embeddedFilm = kind != Kind.MOVIE &&
+                                    episode.season <= 0 && episode.number > 0
+                                val filmKind = TrackingKeys.filmKind(kind)
+                                val filmTitleKey = TrackingKeys.filmKey(activeUrl, episode.number)
+                                val filmServices = if (isFilmList) {
+                                    TrackingDetailLogic.services(trackingPlan, filmKind)
+                                } else emptySet()
+                                val showFilmTracking = isFilmList && embeddedFilm &&
+                                    settings.trackingEnabled && trackingPlan.active &&
+                                    filmServices.isNotEmpty()
+                                val filmBound = showFilmTracking && filmServices.any { service ->
+                                    TrackingDetailLogic.bound(service, filmTitleKey, bindings)
+                                }
                                 EpisodeRow(
                                     episode = episode,
                                     progress = entry?.takeIf { !it.finished }
@@ -768,6 +806,22 @@ fun DetailScreen(
                                     downloaded = savedDownloads.containsKey(episode.url),
                                     downloadTask = downloadTasks.firstOrNull {
                                         it.request.key == episode.url
+                                    },
+                                    showTracking = showFilmTracking,
+                                    trackingBound = filmBound,
+                                    onTracking = {
+                                        val service = filmServices.firstOrNull { candidate ->
+                                            !TrackingDetailLogic.bound(candidate, filmTitleKey, bindings)
+                                        } ?: filmServices.firstOrNull()
+                                        if (service != null) {
+                                            trackingTarget = TrackingBindTarget(
+                                                service = service,
+                                                titleKey = filmTitleKey,
+                                                kind = filmKind,
+                                                title = episode.title.ifBlank { d.title },
+                                                episodes = listOf(episode)
+                                            )
+                                        }
                                     },
                                     onClick = { onPlay(d, episode) },
                                     onToggleWatched = { markWatched(episode) },
@@ -875,30 +929,34 @@ fun DetailScreen(
         )
     }
 
-    val selectedTrackingService = trackingDialogService
+    val selectedTracking = trackingTarget
+    val selectedServices = selectedTracking?.let {
+        TrackingDetailLogic.services(trackingPlan, it.kind)
+    }.orEmpty()
     if (settings.trackingEnabled && trackingPlan.active &&
-        selectedTrackingService != null && selectedTrackingService in trackingServices
+        selectedTracking != null && selectedTracking.service in selectedServices
     ) {
         TrackingBindDialog(
             profile = profile,
-            kind = kind,
-            titleKey = activeUrl,
-            title = loaded?.title.orEmpty(),
+            kind = selectedTracking.kind,
+            titleKey = selectedTracking.titleKey,
+            title = selectedTracking.title,
             source = activeSource.id,
-            services = trackingServices,
-            initialService = selectedTrackingService,
-            episodes = loadedEpisodes.orEmpty(),
+            services = selectedServices,
+            initialService = selectedTracking.service,
+            episodes = selectedTracking.episodes,
             trackingEnabled = settings.trackingEnabled,
-            onDismiss = { trackingDialogService = null },
+            film = TrackingKeys.isFilmKey(selectedTracking.titleKey),
+            onDismiss = { trackingTarget = null },
             onBound = { boundEpisodes ->
                 scope.launch {
                     if (!settings.trackingEnabled) return@launch
                     try {
                         val changed = app.tracking.applyRemoteToEpisodes(
                             profile = profile,
-                            titleKey = activeUrl,
-                            kind = kind,
-                            title = loaded?.title.orEmpty(),
+                            titleKey = selectedTracking.titleKey,
+                            kind = selectedTracking.kind,
+                            title = selectedTracking.title,
                             source = activeSource.id,
                             episodes = boundEpisodes
                         )
@@ -1320,15 +1378,19 @@ private fun EpisodeRow(
     onRestored: () -> Unit = {},
     downloaded: Boolean = false,
     downloadTask: DownloadTask? = null,
+    showTracking: Boolean = false,
+    trackingBound: Boolean = false,
     onClick: () -> Unit,
     onToggleWatched: () -> Unit,
     onWatchUpTo: () -> Unit,
+    onTracking: () -> Unit = {},
     onDownload: () -> Unit = {}
 ) {
     val rowFocus = remember { FocusRequester() }
     val watchFocus = remember { FocusRequester() }
     val upToFocus = remember { FocusRequester() }
     val downloadFocus = remember { FocusRequester() }
+    val trackingFocus = remember { FocusRequester() }
     LaunchedEffect(restoreFocus) {
         if (restoreFocus) {
             withFrameNanos { }
@@ -1356,7 +1418,8 @@ private fun EpisodeRow(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (episode.isMovie) "Film" else "E${episode.number}",
+                    text = if (episode.isMovie || (episode.season <= 0 && episode.number > 0)) "Film"
+                    else "E${episode.number}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.width(46.dp)
@@ -1430,6 +1493,7 @@ private fun EpisodeRow(
                     .focusRequester(downloadFocus)
                     .focusProperties {
                         left = if (showUpTo) upToFocus else watchFocus
+                        if (showTracking) right = trackingFocus
                     }
                     .buttonHint(
                         when {
@@ -1464,6 +1528,28 @@ private fun EpisodeRow(
                     },
                     modifier = Modifier.size(28.dp)
                 )
+            }
+            if (showTracking) {
+                IconButton(
+                    onClick = onTracking,
+                    modifier = Modifier
+                        .focusRing(CircleShape)
+                        .focusRequester(trackingFocus)
+                        .focusProperties { left = downloadFocus }
+                        .buttonHint(
+                            if (trackingBound) "Tracking geändert" else "Tracking zuordnen",
+                            "Öffnet die Zuordnung dieses Films zu den Tracking-Diensten."
+                        )
+                ) {
+                    Icon(
+                        Icons.Filled.Link,
+                        contentDescription = if (trackingBound) "Tracking geändert"
+                        else "Tracking zuordnen",
+                        tint = if (trackingBound) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
             }
         }
         val downloadState = downloadTask?.state

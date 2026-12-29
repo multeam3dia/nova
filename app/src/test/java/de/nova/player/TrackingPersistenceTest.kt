@@ -94,7 +94,8 @@ class TrackingPersistenceTest {
             title = "Dexter", year = 2006, bucket = "title",
             watched = setOf(MediaKey(1, 1)),
             tvdbEpisodes = mapOf(MediaKey(null, 1) to ServiceEpisode(5, 1)),
-            mappedTvdbSeasons = listOf(5)
+            mappedTvdbSeasons = listOf(5),
+            coveredSeasons = setOf(1, 5)
         )
         val snapshot = RemoteSnapshot(TrackingService.SIMKL, listOf(item), 1L)
         assertEquals(snapshot, TrackingCodec.decodeRemoteSnapshot(TrackingCodec.encodeRemoteSnapshot(snapshot)))

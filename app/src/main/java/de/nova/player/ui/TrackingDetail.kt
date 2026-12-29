@@ -131,6 +131,7 @@ fun TrackingBindDialog(
     initialService: TrackingService,
     episodes: List<Episode>,
     trackingEnabled: Boolean,
+    film: Boolean = false,
     onDismiss: () -> Unit,
     onBound: (List<Episode>) -> Unit
 ) {
@@ -187,7 +188,17 @@ fun TrackingBindDialog(
                     return@launch
                 }
                 if (!trackingEnabled) return@launch
-                val found = app.tracking.search(service, text, kind.toTrackKind())
+                val found = if (film && kind == Kind.ANIME) {
+                    when (service) {
+                        TrackingService.MDBLIST ->
+                            app.tracking.search(service, text, TrackKind.MOVIE)
+                        TrackingService.SIMKL ->
+                            (app.tracking.search(service, text, TrackKind.ANIME) +
+                                app.tracking.search(service, text, TrackKind.MOVIE))
+                                .distinctBy { it.remoteId }
+                        else -> app.tracking.search(service, text, TrackKind.ANIME)
+                    }
+                } else app.tracking.search(service, text, kind.toTrackKind())
                 if (!trackingEnabled) return@launch
                 results = found
                 searched = true
