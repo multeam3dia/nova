@@ -264,4 +264,19 @@ class BackupLogicTest {
         assertTrue(name.endsWith(".json"))
         assertTrue(name.length > "nova-sicherung-.json".length)
     }
+
+    @Test
+    fun externalDiscoverSwitchesDefaultOffAndTravelWithBackup() {
+        assertFalse(Settings().externalRecommendationsEnabled)
+        assertFalse(Settings().externalTrailersEnabled)
+        val backupSettings = BackupLogic.settingsOf(
+            Settings(externalRecommendationsEnabled = true, externalTrailersEnabled = true)
+        )
+        assertEquals(true, backupSettings.externalRecommendationsEnabled)
+        assertEquals(true, backupSettings.externalTrailersEnabled)
+        val text = BackupLogic.encode(emptyList(), emptyList(), 1L, backupSettings)
+        assertEquals(backupSettings, BackupLogic.parse(text)!!.settings)
+        assertNull(BackupSettings().externalRecommendationsEnabled)
+        assertNull(BackupSettings().externalTrailersEnabled)
+    }
 }

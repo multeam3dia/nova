@@ -470,6 +470,10 @@ private fun ServicesSettings(
 
     SettingsDivider()
 
+    DiscoverSettings(store, settings)
+
+    SettingsDivider()
+
     TrackingSettings(app, store, library, settings, onOpenTitle)
 }
 
@@ -1014,6 +1018,78 @@ private fun SkipSettingsSection(store: SettingsStore, settings: Settings) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+private fun DiscoverSettings(store: SettingsStore, settings: Settings) {
+    val scope = rememberCoroutineScope()
+
+    SectionTitle("Empfehlungen und Trailer")
+    Text(
+        text = "Standard: Ähnliche Titel kommen aus den Genres der Quelle, Trailer von der " +
+            "Titelseite. Eingeschaltet fragt Nova für Filme TMDB, für Serien IMDb (Rückfall " +
+            "TMDB) und für Anime AniList. Ähnliche Titel erscheinen nur, wenn sie im Bestand " +
+            "sind. Trailer werden erst beim Klick auf den Knopf geladen; dafür können " +
+            "Kennungen nötig sein.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Externe Empfehlungen",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = settings.externalRecommendationsEnabled,
+            onCheckedChange = { scope.launch { store.setExternalRecommendationsEnabled(it) } },
+            modifier = Modifier
+                .focusRing(CircleShape)
+                .buttonHint(
+                    "Externe Empfehlungen",
+                    if (settings.externalRecommendationsEnabled) {
+                        "Schaltet die externen Empfehlungen aus. Nova nutzt wieder die " +
+                            "Genre-Vorschläge der Quelle."
+                    } else {
+                        "Schaltet die externen Empfehlungen ein. Lädt ähnliche Titel von " +
+                            "TMDB, IMDb oder AniList. Nur Titel aus dem Bestand werden angezeigt."
+                    }
+                )
+        )
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Externe Trailer",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = settings.externalTrailersEnabled,
+            onCheckedChange = { scope.launch { store.setExternalTrailersEnabled(it) } },
+            modifier = Modifier
+                .focusRing(CircleShape)
+                .buttonHint(
+                    "Externe Trailer",
+                    if (settings.externalTrailersEnabled) {
+                        "Schaltet die externen Trailer aus. Nova zeigt nur Trailer von der Titelseite."
+                    } else {
+                        "Schaltet die externen Trailer ein. Sucht Trailer erst beim Klick auf den " +
+                            "Trailer-Knopf, wenn die Quelle keinen nennt."
+                    }
+                )
         )
     }
 }

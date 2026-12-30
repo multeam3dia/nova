@@ -105,7 +105,11 @@ data class Settings(
     val trackingMdbListAccessToken: String = "",
     val trackingMdbListRefreshToken: String = "",
     val trackingMdbListExpiresAt: Long = 0,
-    val trackingMdbListKey: String = ""
+    val trackingMdbListKey: String = "",
+    /** Optional external suggestions for the open title. Off = genre-based row. */
+    val externalRecommendationsEnabled: Boolean = false,
+    /** Optional external trailer lookup on the trailer button. Off = source trailer only. */
+    val externalTrailersEnabled: Boolean = false
 ) {
     val trackingConnectedServices: Set<TrackingService>
         get() = buildSet {
@@ -202,6 +206,8 @@ class SettingsStore(private val context: Context) {
     private val keyAnimeSkip = stringPreferencesKey("animeskip_client_id")
     private val keySkipServices = booleanPreferencesKey("skip_services_enabled")
     private val keyExternalMetadata = booleanPreferencesKey("external_metadata_enabled")
+    private val keyExternalRecommendations = booleanPreferencesKey("external_recommendations_enabled")
+    private val keyExternalTrailers = booleanPreferencesKey("external_trailers_enabled")
     private val keyDnsProvider = stringPreferencesKey("dns_provider")
     private val skipTypeNames = SkipType.entries.map { it.name }.toSet()
 
@@ -306,6 +312,8 @@ class SettingsStore(private val context: Context) {
             } ?: skipTypeNames,
             animeSkipClientId = prefs[keyAnimeSkip].orEmpty(),
             externalMetadataEnabled = prefs[keyExternalMetadata] ?: false,
+            externalRecommendationsEnabled = prefs[keyExternalRecommendations] ?: false,
+            externalTrailersEnabled = prefs[keyExternalTrailers] ?: false,
             dnsProvider = DnsProviders.parse(prefs[keyDnsProvider]),
             trackingEnabled = prefs[keyTrackingEnabled(currentProfile)] ?: false,
             trackingImportService = normalizeTrackingImportService(
@@ -518,6 +526,14 @@ class SettingsStore(private val context: Context) {
             }
             backup.externalMetadataEnabled?.let {
                 prefs[keyExternalMetadata] = it
+                applied++
+            }
+            backup.externalRecommendationsEnabled?.let {
+                prefs[keyExternalRecommendations] = it
+                applied++
+            }
+            backup.externalTrailersEnabled?.let {
+                prefs[keyExternalTrailers] = it
                 applied++
             }
             backup.dnsProvider?.trim()?.takeIf { DnsProviders.isValid(it) }?.let {
@@ -894,6 +910,14 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setExternalMetadataEnabled(value: Boolean) {
         context.dataStore.edit { it[keyExternalMetadata] = value }
+    }
+
+    suspend fun setExternalRecommendationsEnabled(value: Boolean) {
+        context.dataStore.edit { it[keyExternalRecommendations] = value }
+    }
+
+    suspend fun setExternalTrailersEnabled(value: Boolean) {
+        context.dataStore.edit { it[keyExternalTrailers] = value }
     }
 
     suspend fun setDnsProvider(value: String) {

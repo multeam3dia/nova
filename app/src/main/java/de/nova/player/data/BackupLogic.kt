@@ -39,6 +39,8 @@ data class BackupSettings(
     val skipAutoCountdownSeconds: Int? = null,
     val skipAutoTypes: String? = null,
     val externalMetadataEnabled: Boolean? = null,
+    val externalRecommendationsEnabled: Boolean? = null,
+    val externalTrailersEnabled: Boolean? = null,
     val dnsProvider: String? = null,
     val trackingEnabled: Boolean? = null,
     val trackingImportService: String? = null,
@@ -115,6 +117,8 @@ object BackupLogic {
             .filter { it.name in settings.skipAutoTypes }
             .joinToString(",") { it.name },
         externalMetadataEnabled = settings.externalMetadataEnabled,
+        externalRecommendationsEnabled = settings.externalRecommendationsEnabled,
+        externalTrailersEnabled = settings.externalTrailersEnabled,
         dnsProvider = settings.dnsProvider,
         trackingEnabled = settings.trackingEnabled,
         trackingImportService = settings.trackingImportService,
