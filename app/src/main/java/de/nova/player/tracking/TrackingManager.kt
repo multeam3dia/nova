@@ -296,13 +296,13 @@ class TrackingManager(
         snapshot: RemoteSnapshot?,
         bindings: List<TrackingBinding>
     ): TrackingTitle {
-        if (title.kind != Kind.ANIME) return title
         val candidates = mutableListOf<TrackingIds>()
         for (binding in bindings.filter { it.service == service && it.titleKey == title.titleKey }) {
             binding.remoteIds?.let { candidates += it }
             snapshot?.let { snapshotItemFor(it, binding) }?.let { candidates += it.ids }
         }
-        snapshot?.items?.filter { it.kind == TrackKind.ANIME && sharesAnyId(title.ids, it.ids) }
+        snapshot?.items
+            ?.filter { kindCompatible(title.kind, it.kind, service) && sharesAnyId(title.ids, it.ids) }
             ?.forEach { candidates += it.ids }
         var ids = title.ids
         for (candidate in candidates) {
@@ -312,15 +312,18 @@ class TrackingManager(
                 tvdb = ids.tvdb ?: candidate.tvdb,
                 kitsu = ids.kitsu ?: candidate.kitsu,
                 mdblist = ids.mdblist ?: candidate.mdblist,
-                simkl = ids.simkl ?: candidate.simkl
+                mal = if (title.kind == Kind.ANIME) ids.mal ?: candidate.mal else ids.mal
             )
         }
         val best = snapshot?.let {
-            bestTitleItem(title.title, title.year, Kind.ANIME, service, it.items)
+            bestTitleItem(title.title, title.year, title.kind, service, it.items)
         }
-        val mal = title.ids.mal
-            ?: best?.ids?.mal
-            ?: candidates.firstNotNullOfOrNull { it.mal }
+        val mal = if (title.kind == Kind.ANIME) {
+            title.ids.mal
+                ?: best?.ids?.mal
+                ?: candidates.firstNotNullOfOrNull { it.mal }
+                ?: ids.mal
+        } else title.ids.mal
         ids = ids.copy(mal = mal)
         if (ids == title.ids && title.malId == mal) return title
         return title.copy(ids = ids, malId = title.malId ?: mal)
@@ -728,6 +731,16 @@ class TrackingManager(
                 val pool = exact.ifEmpty { matches }
                 val chosen = preferItem(pool, computed, bindings, snapshot)!!
                 return RemoteMatch(chosen, chosen.simklKeyForTvdb(tvdbCoordinate)!!, explicit = true)
+            }
+        }
+        if (kind == Kind.SERIES) {
+            // Split entries of a series can have different external IDs. The
+            // entry that covers the local season wins over the one whose IDs
+            // happen to match the metadata.
+            val coveredSeries = compatible.filter { it.coversSeason(season) }
+            if (coveredSeries.isNotEmpty()) {
+                val chosen = preferItem(coveredSeries, computed, bindings, snapshot)!!
+                return RemoteMatch(chosen, MediaKey(season, number), explicit = true)
             }
         }
         if (computed != null) {

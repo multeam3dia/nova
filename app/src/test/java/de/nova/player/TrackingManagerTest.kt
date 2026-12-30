@@ -809,6 +809,54 @@ class TrackingManagerTest {
         assertEquals(MediaKey(3, 1), pushed.key)
     }
 
+    @Test fun simklSplitShowWithDifferentImdbAndSeasonCoveragePushesToRightEntries() = runBlocking {
+        val lookup = object : Lookup() {
+            override suspend fun metadata(
+                kind: Kind,
+                titleUrl: String,
+                title: String,
+                source: SourceId
+            ) = TitleMetadata(
+                titleUrl, "Split Show", 2020, kind, source, "tt99",
+                ExternalIds(imdb = "tt99"),
+                MetadataStatus.FILLED, MetadataOrigin.MDBLIST, 1L, null, null
+            )
+        }
+        val base = RemoteItem(
+            remoteId = "simkl:show:100", kind = TrackKind.SHOW,
+            ids = TrackingIds(imdb = "tt99", tmdb = 10, tvdb = 99, simkl = 100),
+            title = "Split Show", year = 2020, coveredSeasons = setOf(1, 2)
+        )
+        val split = RemoteItem(
+            remoteId = "simkl:show:101", kind = TrackKind.SHOW,
+            ids = TrackingIds(imdb = "tt100", tmdb = 10, tvdb = 99, simkl = 101),
+            title = "Split Show Season 3", year = 2022, coveredSeasons = setOf(3)
+        )
+        val source = Provider(TrackingService.SIMKL).apply {
+            snapshot = RemoteSnapshot(TrackingService.SIMKL, listOf(base, split), 1L)
+        }
+        val store = MemoryStore()
+        val ep1 = entry(
+            key = "ep1", season = 1, number = 1, finished = true,
+            url = "/show/split/staffel-1/episode-1"
+        )
+        val ep3 = entry(
+            key = "ep3", season = 3, number = 1, finished = true,
+            url = "/show/split/staffel-3/episode-1"
+        )
+        val library = ProgressPort(listOf(ep1, ep3))
+        manager(
+            TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL),
+            store, listOf(source), library, lookup
+        ).sync("p")
+        val watched = source.pushed.filterIsInstance<PushCommand.Watched>()
+            .associate { (it.ref.ids.simkl ?: 0) to it.key }
+        assertEquals(
+            mapOf(100 to MediaKey(1, 1), 101 to MediaKey(3, 1)),
+            watched
+        )
+    }
+
     @Test fun splitShowUncoveredSeasonStaysUnbound() = runBlocking {
         val lookup = object : Lookup() {
             override suspend fun metadata(
