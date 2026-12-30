@@ -15,7 +15,7 @@ import org.junit.Test
 class ContentCacheTest {
 
     private var file: String? = null
-    private var clock = 1_000_000L
+    private var clock = ContentCache.TRAILER_SINCE_MS + 1_000_000L
 
     private fun cache() = ContentCache(
         read = { file },
@@ -88,6 +88,27 @@ class ContentCacheTest {
         val cache = cache()
         assertNull(cache.details("u"))
         assertEquals("T", cache.savedDetails("u")?.title)
+    }
+
+    @Test
+    fun oldDetailsWithoutTrailerLoadFreshAgain() {
+        file = """{"details":{"u":{"details":{"title":"T","url":"u","source":"ANIWORLD","kind":"ANIME"},"savedAt":${ContentCache.TRAILER_SINCE_MS - 1000}}}}"""
+        val cache = cache()
+        assertNull(cache.details("u"))
+        // The old entry stays for offline use until the fresh one replaces it.
+        assertEquals("T", cache.savedDetails("u")?.title)
+    }
+
+    @Test
+    fun detailsWithoutTrailerAfterTheUpdateStay() {
+        file = """{"details":{"u":{"details":{"title":"T","url":"u","source":"ANIWORLD","kind":"ANIME"},"savedAt":${ContentCache.TRAILER_SINCE_MS}}}}"""
+        assertEquals("T", cache().details("u")?.title)
+    }
+
+    @Test
+    fun oldDetailsWithTrailerStay() {
+        file = """{"details":{"u":{"details":{"title":"T","url":"u","source":"ANIWORLD","kind":"ANIME","trailerUrl":"https://youtu.be/abcdef"},"savedAt":${ContentCache.TRAILER_SINCE_MS - 1000}}}}"""
+        assertEquals("https://youtu.be/abcdef", cache().details("u")?.trailerUrl)
     }
 
     @Test

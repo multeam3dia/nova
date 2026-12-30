@@ -37,6 +37,8 @@ class ContentCache(
         /** Details and episode lists change rarely, so six hours are fine. */
         const val TTL_MS = 6 * 60 * 60 * 1000L
         const val MAX_ENTRIES = 200
+        /** First version that reads trailer links. Older details are loaded once again. */
+        const val TRAILER_SINCE_MS = 1_798_639_959_000L
     }
 
     @Synchronized
@@ -63,6 +65,9 @@ class ContentCache(
         // Older versions saved the short meta text of anime pages, which ends
         // with "...". Load the full description once instead.
         if (hasShortAnimeMeta(entry.details)) return null
+        // Details from before trailer links existed have none. Load them once
+        // again, so the source trailer appears also without external trailers.
+        if (entry.details.trailerUrl == null && entry.savedAt < TRAILER_SINCE_MS) return null
         return entry.details
     }
 
