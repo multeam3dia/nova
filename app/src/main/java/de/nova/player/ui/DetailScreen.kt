@@ -86,6 +86,7 @@ import de.nova.player.data.DownloadEntry
 import de.nova.player.data.DownloadLogic
 import de.nova.player.data.DownloadState
 import de.nova.player.data.DownloadTask
+import de.nova.player.data.ExternalTrailer
 import de.nova.player.data.OfflineDownloads
 import de.nova.player.data.OfflineStartLogic
 import de.nova.player.data.PublicStorage
@@ -99,6 +100,7 @@ import de.nova.player.data.TitleDiagnose
 import de.nova.player.data.TitleInfoLogic
 import de.nova.player.data.WatchEntry
 import de.nova.player.data.WatchLogic
+import de.nova.player.metadata.ExternalIds
 import de.nova.player.metadata.MetadataStore
 import de.nova.player.source.SeriesAnimeFilter
 import de.nova.player.source.Sources
@@ -111,9 +113,14 @@ import de.nova.player.tracking.TrackingService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Wait for the identifier lookup before an external trailer or row is fetched. */
+private const val ID_WAIT_MS = 6_000L
 
 /** Download dialog state for one episode of the current season. */
 private data class PendingDownload(
@@ -166,6 +173,7 @@ fun DetailScreen(
     var details by remember(url) { mutableStateOf<Load<Details>>(Load.Loading) }
     var episodes by remember(url) { mutableStateOf<Load<List<Episode>>>(Load.Idle) }
     var similar by remember(url) { mutableStateOf<List<Card>>(emptyList()) }
+    var trailerBusy by remember(url) { mutableStateOf(false) }
     // Null until the details are there, so the app never starts on "Filme".
     var seasonIndex by remember(url) { mutableStateOf<Int?>(null) }
     var attempt by remember(url) { mutableStateOf(0) }
@@ -212,6 +220,26 @@ fun DetailScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val app = context.applicationContext as NovaApp
+    fun openTrailer(link: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link))
+        if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val opened = try {
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+        if (!opened) showNote("Keine App für Trailer gefunden.")
+    }
+    suspend fun resolveIdsFor(d: Details): ExternalIds? = try {
+        withTimeoutOrNull(ID_WAIT_MS) {
+            app.resolveMetadata(kind, d.url, d.title, activeSource.id)
+        }?.ids
+    } catch (c: CancellationException) {
+        throw c
+    } catch (_: Throwable) {
+        null
+    }
     val profile = settings.profile
     val trackingPlan = if (settings.trackingEnabled) {
         TrackingSelection.plan(settings.trackingConfig())
@@ -346,7 +374,14 @@ fun DetailScreen(
     val loaded = (details as? Load.Ok)?.value
     val loadedEpisodes = (episodes as? Load.Ok)?.value
     // Similar titles from the same catalog, only while online and with a loaded title.
-    LaunchedEffect(loaded?.url, loaded?.genres, offline, activeSource.id) {
+    LaunchedEffect(
+        loaded?.url,
+        loaded?.genres,
+        offline,
+        activeSource.id,
+        settings.externalRecommendationsEnabled,
+        settings.extraMovieSource
+    ) {
         val d = loaded
         if (d == null || offline) {
             similar = emptyList()
@@ -364,6 +399,30 @@ fun DetailScreen(
                 t
             )
             emptyList()
+        }
+        if (!settings.externalRecommendationsEnabled) return@LaunchedEffect
+        ensureActive()
+        try {
+            val storedIds = metaFor(d)?.ids
+            val external = app.externalSimilar.load(
+                kind = kind,
+                details = d,
+                ids = storedIds,
+                resolveIds = { resolveIdsFor(d) },
+                tmdb = app.tmdbClient(),
+                extraMovieSource = settings.extraMovieSource,
+                trace = { Diagnose.log("Ähnliche", it) }
+            )
+            if (external.isNotEmpty()) similar = external
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            Diagnose.record(
+                "Ähnliche",
+                "Art=${kind.name}, Quelle=${activeSource.id.name}, " +
+                    "Titel-Slug=${TitleDiagnose.slug(activeUrl)}",
+                t
+            )
         }
     }
     LaunchedEffect(
@@ -594,20 +653,46 @@ fun DetailScreen(
                             },
                             onPlayOffline = onPlayOffline,
                             trailerUrl = if (offline) null else d.trailerUrl,
+                            externalTrailer = !offline && settings.externalTrailersEnabled,
+                            trailerBusy = trailerBusy,
                             onTrailer = {
-                                val link = d.trailerUrl
-                                if (link != null) {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link))
-                                    if (context !is android.app.Activity) {
-                                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                val local = d.trailerUrl
+                                if (!local.isNullOrBlank()) {
+                                    openTrailer(local)
+                                } else if (
+                                    ExternalTrailer.shouldFetchExternal(
+                                        local,
+                                        settings.externalTrailersEnabled,
+                                        offline
+                                    ) && !trailerBusy
+                                ) {
+                                    scope.launch {
+                                        trailerBusy = true
+                                        try {
+                                            val storedIds = metaFor(d)?.ids
+                                            val link = app.externalTrailer.load(
+                                                kind = kind,
+                                                details = d,
+                                                ids = storedIds,
+                                                resolveIds = { resolveIdsFor(d) },
+                                                tmdb = app.tmdbClient()
+                                            )
+                                            if (link != null) openTrailer(link)
+                                            else showNote("Kein Trailer gefunden.")
+                                        } catch (c: CancellationException) {
+                                            throw c
+                                        } catch (t: Throwable) {
+                                            Diagnose.record(
+                                                "Trailer",
+                                                "Art=${kind.name}, Quelle=${activeSource.id.name}, " +
+                                                    "Titel-Slug=${TitleDiagnose.slug(activeUrl)}",
+                                                t
+                                            )
+                                            showNote("Trailer konnte nicht geladen werden.")
+                                        } finally {
+                                            trailerBusy = false
+                                        }
                                     }
-                                    val opened = try {
-                                        context.startActivity(intent)
-                                        true
-                                    } catch (_: Exception) {
-                                        false
-                                    }
-                                    if (!opened) showNote("Keine App für Trailer gefunden.")
                                 }
                             },
                             trackingChips = trackingChips
@@ -906,7 +991,7 @@ fun DetailScreen(
                     }
                     }
                     // Busy and error notes stay visible at any scroll position.
-                    if (markBusy || markNote != null) {
+                    if (markBusy || trailerBusy || markNote != null) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
@@ -918,10 +1003,14 @@ fun DetailScreen(
                                 .padding(horizontal = 16.dp, vertical = 10.dp)
                         ) {
                             Text(
-                                text = if (markBusy) "Wird markiert …" else markNote.orEmpty(),
+                                text = when {
+                                    markBusy -> "Wird markiert …"
+                                    trailerBusy -> "Trailer wird gesucht …"
+                                    else -> markNote.orEmpty()
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = when {
-                                    markBusy -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    markBusy || trailerBusy -> MaterialTheme.colorScheme.onSurfaceVariant
                                     markGood -> MaterialTheme.colorScheme.primary
                                     else -> MaterialTheme.colorScheme.error
                                 }
@@ -1039,6 +1128,8 @@ private fun Header(
     onPlayOffline: (DownloadEntry) -> Unit = {},
     trailerUrl: String? = null,
     onTrailer: () -> Unit = {},
+    externalTrailer: Boolean = false,
+    trailerBusy: Boolean = false,
     trackingChips: (@Composable () -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
@@ -1203,14 +1294,18 @@ private fun Header(
                             softWrap = false
                         )
                     }
-                    if (!trailerUrl.isNullOrBlank()) {
+                    if (!trailerUrl.isNullOrBlank() || externalTrailer) {
                         FilledTonalButton(
-                            onClick = onTrailer,
+                            onClick = { if (!trailerBusy) onTrailer() },
                             modifier = Modifier
                                 .focusRing(shape)
                                 .buttonHint(
                                     "Trailer",
-                                    "Öffnet den Trailer in einer anderen App."
+                                    if (!trailerUrl.isNullOrBlank()) {
+                                        "Öffnet den Trailer in einer anderen App."
+                                    } else {
+                                        "Sucht den Trailer und öffnet ihn in einer anderen App."
+                                    }
                                 )
                         ) {
                             Icon(Icons.Default.Movie, contentDescription = null)

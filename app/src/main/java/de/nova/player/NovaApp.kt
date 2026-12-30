@@ -17,6 +17,8 @@ import de.nova.player.data.ContentCache
 import de.nova.player.data.Diagnose
 import de.nova.player.data.HomeSnapshot
 import de.nova.player.data.LayoutMode
+import de.nova.player.data.ExternalSimilar
+import de.nova.player.data.ExternalTrailer
 import de.nova.player.data.LibraryStore
 import de.nova.player.data.NewEpisodesCheckResult
 import de.nova.player.data.NewEpisodesChecker
@@ -142,6 +144,9 @@ class NovaApp : Application(), ImageLoaderFactory {
 
     /** Media session and notification for phone playback; Fire TV never uses it. */
     val phonePlayback: PhonePlayback by lazy { PhonePlayback(this) }
+
+    val externalSimilar = ExternalSimilar()
+    val externalTrailer = ExternalTrailer()
 
     private lateinit var metadataService: MetadataService
     private lateinit var animeEpisodeMapper: AnimeEpisodeMapper
@@ -966,6 +971,12 @@ class NovaApp : Application(), ImageLoaderFactory {
         title: String,
         source: SourceId = Sources.of(kind).id
     ): TitleMetadata? = metadataService.resolve(kind, pageUrl, title, source)
+
+    /** TMDB client with the saved token or the built-in token, or null when no token exists. */
+    suspend fun tmdbClient(): TmdbClient? {
+        val token = settings.flow.first().tmdbToken.ifBlank { EmbeddedSecrets.tmdbToken }.trim()
+        return if (token.isEmpty()) null else TmdbClient(token)
+    }
 
     /**
      * Maps an anime episode of a source season to its MAL entry and episode number.
