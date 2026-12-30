@@ -126,6 +126,80 @@ class SourceParsingTest {
         assertNull(Trailers.normalize(""))
         assertEquals("https://example.test/seite", Trailers.webLink("https://example.test/seite"))
         assertNull(Trailers.webLink("javascript:alert(1)"))
+        assertEquals("https://vimeo.com/123456789", Trailers.normalize("https://player.vimeo.com/video/123456789"))
+        assertEquals(
+            "https://www.dailymotion.com/video/x8abc12",
+            Trailers.normalize("https://www.dailymotion.com/embed/video/x8abc12")
+        )
+        assertTrue(Trailers.isVideo("https://vimeo.com/123456789"))
+    }
+
+    @Test
+    fun trailerPageYieldsEmbeddedVideo() = runBlocking {
+        assertEquals(
+            "https://www.youtube.com/watch?v=79oqWomZ6x4",
+            Trailers.videoFromPage(
+                """<iframe src="https://www.youtube.com/embed/79oqWomZ6x4?rel=0"></iframe>""",
+                "https://example.test/"
+            )
+        )
+        // Official anime pages put bare video IDs in data fields.
+        assertEquals(
+            "https://www.youtube.com/watch?v=h1HT6Yujdh0",
+            Trailers.videoFromPage(
+                """<a class="js-movieThumb" data-ytid="h1HT6Yujdh0"></a>""",
+                "https://sololeveling-anime.net/"
+            )
+        )
+        assertEquals(
+            "https://vimeo.com/123456789",
+            Trailers.videoFromPage(
+                """<iframe src="https://player.vimeo.com/video/123456789"></iframe>""",
+                "https://example.test/"
+            )
+        )
+        assertEquals(
+            "https://www.dailymotion.com/video/x8abc12",
+            Trailers.videoFromPage(
+                """<iframe src="https://www.dailymotion.com/embed/video/x8abc12"></iframe>""",
+                "https://example.test/"
+            )
+        )
+        assertEquals(
+            "https://example.test/media/trailer.mp4",
+            Trailers.videoFromPage(
+                """<video><source src="/media/trailer.mp4"></video>""",
+                "https://example.test/"
+            )
+        )
+        assertNull(
+            Trailers.videoFromPage(
+                "<html><body>Kein Video</body></html>",
+                "https://example.test/"
+            )
+        )
+    }
+
+    @Test
+    fun trailerPageIsResolvedThroughTheEmbeddedVideo() = runBlocking {
+        Net.transport = { url ->
+            if (url == "https://sololeveling-anime.net") {
+                """<a class="js-movieThumb" data-ytid="h1HT6Yujdh0"></a>"""
+            } else page(url)
+        }
+        assertEquals(
+            "https://www.youtube.com/watch?v=h1HT6Yujdh0",
+            Trailers.resolve(
+                "https://sololeveling-anime.net",
+                referer = "https://aniworld.to/anime/solo-leveling"
+            )
+        )
+        // Direct video links need no page request.
+        assertEquals(
+            "https://www.youtube.com/watch?v=79oqWomZ6x4",
+            Trailers.resolve("https://youtu.be/79oqWomZ6x4")
+        )
+        assertEquals("https://vimeo.com/123456789", Trailers.resolve("https://vimeo.com/123456789"))
     }
 
     @Test

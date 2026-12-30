@@ -1022,6 +1022,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.148 (30.12.2026)
+
+- Trailer: Hat die Anime-Quelle nur einen Link auf die offizielle Seite, lädt Nova diese Seite und holt den eingebetteten Video-Link heraus. Der Trailer startet dann als Video in einer anderen App, auch bei ausgeschalteten externen Trailern. Findet Nova kein Video, öffnet der Knopf wie bisher die Seite.
+- Trailer: Neben YouTube erkennt Nova jetzt auch Vimeo- und Dailymotion-Links sowie direkte Videodateien. Die Erkennung von Videos in Seiten nutzt dieselben Wege wie die Anime-Quelle: Iframes, Video-Elemente, Meta-Angaben, Video-Kennungen in Datenfeldern und Links. Die Seite wird erst beim Klick auf den Trailer-Knopf geladen.
+- Tests: Neue Unit-Tests prüfen das Auslesen eingebetteter Videos aus einer Seite und das Auflösen eines Seiten-Links zum Video.
+- Hinweis: Echte Gerätetests für den Trailer-Knopf bei Anime mit Seiten-Link stehen aus; die Änderungen sind über Unit-Tests, Lint und den Bau geprüft.
+
 ## Stand 0.9.147 (30.12.2026)
 
 - Trailer: Zwischengespeicherte Titelseiten aus Versionen ohne Trailer-Link werden einmal neu geladen. So nutzt Nova den YouTube-Trailer der Anime-Quelle auch bei ausgeschalteten externen Trailern. Alte Einträge bleiben für den Offline-Betrieb erhalten, bis die neuen Daten da sind.
