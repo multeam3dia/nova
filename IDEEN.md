@@ -1022,6 +1022,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.145 (30.12.2026)
+
+- Einstellungen: Neue Sektion „Empfehlungen und Trailer“ mit zwei Schaltern, beide Standard aus. Beide Werte reisen in der Sicherung mit.
+- Ähnliche Titel: Ist „Externe Empfehlungen“ an, fragt Nova für Filme TMDB, für Serien IMDb (Rückfall TMDB) und für Anime AniList. Jeder Vorschlag wird vor der Anzeige über die eigenen Quellen geprüft; nur abspielbare Titel erscheinen. Höchstens 16 Kandidaten, 10 Treffer, 4 Suchen gleichzeitig, 6 s je Suche, 12 s gesamt; die bestätigte Reihe wird 30 Minuten im App-Speicher gehalten. Ohne Treffer oder bei Fehlern bleibt die lokale Genre-Reihe.
+- Trailer: Ist „Externe Trailer“ an, erscheint der Trailer-Knopf auch ohne Quell-Trailer. Erst ein Klick lädt den Link: Film und Serie über TMDB, Anime über AniList mit TMDB-Rückfall; bevorzugt werden offizielle Trailer, dann Teaser, nur YouTube. Der Quell-Trailer hat immer Vorrang. Zwischenspeicher 6 Stunden; offline kein Knopf und keine Abfrage.
+- Hinweis: IMDb und AniList sind optionale externe Dienste; ihre Schnittstellen können sich ändern. Echte Gerätetests für die neuen Schalter, die externe Reihe und den Trailer-Knopf stehen aus; die Änderungen sind über Unit-Tests, Lint und den Bau geprüft.
+
 ## Stand 0.9.144 (30.12.2026)
 
 - Suche: Beim Tippen erscheinen nach kurzer Pause Titelvorschläge unter dem Suchfeld. Ein Tipp auf einen Vorschlag trägt den Titel ein und startet die Suche. Die Vorschläge stammen aus derselben Suche wie die Treffer; passt kein Titel zum Text, bleibt die Liste leer.
