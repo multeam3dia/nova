@@ -116,7 +116,7 @@ object Net {
         "hdfilme.to", "hd-filme.today", "hd-filme.stream",
         "api.themoviedb.org", "api.mdblist.com", "kitsu.io",
         "api.simkl.com", "simkl.com", "api.myanimelist.net", "myanimelist.net",
-        "v3.sg.media-imdb.com", "api.graphql.imdb.com",
+        "v3.sg.media-imdb.com", "api.graphql.imdb.com", "graphql.anilist.co",
         "raw.githubusercontent.com", "api.github.com"
     )
 

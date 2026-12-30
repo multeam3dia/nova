@@ -15,6 +15,14 @@ internal object Trailers {
         Regex("""youtu\.be/([A-Za-z0-9_-]{6,})""")
     )
     private val URL_PARAM = Regex("""[?&]url=([^&#]+)""")
+    private val YOUTUBE_ID = Regex("[A-Za-z0-9_-]{6,}")
+
+    /** Returns a YouTube watch link for a valid video ID, or null otherwise. */
+    fun youtubeWatch(id: String): String? {
+        val clean = id.trim()
+        if (!YOUTUBE_ID.matches(clean)) return null
+        return "https://www.youtube.com/watch?v=$clean"
+    }
 
     fun fromDocument(doc: Element): String? {
         for (raw in candidates(doc)) {
@@ -70,6 +78,6 @@ internal object Trailers {
         val id = YOUTUBE.firstNotNullOfOrNull { regex ->
             regex.find(text)?.groupValues?.get(1)
         } ?: return null
-        return "https://www.youtube.com/watch?v=$id"
+        return youtubeWatch(id)
     }
 }

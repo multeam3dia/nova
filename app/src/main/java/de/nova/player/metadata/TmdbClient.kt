@@ -3,6 +3,7 @@ package de.nova.player.metadata
 import de.nova.player.core.HttpError
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
+import de.nova.player.source.Trailers
 import java.io.IOException
 import java.net.ConnectException
 import java.net.URLEncoder
@@ -11,6 +12,7 @@ import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -339,6 +341,67 @@ class TmdbClient(private val token: String) : MetadataProvider {
             if (number > 0 && count > 0) out.add(ServiceSeason(number, count))
         }
         return out.sortedBy { it.season }
+    }
+
+    private fun tmdbType(kind: Kind): String = if (kind == Kind.MOVIE) "movie" else "tv"
+
+    /** Recommendations of one title, with German titles and the original title as alternative. */
+    suspend fun recommendations(tmdbId: Int, kind: Kind, limit: Int = 20): List<ExternalTitle> {
+        val max = limit.coerceAtLeast(0)
+        if (max == 0) return emptyList()
+        val type = tmdbType(kind)
+        val root = get("/$type/$tmdbId/recommendations?language=de-DE&page=1")
+        val results = root["results"] as? JsonArray ?: return emptyList()
+        val tv = type == "tv"
+        val out = ArrayList<ExternalTitle>()
+        for (el in results) {
+            if (out.size >= max) break
+            val obj = el as? JsonObject ?: continue
+            obj["id"]?.jsonPrimitive?.intOrNull ?: continue
+            val localized = (if (tv) obj["name"] else obj["title"])
+                ?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+            val original = (if (tv) obj["original_name"] else obj["original_title"])
+                ?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+            val name = localized ?: original ?: continue
+            val alternatives = listOfNotNull(original?.takeIf { it != name }).distinct()
+            val date = (if (tv) obj["first_air_date"] else obj["release_date"])
+                ?.jsonPrimitive?.contentOrNull
+            out.add(ExternalTitle(name, MetadataMatcher.parseYear(date), alternatives))
+        }
+        return out
+    }
+
+    /** Trailer link of one title, German first, then English; only YouTube videos. */
+    suspend fun trailer(tmdbId: Int, kind: Kind): String? {
+        val type = tmdbType(kind)
+        for (lang in listOf("de-DE", "en-US")) {
+            val root = get("/$type/$tmdbId/videos?language=$lang")
+            val results = root["results"] as? JsonArray ?: continue
+            var bestRank = Int.MAX_VALUE
+            var bestLink: String? = null
+            for (el in results) {
+                val obj = el as? JsonObject ?: continue
+                val site = obj["site"]?.jsonPrimitive?.contentOrNull
+                if (!site.equals("YouTube", ignoreCase = true)) continue
+                val link = Trailers.youtubeWatch(obj["key"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    ?: continue
+                val typeName = obj["type"]?.jsonPrimitive?.contentOrNull
+                val official = obj["official"]?.jsonPrimitive?.booleanOrNull == true
+                val rank = when {
+                    typeName == "Trailer" && official -> 1
+                    typeName == "Trailer" -> 2
+                    typeName == "Teaser" && official -> 3
+                    typeName == "Teaser" -> 4
+                    else -> continue
+                }
+                if (rank < bestRank) {
+                    bestRank = rank
+                    bestLink = link
+                }
+            }
+            if (bestLink != null) return bestLink
+        }
+        return null
     }
 
     companion object {
