@@ -1022,6 +1022,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.140 (30.12.2026)
+
+- Tracking: Der Simkl-Abgleich nutzt jetzt auch dann die richtige Staffelzuordnung, wenn die gespeicherten Metadaten nur eine IMDb-Kennung haben. Die MAL- und TVDB-Kennungen aus vorhandenen Zuordnungen und dem Simkl-Abgleich werden dafür ergänzt. So geht zum Beispiel „Black Clover“ Staffel 5 auch dann an den getrennten Simkl-Eintrag, wenn der Eintrag im lokalen Simkl-Abgleich fehlt. Falsche Folgennummern am Haupt-Eintrag werden dabei nicht mehr gesendet.
+- Tracking: Anime-Einträge mit eigener MAL-Kennung und getrennte Teile in derselben TVDB-Staffel werden jetzt über die Folgenanzahl und die TVDB-Koordinaten dem richtigen Eintrag zugeordnet, zum Beispiel bei Attack on Titan und JoJo.
+- Hinweis: Echte Konto- und Gerätetests mit Simkl, MAL und MDBList stehen weiter aus; die Änderungen sind über Unit-Tests mit angenommenen Antworten geprüft.
+
 ## Stand 0.9.139 (30.12.2026)
 
 - Tracking: Simkl ordnet Staffeln jetzt auch dann richtig zu, wenn die Staffelnummern der lokalen Quelle anders zählen als bei Simkl und TVDB. Zum Beispiel geht „Black Clover“ Staffel 5 an den Simkl-Eintrag für Staffel 2, und die früheren Staffeln bleiben beim Haupt-Eintrag. Die Zuordnung nutzt die absolute Folgennummer und die TVDB-Folgenkoordinaten der Simkl-Einträge; das gilt auch für die manuelle Zuordnung. Alte zwischengespeicherte Folgenregeln, die Regeln mit offenem Ende nicht enthielten, werden einmal neu geladen.

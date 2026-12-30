@@ -262,7 +262,9 @@ class SimklTracker(
                         watchedAt = watchedAt,
                         tvdbEpisodes = tvdbMap,
                         mappedTvdbSeasons = tvdbSeasons,
-                        coveredSeasons = coveredSeasons
+                        coveredSeasons = coveredSeasons,
+                        episodeCount = (entry.int("total_episodes_count")
+                            ?: source.int("total_episodes_count"))?.takeIf { it > 0 }
                     )
                 )
             }
@@ -752,6 +754,8 @@ class SimklTracker(
             val tvdbSeasons = parseTvdbSeasons(anime, entry)
             if (tvdbSeasons.isNotEmpty()) builder.mappedTvdbSeasons = tvdbSeasons
             tvdbSeasons.forEach { builder.addSeason(it) }
+            (entry.int("total_episodes_count") ?: anime.int("total_episodes_count"))
+                ?.takeIf { it > 0 }?.let { builder.episodeCount = it }
             for (parsed in parseAnimeEpisodes(anime, entry)) {
                 parsed.tvdb?.let {
                     builder.addTvdb(parsed.key, it)
@@ -1257,6 +1261,7 @@ class SimklTracker(
         private val tvdbEpisodes = linkedMapOf<MediaKey, ServiceEpisode>()
         private val coveredSeasons = linkedSetOf<Int>()
         var mappedTvdbSeasons: List<Int> = emptyList()
+        var episodeCount: Int? = null
 
         fun addWatched(key: MediaKey, at: Long) {
             watched += key
@@ -1293,7 +1298,8 @@ class SimklTracker(
             resume = resume.values.toList(),
             tvdbEpisodes = tvdbEpisodes.toMap(),
             mappedTvdbSeasons = mappedTvdbSeasons,
-            coveredSeasons = coveredSeasons.toSet()
+            coveredSeasons = coveredSeasons.toSet(),
+            episodeCount = episodeCount
         )
     }
 

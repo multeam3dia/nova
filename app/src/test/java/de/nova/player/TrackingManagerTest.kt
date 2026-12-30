@@ -280,6 +280,130 @@ class TrackingManagerTest {
 
     private fun titleUrl(url: String): String = Sources.byId(SourceId.ANIWORLD).titleUrl(url)
 
+    // Real data for Attack on Titan: one Simkl entry per cour, TVDB 267440.
+    // Season 3 part 2 starts at TVDB S3E13, Final Season part 2 at TVDB S4E17.
+    private fun attackOnTitanLookup() = object : Lookup() {
+        override suspend fun metadata(
+            kind: Kind,
+            titleUrl: String,
+            title: String,
+            source: SourceId
+        ) = TitleMetadata(
+            titleUrl, "Attack on Titan", 2013, kind, source, "tt2560140",
+            ExternalIds(imdb = "tt2560140", tmdb = 1429, tvdb = 267440, mal = 16498),
+            MetadataStatus.FILLED, MetadataOrigin.MDBLIST, 1L, null, null
+        )
+        override suspend fun malEpisode(
+            titleUrl: String,
+            source: SourceId,
+            malId: Int,
+            season: Int,
+            number: Int
+        ) = MappedMalEpisode(malId, number, number, season, number, false)
+        override suspend fun absoluteEpisode(
+            titleUrl: String,
+            source: SourceId,
+            season: Int,
+            number: Int
+        ) = when (season) {
+            1 -> number
+            2 -> 25 + number
+            3 -> 37 + number
+            else -> 59 + number
+        }
+        override suspend fun skipEpisodes(
+            absolute: Int,
+            tmdbId: Int?,
+            tvdbId: Int?
+        ) = MappedSkipEpisodes(
+            tvdb = when (absolute) {
+                in 1..25 -> ServiceEpisode(1, absolute)
+                in 26..37 -> ServiceEpisode(2, absolute - 25)
+                in 38..59 -> ServiceEpisode(3, absolute - 37)
+                in 60..87 -> ServiceEpisode(4, absolute - 59)
+                else -> null
+            }
+        )
+    }
+
+    private fun attackOnTitanItem(
+        simkl: Int,
+        mal: Int,
+        season: Int,
+        firstTvdb: Int,
+        count: Int,
+        title: String,
+        year: Int
+    ) = RemoteItem(
+        remoteId = "simkl:anime:$simkl", kind = TrackKind.ANIME,
+        ids = TrackingIds(
+            imdb = "tt2560140", tmdb = 1429, tvdb = 267440, mal = mal, simkl = simkl
+        ),
+        title = title, year = year, bucket = "mal:$mal",
+        tvdbEpisodes = (1..count).associate {
+            MediaKey(null, it) to ServiceEpisode(season, firstTvdb + it - 1)
+        },
+        mappedTvdbSeasons = listOf(season), coveredSeasons = setOf(season),
+        episodeCount = count
+    )
+
+    // Like the app log: cached metadata has only the IMDb ID, Simkl anime items
+    // carry only MAL and Simkl IDs, and the existing binding is on the base entry.
+    private fun blackCloverImdbOnlyLookup() = object : Lookup() {
+        override suspend fun metadata(
+            kind: Kind,
+            titleUrl: String,
+            title: String,
+            source: SourceId
+        ) = TitleMetadata(
+            titleUrl, "Black Clover", 2017, kind, source, "tt7441658",
+            ExternalIds(imdb = "tt7441658"),
+            MetadataStatus.FILLED, MetadataOrigin.MDBLIST, 1L, null, null
+        )
+        override suspend fun malEpisode(
+            titleUrl: String,
+            source: SourceId,
+            malId: Int,
+            season: Int,
+            number: Int
+        ) = if (malId == 34572 && season == 5) {
+            MappedMalEpisode(61967, number, 170 + number, season, number, false)
+        } else {
+            MappedMalEpisode(malId, 170 + number, 170 + number, season, number, false)
+        }
+        override suspend fun absoluteEpisode(
+            titleUrl: String,
+            source: SourceId,
+            season: Int,
+            number: Int
+        ) = if (season == 5) 170 + number else number
+        override suspend fun skipEpisodes(
+            absolute: Int,
+            tmdbId: Int?,
+            tvdbId: Int?
+        ) = MappedSkipEpisodes()
+    }
+
+    private fun blackCloverBaseItem() = RemoteItem(
+        remoteId = "simkl:anime:644079", kind = TrackKind.ANIME,
+        ids = TrackingIds(mal = 34572, simkl = 644079),
+        title = "Black Clover", year = 2017, bucket = "mal:34572",
+        tvdbEpisodes = (1..170).associate {
+            MediaKey(null, it) to ServiceEpisode(1, it)
+        },
+        mappedTvdbSeasons = listOf(1), coveredSeasons = setOf(1), episodeCount = 170
+    )
+
+    private fun blackCloverSplitItem() = RemoteItem(
+        remoteId = "simkl:anime:2829490", kind = TrackKind.ANIME,
+        ids = TrackingIds(mal = 61967, simkl = 2829490),
+        title = "Black Clover 2nd Season", year = 2026, bucket = "mal:61967",
+        tvdbEpisodes = (1..13).associate {
+            MediaKey(null, it) to ServiceEpisode(2, it)
+        },
+        mappedTvdbSeasons = listOf(2), coveredSeasons = setOf(2), episodeCount = 13
+    )
+
     @Test fun disabledTrackingMakesNoProviderCalls() = runBlocking {
         val source = Provider(TrackingService.SIMKL)
         val store = MemoryStore(); val library = ProgressPort(listOf(entry()))
@@ -794,6 +918,188 @@ class TrackingManagerTest {
         assertEquals(1, watched.size)
         assertEquals(61967, watched.single().ref.ids.mal)
         assertEquals(MediaKey(null, 2), watched.single().key)
+    }
+
+    @Test fun simklAttackOnTitanSeasonTwoWithOwnMalIdMapsToOwnEntry() = runBlocking {
+        val lookup = attackOnTitanLookup()
+        val base = attackOnTitanItem(39687, 16498, 1, 1, 25, "Attack on Titan", 2013)
+        val season2 = attackOnTitanItem(
+            439744, 25777, 2, 1, 12, "Attack on Titan Season 2", 2017
+        )
+        val source = Provider(TrackingService.SIMKL).apply {
+            snapshot = RemoteSnapshot(TrackingService.SIMKL, listOf(base, season2), 1L)
+        }
+        val store = MemoryStore()
+        val ep2 = entry(
+            key = "ep2", season = 2, number = 1, finished = true,
+            kind = Kind.ANIME, url = "/anime/attack-on-titan/staffel-2/episode-1"
+        )
+        val library = ProgressPort(listOf(ep2))
+        manager(
+            TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL),
+            store, listOf(source), library, lookup
+        ).sync("p")
+        val binding = store.bindings.single()
+        assertEquals("mal:25777", binding.bucket)
+        assertEquals("simkl:anime:439744", binding.remoteId)
+        val pushed = source.pushed.filterIsInstance<PushCommand.Watched>().single()
+        assertEquals(25777, pushed.ref.ids.mal)
+        assertEquals(MediaKey(null, 1), pushed.key)
+    }
+
+    @Test fun simklAttackOnTitanPartsInSameTvdbSeasonPickRightEntry() = runBlocking {
+        val lookup = attackOnTitanLookup()
+        val items = listOf(
+            attackOnTitanItem(39687, 16498, 1, 1, 25, "Attack on Titan", 2013),
+            attackOnTitanItem(439744, 25777, 2, 1, 12, "Attack on Titan Season 2", 2017),
+            attackOnTitanItem(694485, 35760, 3, 1, 12, "Attack on Titan Season 3", 2018),
+            attackOnTitanItem(
+                931899, 38524, 3, 13, 10, "Attack on Titan Season 3 Part 2", 2019
+            ),
+            attackOnTitanItem(
+                1120029, 40028, 4, 1, 16, "Attack on Titan Final Season", 2020
+            ),
+            attackOnTitanItem(
+                1579947, 48583, 4, 17, 12,
+                "Attack on Titan Final Season Part 2", 2022
+            )
+        )
+        val source = Provider(TrackingService.SIMKL).apply {
+            snapshot = RemoteSnapshot(TrackingService.SIMKL, items, 1L)
+        }
+        val store = MemoryStore()
+        val library = ProgressPort(
+            listOf(
+                entry(
+                    key = "ep3-5", season = 3, number = 5, finished = true,
+                    kind = Kind.ANIME, url = "/anime/attack-on-titan/staffel-3/episode-5"
+                ),
+                entry(
+                    key = "ep3-13", season = 3, number = 13, finished = true,
+                    kind = Kind.ANIME, url = "/anime/attack-on-titan/staffel-3/episode-13"
+                ),
+                entry(
+                    key = "ep4-17", season = 4, number = 17, finished = true,
+                    kind = Kind.ANIME, url = "/anime/attack-on-titan/staffel-4/episode-17"
+                )
+            )
+        )
+        manager(
+            TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL),
+            store, listOf(source), library, lookup
+        ).sync("p")
+        val bindings = store.bindings.filter { it.service == TrackingService.SIMKL }
+        assertEquals(
+            setOf("mal:35760", "mal:38524", "mal:48583"),
+            bindings.map { it.bucket }.toSet()
+        )
+        val watched = source.pushed.filterIsInstance<PushCommand.Watched>()
+            .associate { it.ref.bucket to it.key }
+        assertEquals(
+            mapOf(
+                "mal:35760" to MediaKey(null, 5),
+                "mal:38524" to MediaKey(null, 1),
+                "mal:48583" to MediaKey(null, 1)
+            ),
+            watched
+        )
+    }
+
+    @Test fun simklJoJoPartTwoInSameTvdbSeasonMapsToOwnEntry() = runBlocking {
+        val lookup = object : Lookup() {
+            override suspend fun metadata(
+                kind: Kind,
+                titleUrl: String,
+                title: String,
+                source: SourceId
+            ) = TitleMetadata(
+                titleUrl, "JoJo's Bizarre Adventure", 2012, kind, source, "tt2359704",
+                ExternalIds(imdb = "tt2359704", tmdb = 45790, tvdb = 262954, mal = 14719),
+                MetadataStatus.FILLED, MetadataOrigin.MDBLIST, 1L, null, null
+            )
+            override suspend fun malEpisode(
+                titleUrl: String,
+                source: SourceId,
+                malId: Int,
+                season: Int,
+                number: Int
+            ) = MappedMalEpisode(malId, number, number, season, number, false)
+            override suspend fun absoluteEpisode(
+                titleUrl: String,
+                source: SourceId,
+                season: Int,
+                number: Int
+            ) = when (season) {
+                1 -> number
+                2 -> 26 + number
+                else -> 74 + number
+            }
+            override suspend fun skipEpisodes(
+                absolute: Int,
+                tmdbId: Int?,
+                tvdbId: Int?
+            ) = MappedSkipEpisodes(
+                tvdb = when (absolute) {
+                    in 1..26 -> ServiceEpisode(1, absolute)
+                    in 27..74 -> ServiceEpisode(2, absolute - 26)
+                    else -> null
+                }
+            )
+        }
+        fun jojoItem(
+            simkl: Int,
+            mal: Int,
+            season: Int,
+            firstTvdb: Int,
+            count: Int,
+            title: String,
+            year: Int
+        ) = RemoteItem(
+            remoteId = "simkl:anime:$simkl", kind = TrackKind.ANIME,
+            ids = TrackingIds(
+                imdb = "tt2359704", tmdb = 45790, tvdb = 262954, mal = mal, simkl = simkl
+            ),
+            title = title, year = year, bucket = "mal:$mal",
+            tvdbEpisodes = (1..count).associate {
+                MediaKey(null, it) to ServiceEpisode(season, firstTvdb + it - 1)
+            },
+            mappedTvdbSeasons = listOf(season), coveredSeasons = setOf(season),
+            episodeCount = count
+        )
+        val items = listOf(
+            jojoItem(38049, 14719, 1, 1, 26, "JoJo's Bizarre Adventure", 2012),
+            jojoItem(
+                45984, 20899, 2, 1, 24,
+                "JoJo's Bizarre Adventure: Stardust Crusaders", 2014
+            ),
+            jojoItem(
+                419352, 26055, 2, 25, 24,
+                "JoJo's Bizarre Adventure: Stardust Crusaders - Battle in Egypt", 2015
+            )
+        )
+        val source = Provider(TrackingService.SIMKL).apply {
+            snapshot = RemoteSnapshot(TrackingService.SIMKL, items, 1L)
+        }
+        val store = MemoryStore()
+        val library = ProgressPort(
+            listOf(
+                entry(
+                    key = "ep2-25", season = 2, number = 25, finished = true,
+                    kind = Kind.ANIME,
+                    url = "/anime/jojos-bizarre-adventure/staffel-2/episode-25"
+                )
+            )
+        )
+        manager(
+            TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL),
+            store, listOf(source), library, lookup
+        ).sync("p")
+        val binding = store.bindings.single()
+        assertEquals("mal:26055", binding.bucket)
+        assertEquals("simkl:anime:419352", binding.remoteId)
+        val pushed = source.pushed.filterIsInstance<PushCommand.Watched>().single()
+        assertEquals(26055, pushed.ref.ids.mal)
+        assertEquals(MediaKey(null, 1), pushed.key)
     }
 
     @Test fun simklSplitAnimeMapsLocalSeasonByAbsoluteTvdbEpisode() = runBlocking {
@@ -2268,5 +2574,107 @@ class TrackingManagerTest {
         releaseBlocking.complete(Unit)
         first.await()
         assertEquals(2, calls.get())
+    }
+
+    @Test fun simklBlackCloverSyncWithImdbOnlyMetadataBindsAndPushesSplitEntry() = runBlocking {
+        val url1 = "/anime/black-clover/staffel-5/episode-1"
+        val url2 = "/anime/black-clover/staffel-5/episode-2"
+        val titleKey = titleUrl(url1)
+        val source = Provider(TrackingService.SIMKL).apply {
+            snapshot = RemoteSnapshot(
+                TrackingService.SIMKL,
+                listOf(blackCloverBaseItem(), blackCloverSplitItem()), 1L
+            )
+        }
+        val store = MemoryStore()
+        store.putBinding(
+            TrackingBinding(
+                profile = "p", titleKey = titleKey, service = TrackingService.SIMKL,
+                bucket = "mal:34572", remoteId = "simkl:anime:644079", manual = false,
+                numbering = "ANIME_ABSOLUTE", title = "Black Clover", updatedAt = 1L,
+                kind = Kind.ANIME, source = SourceId.ANIWORLD,
+                remoteKind = TrackKind.ANIME,
+                remoteIds = TrackingIds(mal = 34572, simkl = 644079)
+            )
+        )
+        val library = ProgressPort(listOf(
+            entry(
+                key = "ep1", season = 5, number = 1, finished = true,
+                kind = Kind.ANIME, url = url1
+            ),
+            entry(
+                key = "ep2", season = 5, number = 2, finished = true,
+                kind = Kind.ANIME, url = url2
+            )
+        ))
+        manager(
+            TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL),
+            store, listOf(source), library, blackCloverImdbOnlyLookup()
+        ).sync("p")
+        val bindings = store.bindings.filter { it.service == TrackingService.SIMKL }
+        assertEquals(setOf("mal:34572", "mal:61967"), bindings.map { it.bucket }.toSet())
+        assertEquals(
+            "simkl:anime:2829490",
+            bindings.first { it.bucket == "mal:61967" }.remoteId
+        )
+        val watched = source.pushed.filterIsInstance<PushCommand.Watched>()
+        assertEquals(
+            setOf(MediaKey(null, 1), MediaKey(null, 2)),
+            watched.map { it.key }.toSet()
+        )
+        assertTrue(watched.all { it.ref.bucket == "mal:61967" && it.ref.ids.mal == 61967 })
+        assertFalse(source.pushed.any {
+            it is PushCommand.Watched && it.ref.bucket == "mal:34572"
+        })
+    }
+
+    @Test fun simklBlackCloverSyncPushesSplitMappingWhenSplitItemIsMissingFromSnapshot() = runBlocking {
+        val url1 = "/anime/black-clover/staffel-5/episode-1"
+        val url2 = "/anime/black-clover/staffel-5/episode-2"
+        val titleKey = titleUrl(url1)
+        val source = Provider(TrackingService.SIMKL).apply {
+            snapshot = RemoteSnapshot(
+                TrackingService.SIMKL, listOf(blackCloverBaseItem()), 1L
+            )
+        }
+        val store = MemoryStore()
+        store.putBinding(
+            TrackingBinding(
+                profile = "p", titleKey = titleKey, service = TrackingService.SIMKL,
+                bucket = "mal:34572", remoteId = "simkl:anime:644079", manual = false,
+                numbering = "ANIME_ABSOLUTE", title = "Black Clover", updatedAt = 1L,
+                kind = Kind.ANIME, source = SourceId.ANIWORLD,
+                remoteKind = TrackKind.ANIME,
+                remoteIds = TrackingIds(mal = 34572, simkl = 644079)
+            )
+        )
+        val library = ProgressPort(listOf(
+            entry(
+                key = "ep1", season = 5, number = 1, finished = true,
+                kind = Kind.ANIME, url = url1
+            ),
+            entry(
+                key = "ep2", season = 5, number = 2, finished = true,
+                kind = Kind.ANIME, url = url2
+            )
+        ))
+        manager(
+            TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL),
+            store, listOf(source), library, blackCloverImdbOnlyLookup()
+        ).sync("p")
+        val bindings = store.bindings.filter { it.service == TrackingService.SIMKL }
+        assertEquals(setOf("mal:34572", "mal:61967"), bindings.map { it.bucket }.toSet())
+        val split = bindings.first { it.bucket == "mal:61967" }
+        assertEquals("mal:61967", split.remoteId)
+        assertEquals(61967, split.remoteIds?.mal)
+        val watched = source.pushed.filterIsInstance<PushCommand.Watched>()
+        assertEquals(
+            setOf(MediaKey(null, 1), MediaKey(null, 2)),
+            watched.map { it.key }.toSet()
+        )
+        assertTrue(watched.all { it.ref.bucket == "mal:61967" && it.ref.ids.mal == 61967 })
+        assertFalse(source.pushed.any {
+            it is PushCommand.Watched && it.ref.bucket == "mal:34572"
+        })
     }
 }

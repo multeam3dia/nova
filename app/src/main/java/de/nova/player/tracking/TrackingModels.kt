@@ -70,7 +70,9 @@ data class RemoteItem(
     val tvdbEpisodes: Map<MediaKey, ServiceEpisode> = emptyMap(),
     val mappedTvdbSeasons: List<Int> = emptyList(),
     /** Seasons this remote entry lists. Helps split entries cover parts of a local title. */
-    val coveredSeasons: Set<Int> = emptySet()
+    val coveredSeasons: Set<Int> = emptySet(),
+    /** Total regular episodes of this Simkl entry, when known. Bounds split parts. */
+    val episodeCount: Int? = null
 )
 
 /** Keys for films that live inside the "Filme" list of a series or anime. */

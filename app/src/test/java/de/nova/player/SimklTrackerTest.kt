@@ -351,7 +351,7 @@ class SimklTrackerTest {
         Net.apiTransport = { url, _, _ ->
             urls += url
             when {
-                url.contains("/sync/all-items/anime") -> """{"anime":[{"show":{"title":"Black Clover 2nd Season","year":2019,"ids":{"simkl":2829490,"mal":61967,"tvdb":331753,"tmdb":336735}},"mapped_tvdb_seasons":[5],"status":"watching","episodes":[{"number":1,"tvdb":{"season":5,"episode":1},"last_watched_at":"2026-01-02T00:00:00Z"},{"number":2,"tvdb":{"season":5,"episode":2}}]}]}"""
+                url.contains("/sync/all-items/anime") -> """{"anime":[{"show":{"title":"Black Clover 2nd Season","year":2019,"ids":{"simkl":2829490,"mal":61967,"tvdb":331753,"tmdb":336735}},"mapped_tvdb_seasons":[5],"total_episodes_count":13,"status":"watching","episodes":[{"number":1,"tvdb":{"season":5,"episode":1},"last_watched_at":"2026-01-02T00:00:00Z"},{"number":2,"tvdb":{"season":5,"episode":2}}]}]}"""
                 url.contains("/sync/all-items/shows") -> """{"shows":[]}"""
                 url.contains("/sync/all-items/movies") -> """{"movies":[]}"""
                 else -> "[]"
@@ -364,6 +364,7 @@ class SimklTrackerTest {
         assertTrue(5 in anime.coveredSeasons)
         assertEquals(ServiceEpisode(5, 1), anime.tvdbEpisodes[MediaKey(null, 1)])
         assertEquals(ServiceEpisode(5, 2), anime.tvdbEpisodes[MediaKey(null, 2)])
+        assertEquals(13, anime.episodeCount)
         assertEquals(setOf(MediaKey(null, 1)), anime.watched)
         val animeUrl = urls.first { it.contains("/sync/all-items/anime") }
         assertTrue(animeUrl.contains("extended=full_anime_seasons"))
