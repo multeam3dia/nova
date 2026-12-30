@@ -8,23 +8,36 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TvTrailerTest {
-    @Test fun youtubeTrailerUsesEmbedPlayer() {
+    @Test fun youtubeTrailerUsesEmbedFrameWithAppReferer() {
         val target = trailerTarget("https://www.youtube.com/watch?v=LHtdKWJdif4")
-        assertEquals(
-            "https://www.youtube-nocookie.com/embed/LHtdKWJdif4?autoplay=1&playsinline=1&rel=0",
-            target.url
+        assertEquals("https://de.nova.player/", target.url)
+        val html = target.html
+        assertTrue(html != null && html.contains("<iframe"))
+        assertTrue(
+            html!!.contains(
+                "https://www.youtube-nocookie.com/embed/LHtdKWJdif4?autoplay=1&amp;playsinline=1&amp;rel=0"
+            )
         )
-        assertNull(target.html)
+        assertTrue(html.contains("referrerpolicy=\"strict-origin-when-cross-origin\""))
+        assertTrue(html.contains("<meta name=\"referrer\" content=\"strict-origin-when-cross-origin\">"))
     }
 
-    @Test fun vimeoAndDailymotionUseEmbedPlayer() {
-        assertEquals(
-            "https://player.vimeo.com/video/12345678?autoplay=1",
-            trailerTarget("https://vimeo.com/12345678").url
-        )
-        assertEquals(
-            "https://www.dailymotion.com/embed/video/x8abc12?autoplay=1",
-            trailerTarget("https://www.dailymotion.com/video/x8abc12").url
+    @Test fun appIdIsTheBaseUrlForTheReferer() {
+        val target = trailerTarget("https://www.youtube.com/watch?v=LHtdKWJdif4", "com.example.app")
+        assertEquals("https://com.example.app/", target.url)
+        assertTrue(target.html!!.contains("youtube-nocookie.com/embed/LHtdKWJdif4"))
+    }
+
+    @Test fun vimeoAndDailymotionUseEmbedFrame() {
+        val vimeo = trailerTarget("https://vimeo.com/12345678")
+        assertEquals("https://de.nova.player/", vimeo.url)
+        assertTrue(vimeo.html!!.contains("https://player.vimeo.com/video/12345678?autoplay=1"))
+        val dailymotion = trailerTarget("https://www.dailymotion.com/video/x8abc12")
+        assertEquals("https://de.nova.player/", dailymotion.url)
+        assertTrue(
+            dailymotion.html!!.contains(
+                "https://www.dailymotion.com/embed/video/x8abc12?autoplay=1"
+            )
         )
     }
 
