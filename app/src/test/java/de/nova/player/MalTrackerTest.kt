@@ -94,6 +94,58 @@ class MalTrackerTest {
         assertTrue(calls.all { it.second == "https://api.myanimelist.net/v2/anime/16498/my_list_status" })
     }
 
+    @Test fun splitMalEntriesStaySeparateAndPushToOwnUrls() = runBlocking {
+        Net.apiTransport = { _, _, _ ->
+            """{"data":[
+                {"node":{"id":16498,"title":"Anime"},"list_status":{"status":"watching","num_episodes_watched":3}},
+                {"node":{"id":25777,"title":"Anime Season 2"},"list_status":{"status":"watching","num_episodes_watched":1}}
+            ],"paging":{}}"""
+        }
+        val snapshot = tracker.pull(auth)
+        assertEquals(
+            setOf("mal:16498", "mal:25777"),
+            snapshot.items.map { it.bucket }.toSet()
+        )
+        assertEquals(
+            setOf(MediaKey(null, 1), MediaKey(null, 2), MediaKey(null, 3)),
+            snapshot.items.first { it.ids.mal == 16498 }.watched
+        )
+        assertEquals(
+            setOf(MediaKey(null, 1)),
+            snapshot.items.first { it.ids.mal == 25777 }.watched
+        )
+        val calls = mutableListOf<String>()
+        Net.apiSendTransport = { method, url, _, _ ->
+            calls += "$method $url"
+            if (url.contains("/anime/25777/")) {
+                """{"status":"watching","num_episodes_watched":2}"""
+            } else {
+                """{"status":"watching","num_episodes_watched":4}"""
+            }
+        }
+        val first = RemoteRef(
+            TrackKind.ANIME, TrackingIds(mal = 16498), "mal:16498", "Anime", 2013
+        )
+        val second = RemoteRef(
+            TrackKind.ANIME, TrackingIds(mal = 25777), "mal:25777", "Anime Season 2", 2017
+        )
+        val outcomes = tracker.push(
+            auth,
+            listOf(
+                PushCommand.Watched(first, MediaKey(null, 4), 10L, count = 4),
+                PushCommand.Watched(second, MediaKey(null, 2), 10L, count = 2)
+            )
+        )
+        assertTrue(outcomes.all { it.status == PushStatus.OK })
+        assertEquals(
+            listOf(
+                "PUT https://api.myanimelist.net/v2/anime/16498/my_list_status",
+                "PUT https://api.myanimelist.net/v2/anime/25777/my_list_status"
+            ),
+            calls
+        )
+    }
+
     @Test fun malRejectsNonAnimeAndHasNoResumeCommands() = runBlocking {
         val ref = RemoteRef(TrackKind.SHOW, TrackingIds(tvdb = 22), "title", "Serie", 2020)
         assertTrue(

@@ -197,6 +197,58 @@ class SimklTrackerTest {
         assertTrue(items.single().resume.isEmpty())
     }
 
+    @Test fun splitEntriesWithDifferentIdsStaySeparateAndPushOwnIds() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            when {
+                url.contains("/sync/all-items/movies") -> """{"movies":[]}"""
+                url.contains("/sync/all-items/shows") -> """{"shows":[
+                    {"show":{"title":"Split Show","year":2020,"ids":{"simkl":100,"imdb":"tt99","tmdb":10,"tvdb":99}},"seasons":[{"number":1,"episodes":[{"number":1,"watched_at":"2026-01-01T00:00:00Z"}]}]},
+                    {"show":{"title":"Split Show Season 3","year":2022,"ids":{"simkl":101,"imdb":"tt100","tmdb":10,"tvdb":99}},"seasons":[{"number":3,"episodes":[{"number":1,"watched_at":"2026-01-01T00:00:00Z"}]}]}
+                ]}"""
+                url.contains("/sync/all-items/anime") -> """{"anime":[
+                    {"show":{"title":"Anime","year":2013,"ids":{"simkl":39687,"mal":16498,"tvdb":267440}},"episodes":[{"number":1,"watched_at":"2026-01-01T00:00:00Z"}]},
+                    {"show":{"title":"Anime Season 2","year":2017,"ids":{"simkl":439744,"mal":25777,"tvdb":267440}},"episodes":[{"number":1,"watched_at":"2026-01-01T00:00:00Z"}]}
+                ]}"""
+                else -> "[]"
+            }
+        }
+        val snapshot = tracker.pull(auth)
+        val shows = snapshot.items.filter { it.kind == TrackKind.SHOW }
+        assertEquals(setOf(100, 101), shows.mapNotNull { it.ids.simkl }.toSet())
+        assertEquals(setOf(1), shows.first { it.ids.simkl == 100 }.coveredSeasons)
+        assertEquals(setOf(3), shows.first { it.ids.simkl == 101 }.coveredSeasons)
+        val animes = snapshot.items.filter { it.kind == TrackKind.ANIME }
+        assertEquals(setOf("mal:16498", "mal:25777"), animes.map { it.bucket }.toSet())
+        assertEquals(setOf(39687, 439744), animes.mapNotNull { it.ids.simkl }.toSet())
+        val bodies = mutableListOf<String>()
+        Net.jsonTransport = { _, _, json ->
+            bodies += json
+            "{}"
+        }
+        val showRef = RemoteRef(
+            TrackKind.SHOW, shows.first { it.ids.simkl == 101 }.ids,
+            "title", "Split Show Season 3", 2022
+        )
+        val animeRef = RemoteRef(
+            TrackKind.ANIME, animes.first { it.ids.simkl == 439744 }.ids,
+            "mal:25777", "Anime Season 2", 2017
+        )
+        val outcomes = tracker.push(
+            auth,
+            listOf(
+                PushCommand.Watched(showRef, MediaKey(3, 1), 10L),
+                PushCommand.Watched(animeRef, MediaKey(null, 1), 10L)
+            )
+        )
+        assertTrue(outcomes.all { it.status == PushStatus.OK })
+        assertTrue(bodies[0].contains("\"simkl\":101"))
+        assertTrue(bodies[0].contains("\"imdb\":\"tt100\""))
+        assertFalse(bodies[0].contains("\"imdb\":\"tt99\""))
+        assertTrue(bodies[1].contains("\"mal\":25777"))
+        assertTrue(bodies[1].contains("\"simkl\":439744"))
+        assertFalse(bodies[1].contains("16498"))
+    }
+
     @Test fun animeSnapshotUsesShowWrapperAndSeasons() = runBlocking {
         Net.apiTransport = { url, _, _ ->
             when {

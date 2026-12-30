@@ -329,7 +329,7 @@ class TrackingManager(
         return title.copy(ids = ids, malId = title.malId ?: mal)
     }
 
-    /** A split entry that is not in the Simkl snapshot yet but has a computed target. */
+    /** A split entry that is not in the snapshot yet but has a computed target. */
     private fun TrackingBinding.canPushToComputedEntry(): Boolean =
         !manual && remoteId == bucket && bucket.startsWith("mal:") && remoteIds?.mal != null
 
@@ -383,8 +383,17 @@ class TrackingManager(
                 val hasBinding = bindings.any {
                     it.titleKey == local.titleKey && it.service == service
                 }
-                if (service == TrackingService.SIMKL && local.kind == Kind.ANIME &&
-                    hasBinding && target.ref.bucket.startsWith("mal:") &&
+                val malBucket = target.ref.bucket.startsWith("mal:") &&
+                    target.ref.ids.mal != null
+                // MAL entries use "mal:<id>" as remote and bucket ID. A season
+                // mapped to its own MAL entry can be bound before that entry
+                // exists in the snapshot.
+                val synthesize = local.kind == Kind.ANIME && malBucket && when (service) {
+                    TrackingService.SIMKL -> hasBinding
+                    TrackingService.MAL -> target.ref.ids.mal != local.resolved.ids.mal
+                    TrackingService.MDBLIST -> false
+                }
+                if (synthesize &&
                     addSyntheticBinding(profile, local, service, target, known, bindings)
                 ) {
                     added = true

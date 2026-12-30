@@ -1022,6 +1022,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.142 (30.12.2026)
+
+- Tracking: Getrennte Anime-Einträge mit eigener MAL-Kennung werden jetzt auch dann korrekt zugeordnet und gepusht, wenn der Eintrag noch nicht im MAL-Abgleich steht. Geprüft sind außerdem getrennte Serien- und Anime-Einträge mit unterschiedlichen Kennungen für Simkl, MAL und MDBList, einschließlich Abgleich, Ziel-Push und Nachhol-Warteschlange.
+- Tests: Neue Unit-Tests decken getrennte MAL-Anime-Einträge, getrennte MDBList-Serieneinträge mit unterschiedlichen Kennungen, MDBList-Anime mit abweichenden Kennungen, Simkl-Serieneinträge mit unterschiedlichen IMDb-Kennungen in der Warteschlange sowie die Kennungen beim Pushen für alle drei Dienste ab.
+- Hinweis: Echte Konto- und Gerätetests mit Simkl, MAL und MDBList stehen weiter aus; die Änderungen sind über Unit-Tests mit angenommenen Antworten geprüft.
+
 ## Stand 0.9.141 (30.12.2026)
 
 - Tracking: Die Korrekturen für getrennte Einträge gelten jetzt auch für normale Serien und Filme. Fehlende Kennungen werden für alle Titelarten aus vorhandenen Zuordnungen und dem Abgleich ergänzt. Bei Serien gewinnt der Eintrag, der die lokale Staffel abdeckt, auch wenn getrennte Einträge unterschiedliche Kennungen haben.

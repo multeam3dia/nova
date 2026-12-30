@@ -118,6 +118,50 @@ class MdbListTrackerTest {
         assertTrue(scrobble.contains("\"season\":{\"number\":1,\"episode\":{\"number\":3}}"))
     }
 
+    @Test fun pullKeepsSplitShowsWithDifferentIdsSeparate() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            when {
+                url.contains("/sync/watched") -> """{"movies":[],"episodes":[
+                    {"watched_at":"2026-01-01T00:00:00Z","episode":{"season":1,"number":1,"show":{"title":"Split Show","ids":{"imdb":"tt99","tmdb":10,"tvdb":99,"mdblist":"a"}}}},
+                    {"watched_at":"2026-01-02T00:00:00Z","episode":{"season":3,"number":1,"show":{"title":"Split Show Season 3","ids":{"imdb":"tt100","tmdb":10,"tvdb":99,"mdblist":"b"}}}}
+                ],"shows":[]}"""
+                url.contains("/sync/playback") -> "[]"
+                else -> error("unerwartet: $url")
+            }
+        }
+        val snapshot = MdbListTracker("1.0", now = { 10L }).pull(auth)
+        val shows = snapshot.items.filter { it.kind == TrackKind.SHOW }
+        assertEquals(setOf("mdblist:a", "mdblist:b"), shows.map { it.remoteId }.toSet())
+        val first = shows.first { it.remoteId == "mdblist:a" }
+        assertEquals(setOf(MediaKey(1, 1)), first.watched)
+        assertEquals(setOf(1), first.coveredSeasons)
+        val second = shows.first { it.remoteId == "mdblist:b" }
+        assertEquals(setOf(MediaKey(3, 1)), second.watched)
+        assertEquals(setOf(3), second.coveredSeasons)
+    }
+
+    @Test fun pushSplitShowUsesItsOwnIdsAndOmitsMal() = runBlocking {
+        var body = ""
+        Net.jsonTransport = { _, _, json ->
+            body = json
+            "{}"
+        }
+        val ref = RemoteRef(
+            TrackKind.SHOW,
+            TrackingIds(imdb = "tt100", tmdb = 10, tvdb = 99, mal = 61967, mdblist = "b"),
+            "remote:mdblist:b", "Split Show Season 3", 2022
+        )
+        val outcome = MdbListTracker("1.0").push(
+            auth, listOf(PushCommand.Watched(ref, MediaKey(3, 1), 10L))
+        ).single()
+        assertEquals(PushStatus.OK, outcome.status)
+        assertTrue(body.contains("\"imdb\":\"tt100\""))
+        assertTrue(body.contains("\"tvdb\":99"))
+        assertTrue(body.contains("\"mdblist\":\"b\""))
+        assertFalse(body.contains("tt99"))
+        assertFalse(body.contains("\"mal\""))
+    }
+
     @Test fun watchedNotFoundAnswerIsNotSuccess() = runBlocking {
         var answer = """{"updated":{"movies":0,"shows":0,"episodes":0},"not_found":{"shows":[{"ids":{"tvdb":22}}]}}"""
         Net.jsonTransport = { _, _, _ -> answer }
