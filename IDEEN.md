@@ -1022,6 +1022,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.146 (30.12.2026)
+
+- Trailer: Die Anime-Quelle bietet für viele Titel nur einen Link auf die offizielle Seite statt eines Videos. Dieser Link erscheint jetzt auch bei ausgeschalteten externen Trailern als Trailer-Knopf und öffnet die Seite in einer anderen App. Gibt es zusätzlich einen YouTube-Trailer, hat das Video Vorrang.
+- Trailer: Ist „Externe Trailer“ an und die Quelle hat nur einen Seiten-Link, wird zuerst der externe Video-Trailer gesucht. Nur wenn dort nichts gefunden wird, öffnet der Knopf die Seite der Quelle.
+- Tests: Die Quellen-Tests prüfen den Seiten-Link der Anime-Quelle und die Annahme von http(s)-Links.
+- Hinweis: Echte Gerätetests für den Trailer-Knopf bei Anime stehen aus; die Änderungen sind über Unit-Tests, Lint und den Bau geprüft.
+
 ## Stand 0.9.145 (30.12.2026)
 
 - Einstellungen: Neue Sektion „Empfehlungen und Trailer“ mit zwei Schaltern, beide Standard aus. Beide Werte reisen in der Sicherung mit.

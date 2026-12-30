@@ -25,14 +25,17 @@ internal object Trailers {
     }
 
     fun fromDocument(doc: Element): String? {
-        for (raw in candidates(doc)) {
-            val url = normalize(raw)
-            if (url != null) return url
-        }
+        val explicit = explicitCandidates(doc)
+        val other = otherCandidates(doc)
+        // A video trailer always wins over a plain link to another page.
+        for (raw in explicit) normalize(raw)?.let { return it }
+        for (raw in other) normalize(raw)?.let { return it }
+        // Some pages (mostly anime) name the official site as their trailer.
+        for (raw in explicit) webLink(raw)?.let { return it }
         return null
     }
 
-    private fun candidates(doc: Element): List<String> {
+    private fun explicitCandidates(doc: Element): List<String> {
         val out = ArrayList<String>()
         // Trailer button with the link in data-trailer-url (series and anime pages).
         for (el in doc.select("[data-trailer-url]")) out.add(el.attr("data-trailer-url"))
@@ -46,6 +49,11 @@ internal object Trailers {
                 if (value.isNotBlank()) out.add(value)
             }
         }
+        return out
+    }
+
+    private fun otherCandidates(doc: Element): List<String> {
+        val out = ArrayList<String>()
         // Other pages name the trailer in the link text or use an embed frame.
         for (el in doc.select("a[href]")) {
             val name = (el.text() + " " + el.attr("title") + " " + el.attr("aria-label")).trim()
@@ -59,6 +67,28 @@ internal object Trailers {
         }
         return out
     }
+
+    /** True when [url] is a YouTube link that the app can open as a video. */
+    fun isVideo(url: String): Boolean = normalize(url) != null
+
+    /** Keeps an http(s) link from a trailer button, also when it is not a video. */
+    fun webLink(raw: String): String? {
+        var text = raw.trim().replace("&amp;", "&")
+        if (text.isEmpty()) return null
+        if (isHttp(text)) return text
+        // Some pages send the trailer through a redirect with a url parameter.
+        if (text.contains("url=")) {
+            val target = URL_PARAM.find(text)?.groupValues?.get(1) ?: return null
+            val decoded = runCatching { URLDecoder.decode(target, "UTF-8") }.getOrDefault(target)
+            if (isHttp(decoded)) return decoded
+        }
+        return null
+    }
+
+    private fun isHttp(text: String): Boolean =
+        (text.startsWith("http://", ignoreCase = true) ||
+            text.startsWith("https://", ignoreCase = true)) &&
+            text.none { it.isWhitespace() }
 
     /** Returns a YouTube watch link, or null for every other link. */
     fun normalize(raw: String): String? {

@@ -104,6 +104,7 @@ import de.nova.player.metadata.ExternalIds
 import de.nova.player.metadata.MetadataStore
 import de.nova.player.source.SeriesAnimeFilter
 import de.nova.player.source.Sources
+import de.nova.player.source.Trailers
 import de.nova.player.tracking.TrackingBinding
 import de.nova.player.tracking.TrackingDetailLogic
 import de.nova.player.tracking.TrackingKeys
@@ -656,12 +657,14 @@ fun DetailScreen(
                             externalTrailer = !offline && settings.externalTrailersEnabled,
                             trailerBusy = trailerBusy,
                             onTrailer = {
-                                val local = d.trailerUrl
-                                if (!local.isNullOrBlank()) {
+                                val local = d.trailerUrl?.takeIf { it.isNotBlank() }
+                                // A source link to another page is only the fallback
+                                // when the external trailer is off or finds nothing.
+                                if (local != null && Trailers.isVideo(local)) {
                                     openTrailer(local)
                                 } else if (
                                     ExternalTrailer.shouldFetchExternal(
-                                        local,
+                                        null,
                                         settings.externalTrailersEnabled,
                                         offline
                                     ) && !trailerBusy
@@ -678,6 +681,7 @@ fun DetailScreen(
                                                 tmdb = app.tmdbClient()
                                             )
                                             if (link != null) openTrailer(link)
+                                            else if (local != null) openTrailer(local)
                                             else showNote("Kein Trailer gefunden.")
                                         } catch (c: CancellationException) {
                                             throw c
@@ -693,6 +697,8 @@ fun DetailScreen(
                                             trailerBusy = false
                                         }
                                     }
+                                } else if (local != null) {
+                                    openTrailer(local)
                                 }
                             },
                             trackingChips = trackingChips
@@ -1301,7 +1307,9 @@ private fun Header(
                                 .focusRing(shape)
                                 .buttonHint(
                                     "Trailer",
-                                    if (!trailerUrl.isNullOrBlank()) {
+                                    if (!trailerUrl.isNullOrBlank() &&
+                                        (!externalTrailer || Trailers.isVideo(trailerUrl))
+                                    ) {
                                         "Öffnet den Trailer in einer anderen App."
                                     } else {
                                         "Sucht den Trailer und öffnet ihn in einer anderen App."

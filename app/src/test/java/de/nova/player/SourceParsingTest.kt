@@ -98,8 +98,11 @@ class SourceParsingTest {
             "https://www.youtube.com/watch?v=zHSYXDLH4io",
             FilmoSource().details("https://filmo.to/movies/bad-day").trailerUrl
         )
-        // The anime fixture only has a website link, which is not a trailer video.
-        assertNull(AniworldSource().details("https://aniworld.to/anime/solo-leveling").trailerUrl)
+        // The anime page only offers its official site as the trailer link.
+        assertEquals(
+            "https://sololeveling-anime.net",
+            AniworldSource().details("https://aniworld.to/anime/solo-leveling").trailerUrl
+        )
     }
 
     @Test
@@ -121,6 +124,8 @@ class SourceParsingTest {
         )
         assertNull(Trailers.normalize("https://example.test/seite"))
         assertNull(Trailers.normalize(""))
+        assertEquals("https://example.test/seite", Trailers.webLink("https://example.test/seite"))
+        assertNull(Trailers.webLink("javascript:alert(1)"))
     }
 
     @Test
