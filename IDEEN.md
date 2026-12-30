@@ -1022,6 +1022,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.143 (30.12.2026)
+
+- Beschreibungen: Filme, Serien und Anime zeigen auf der Titelseite jetzt die vollständige Beschreibung. Sie ist zuerst auf sechs Zeilen gekürzt und lässt sich mit „Mehr anzeigen“ aufklappen und mit „Weniger anzeigen“ wieder zuklappen. Bisher war sie nach sechs Zeilen dauerhaft abgeschnitten.
+- Beschreibungen: Die Anime-Quelle liefert jetzt den vollständigen Beschreibungstext statt der stark gekürzten Kurzbeschreibung aus den Metadaten der Seite. Schon gespeicherte gekürzte Kurzbeschreibungen werden einmal neu geladen.
+- Tests: Neue Tests prüfen die vollständige Beschreibung der Anime- und Serien-Quelle und das Neuladen alter gekürzter Anime-Kurzbeschreibungen.
+- Hinweis: Echte Gerätetests mit der neuen Aufklapp-Anzeige stehen aus; die Änderungen sind über Unit-Tests und den Bau geprüft.
+
 ## Stand 0.9.142 (30.12.2026)
 
 - Tracking: Getrennte Anime-Einträge mit eigener MAL-Kennung werden jetzt auch dann korrekt zugeordnet und gepusht, wenn der Eintrag noch nicht im MAL-Abgleich steht. Geprüft sind außerdem getrennte Serien- und Anime-Einträge mit unterschiedlichen Kennungen für Simkl, MAL und MDBList, einschließlich Abgleich, Ziel-Push und Nachhol-Warteschlange.

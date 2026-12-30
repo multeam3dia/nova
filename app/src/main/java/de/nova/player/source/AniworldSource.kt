@@ -162,7 +162,13 @@ class AniworldSource : ContentSource {
     override suspend fun details(url: String): Details =
         SourceDomains.html(id, url) { doc ->
             val title = doc.selectFirst("h1")?.text()?.trim().orEmpty()
-            val description = doc.selectFirst("meta[name=description]")?.attr("content")
+            // The page clamps its description with a "more" button. The full
+            // text is in the body span; the meta tag only holds a short excerpt.
+            val description = doc.selectFirst("[data-desc-body]")?.text()?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: doc.selectFirst("span.description-text")?.text()?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                ?: doc.selectFirst("meta[name=description]")?.attr("content")
                 ?: doc.selectFirst("meta[property=og:description]")?.attr("content")
             // The real cover is the channel image at the top of the page. og:image is
             // only a wide backdrop, or the site logo on pages without a picture, so

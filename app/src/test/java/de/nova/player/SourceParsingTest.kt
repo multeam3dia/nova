@@ -146,6 +146,12 @@ class SourceParsingTest {
         })
         assertTrue("cast missing: ${details.actors}", details.actors.contains("Taito Ban"))
         assertTrue("country missing: ${details.countries}", details.countries.contains("Japan"))
+        val description = details.description.orEmpty()
+        assertTrue("short meta description used: $description", !description.startsWith("Schaue "))
+        assertTrue(
+            "description cut off: $description",
+            description.endsWith("an die Spitze der Hunter zu kämpfen.")
+        )
         // The cover is the channel image, not the wide backdrop from og:image.
         assertTrue(
             "poster is not the cover: ${details.poster}",
@@ -211,6 +217,10 @@ class SourceParsingTest {
         assertTrue("director missing: ${details.directors}", details.directors.contains("Baran bo Odar"))
         assertTrue("cast missing: ${details.actors}", details.actors.contains("Oliver Masucci"))
         assertTrue("country missing: ${details.countries}", details.countries.contains("Deutschland"))
+        assertTrue(
+            "description cut off: ${details.description}",
+            details.description?.endsWith("in Verbindung stehen könnten.") == true
+        )
     }
 
     @Test

@@ -2,6 +2,7 @@ package de.nova.player.data
 
 import de.nova.player.core.Details
 import de.nova.player.core.Episode
+import de.nova.player.core.SourceId
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -58,7 +59,19 @@ class ContentCache(
     @Synchronized
     fun details(url: String, maxAgeMs: Long = TTL_MS): Details? {
         val entry = load().details[url] ?: return null
-        return entry.details.takeIf { fresh(entry.savedAt, maxAgeMs) }
+        if (!fresh(entry.savedAt, maxAgeMs)) return null
+        // Older versions saved the short meta text of anime pages, which ends
+        // with "...". Load the full description once instead.
+        if (hasShortAnimeMeta(entry.details)) return null
+        return entry.details
+    }
+
+    private fun hasShortAnimeMeta(details: Details): Boolean {
+        val text = details.description ?: return false
+        return details.source == SourceId.ANIWORLD &&
+            text.startsWith("Schaue ") &&
+            text.contains("Alle Episoden") &&
+            text.trimEnd().endsWith("...")
     }
 
     /** Details from the cache, also when they are old. For checks against new episodes. */

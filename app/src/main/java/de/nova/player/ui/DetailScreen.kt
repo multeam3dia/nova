@@ -995,6 +995,9 @@ private fun Header(
     val detailPoster = d.poster?.takeIf { it.isNotBlank() }
     val fallback = posterFallback?.takeIf { it.isNotBlank() }
     var broken by remember(detailPoster) { mutableStateOf(false) }
+    val description = d.description?.trim()?.takeIf { it.isNotBlank() }
+    var descriptionExpanded by remember(d.url, description) { mutableStateOf(false) }
+    var descriptionOverflow by remember(d.url, description) { mutableStateOf(false) }
     // A cover that does not load falls back to the picture from the search list.
     val poster = if (broken) fallback else detailPoster ?: fallback
     // The favorite keeps the shown cover, including the fallback.
@@ -1236,15 +1239,38 @@ private fun Header(
                 }
             }
         }
-        if (!d.description.isNullOrBlank()) {
+        if (description != null) {
             Text(
-                text = d.description,
+                text = description,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 6,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = if (descriptionExpanded) Int.MAX_VALUE else 6,
+                overflow = if (descriptionExpanded) TextOverflow.Clip else TextOverflow.Ellipsis,
+                onTextLayout = { result ->
+                    if (!descriptionExpanded) descriptionOverflow = result.hasVisualOverflow
+                },
                 modifier = Modifier.padding(top = 12.dp)
             )
+            if (descriptionOverflow || descriptionExpanded) {
+                val descriptionToggle = if (descriptionExpanded) "Weniger anzeigen" else "Mehr anzeigen"
+                Text(
+                    text = descriptionToggle,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .focusRing(RoundedCornerShape(8.dp))
+                        .clickable { descriptionExpanded = !descriptionExpanded }
+                        .buttonHint(
+                            descriptionToggle,
+                            if (descriptionExpanded) "Klappt die Beschreibung wieder zusammen."
+                            else "Zeigt die vollständige Beschreibung."
+                        )
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                )
+            }
         }
         val cast = TitleInfoLogic.cast(d)
         if (cast.isNotBlank()) {

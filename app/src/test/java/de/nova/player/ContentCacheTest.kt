@@ -83,6 +83,14 @@ class ContentCacheTest {
     }
 
     @Test
+    fun shortAnimeMetaDescriptionLoadsFreshAgain() {
+        file = """{"details":{"u":{"details":{"title":"T","url":"u","source":"ANIWORLD","kind":"ANIME","description":"Schaue T an. Alle Episoden online im Stream. Kurz..."},"savedAt":1000}}}"""
+        val cache = cache()
+        assertNull(cache.details("u"))
+        assertEquals("T", cache.savedDetails("u")?.title)
+    }
+
+    @Test
     fun oldDetailsWithoutImdbStillLoad() {
         file = """{"details":{"u":{"details":{"title":"T","url":"u","source":"ANIWORLD","kind":"ANIME"},"savedAt":1000}}}"""
         assertNull(cache().savedDetails("u")?.imdbId)
