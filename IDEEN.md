@@ -1022,6 +1022,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.151 (30.12.2026)
+
+- Trailer: In den Einstellungen unter „Wiedergabe“ gibt es den Punkt „Trailer“. Dort wählt man „In Nova“ oder „YouTube/Browser“. Standard: am TV in Nova, am Handy YouTube oder Browser.
+- Trailer: Klappt die Wiedergabe in Nova nicht, öffnet Nova den Trailer in YouTube oder im Browser. Das gilt bei Ladefehlern, bei Player-Fehlern und wenn der Trailer nicht rechtzeitig startet. Eine kurze Meldung erscheint.
+- Tests: Die Unit-Tests prüfen die Standardwahl, die Sicherung der Einstellung und die Player-Ziele.
+- Hinweis: Ein echter Gerätetest für Player und Rückfall steht aus; die Änderungen sind über Unit-Tests, Lint und den Bau geprüft.
+
 ## Stand 0.9.150 (30.12.2026)
 
 - Trailer: Der eingebaute Player am TV und bei gewählter TV-Darstellung zeigt YouTube-Trailer wieder ohne „Fehler 153“ an. Der Player läuft jetzt in einer HTML-Seite mit der App-Kennung als Basis-Adresse, damit YouTube einen gültigen Referer bekommt. Das gilt auch für Vimeo und Dailymotion.

@@ -96,6 +96,7 @@ import de.nova.player.data.ProgressEntry
 import de.nova.player.data.Settings
 import de.nova.player.data.SettingsStore
 import de.nova.player.data.SimilarTitles
+import de.nova.player.data.TrailerPlayback
 import de.nova.player.data.TitleDiagnose
 import de.nova.player.data.TitleInfoLogic
 import de.nova.player.data.WatchEntry
@@ -220,23 +221,26 @@ fun DetailScreen(
     val progressLoaded by library.progressLoaded.collectAsState()
     val settings by settingsStore.flow.collectAsState(initial = Settings())
     val isTv = LocalIsTv.current
+    val trailerMode = TrailerPlayback.resolve(settings.trailerPlayback, isTv)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val app = context.applicationContext as NovaApp
-    fun openTrailer(link: String) {
-        if (isTv) {
-            trailerPlayer = link
-            return
-        }
+    fun openExternalTrailer(link: String): Boolean {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link))
         if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val opened = try {
+        return try {
             context.startActivity(intent)
             true
         } catch (_: Exception) {
             false
         }
-        if (!opened) showNote("Keine App für Trailer gefunden.")
+    }
+    fun openTrailer(link: String) {
+        if (trailerMode == TrailerPlayback.IN_APP) {
+            trailerPlayer = link
+            return
+        }
+        if (!openExternalTrailer(link)) showNote("Keine App für Trailer gefunden.")
     }
     suspend fun resolveIdsFor(d: Details): ExternalIds? = try {
         withTimeoutOrNull(ID_WAIT_MS) {
@@ -1055,7 +1059,18 @@ fun DetailScreen(
     }
 
     trailerPlayer?.let { link ->
-        TvTrailerPlayer(link = link, onClose = { trailerPlayer = null })
+        TvTrailerPlayer(
+            link = link,
+            onClose = { trailerPlayer = null },
+            onFallback = {
+                trailerPlayer = null
+                val opened = openExternalTrailer(link)
+                showNote(
+                    if (opened) "Trailer wird in YouTube oder im Browser geöffnet."
+                    else "Keine App für Trailer gefunden."
+                )
+            }
+        )
     }
 
     downloadDialog?.let { pending ->

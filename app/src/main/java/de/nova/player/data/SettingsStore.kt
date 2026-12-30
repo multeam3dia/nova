@@ -59,6 +59,8 @@ data class Settings(
     /** Search history per scope: 0 = all categories, 1..3 = the categories. */
     val searches: Map<Int, List<String>> = emptyMap(),
     val layout: String = LayoutMode.AUTO.name,
+    /** Empty means the device default: in Nova on TV, external on a phone. */
+    val trailerPlayback: String = "",
     /** Order of the main categories on the home screen. */
     val kindOrder: List<String> = HomeOrder.kindNames,
     /** Order of the sections on the home screen. */
@@ -182,6 +184,7 @@ class SettingsStore(private val context: Context) {
     private val keySeenVersion = stringPreferencesKey("update_seen_version")
     private fun keySearches(scope: Int) = stringPreferencesKey("searches_$scope")
     private val keyLayout = stringPreferencesKey("layout")
+    private val keyTrailerPlayback = stringPreferencesKey("trailer_playback")
     private val keyKindOrder = stringPreferencesKey("home_kind_order")
     private val keySectionOrder = stringPreferencesKey("home_section_order")
     private val keyCheck = stringPreferencesKey("new_episodes_check")
@@ -279,6 +282,7 @@ class SettingsStore(private val context: Context) {
                 if (list.isEmpty()) null else i to list
             }.toMap(),
             layout = LayoutMode.parse(prefs[keyLayout]).name,
+            trailerPlayback = TrailerPlayback.parse(prefs[keyTrailerPlayback])?.name.orEmpty(),
             kindOrder = HomeOrder.decode(prefs[keyKindOrder], HomeOrder.kindNames),
             sectionOrder = HomeOrder.decode(prefs[keySectionOrder], HomeOrder.sectionKeys),
             newEpisodesCheck = CheckMode.parse(prefs[keyCheck]).name,
@@ -536,6 +540,12 @@ class SettingsStore(private val context: Context) {
                 prefs[keyExternalTrailers] = it
                 applied++
             }
+            backup.trailerPlayback?.let { raw ->
+                TrailerPlayback.parse(raw)?.let {
+                    prefs[keyTrailerPlayback] = it.name
+                    applied++
+                }
+            }
             backup.dnsProvider?.trim()?.takeIf { DnsProviders.isValid(it) }?.let {
                 prefs[keyDnsProvider] = it
                 applied++
@@ -690,6 +700,11 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setLayout(value: String) {
         context.dataStore.edit { it[keyLayout] = LayoutMode.parse(value).name }
+    }
+
+    suspend fun setTrailerPlayback(value: String) {
+        val mode = TrailerPlayback.parse(value) ?: return
+        context.dataStore.edit { it[keyTrailerPlayback] = mode.name }
     }
 
     suspend fun setKindOrder(order: List<String>) {

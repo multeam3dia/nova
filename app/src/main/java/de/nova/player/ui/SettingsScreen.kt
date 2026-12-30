@@ -60,6 +60,7 @@ import de.nova.player.data.SettingsChoices
 import de.nova.player.data.SettingsStore
 import de.nova.player.data.StorageInfo
 import de.nova.player.data.SubtitleOptions
+import de.nova.player.data.TrailerPlayback
 import de.nova.player.data.WatchlistLabel
 import de.nova.player.data.applyBackupToProfile
 import de.nova.player.metadata.EmbeddedSecrets
@@ -303,6 +304,38 @@ private fun PlaybackSettings(store: SettingsStore, settings: Settings) {
         if (index == 0) "Zeigt die Untertitel unten am Bildrand."
         else "Hebt die Untertitel höher in die Mitte des Bildes."
     })
+
+    SettingsDivider()
+
+    SectionTitle("Trailer")
+    Text(
+        text = "Legt fest, wo der Trailer startet. Standard: am TV direkt in Nova, am " +
+            "Handy in YouTube oder im Browser. Klappt die Wiedergabe in Nova nicht, " +
+            "öffnet Nova den Trailer in YouTube oder im Browser.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+    )
+    val trailerModes = listOf(TrailerPlayback.IN_APP, TrailerPlayback.EXTERNAL)
+    val trailerMode = TrailerPlayback.resolve(settings.trailerPlayback, LocalIsTv.current)
+    ChipRow(
+        labels = trailerModes.map { it.label },
+        selected = trailerModes.indexOf(trailerMode).coerceAtLeast(0),
+        onSelect = { index ->
+            trailerModes.getOrNull(index)?.let { mode ->
+                scope.launch { store.setTrailerPlayback(mode.name) }
+            }
+        },
+        hint = { index, _ ->
+            if (index == 0) {
+                "Spielt den Trailer direkt in Nova ab. Klappt das nicht, öffnet Nova " +
+                    "ihn in YouTube oder im Browser."
+            } else {
+                "Öffnet den Trailer in YouTube oder im Browser."
+            }
+        },
+        markSelected = true
+    )
 
     SettingsDivider()
 
