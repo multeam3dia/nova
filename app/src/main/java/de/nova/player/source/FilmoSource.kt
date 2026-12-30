@@ -259,7 +259,8 @@ class FilmoSource : ContentSource {
                 single = true,
                 directors = directors,
                 actors = actors,
-                countries = countries
+                countries = countries,
+                trailerUrl = Trailers.fromDocument(doc)
             )
         }
 

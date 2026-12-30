@@ -1022,6 +1022,14 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.144 (30.12.2026)
+
+- Suche: Beim Tippen erscheinen nach kurzer Pause Titelvorschläge unter dem Suchfeld. Ein Tipp auf einen Vorschlag trägt den Titel ein und startet die Suche. Die Vorschläge stammen aus derselben Suche wie die Treffer; passt kein Titel zum Text, bleibt die Liste leer.
+- Titelseite: Unten stehen jetzt ähnliche Titel aus derselben Quelle. Sie stammen aus den Genres des Titels, werden abwechselnd aus bis zu drei Genres genommen und sind anklickbar.
+- Titelseite: Hat eine Quelle einen Trailer, erscheint ein Knopf „Trailer“. Er öffnet das YouTube-Video in einer anderen App. Nur YouTube-Links werden verwendet.
+- Tests: Neue Unit-Tests prüfen die Suchvorschläge, die Auswahl ähnlicher Titel und das Auslesen der Trailer-Links. Die Quellen-Tests prüfen die Trailer-Links der Serien- und Filmquelle.
+- Hinweis: Echte Gerätetests mit Vorschlägen, ähnlichen Titeln und dem Trailer-Knopf stehen aus; die Änderungen sind über Unit-Tests und den Bau geprüft.
+
 ## Stand 0.9.143 (30.12.2026)
 
 - Beschreibungen: Filme, Serien und Anime zeigen auf der Titelseite jetzt die vollständige Beschreibung. Sie ist zuerst auf sechs Zeilen gekürzt und lässt sich mit „Mehr anzeigen“ aufklappen und mit „Weniger anzeigen“ wieder zuklappen. Bisher war sie nach sechs Zeilen dauerhaft abgeschnitten.

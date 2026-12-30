@@ -91,6 +91,7 @@ data class Details(
     val directors: List<String> = emptyList(),
     val actors: List<String> = emptyList(),
     val countries: List<String> = emptyList(),
+    val trailerUrl: String? = null,
     val tmdbId: Int? = null
 )
 

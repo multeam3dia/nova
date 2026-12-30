@@ -110,6 +110,7 @@ internal object HdFilmeParser {
             directors = directors,
             actors = actors,
             countries = countries,
+            trailerUrl = Trailers.fromDocument(doc),
             tmdbId = HdFilmeSource.tmdbId(url)
         )
     }

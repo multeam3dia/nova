@@ -1,5 +1,7 @@
 package de.nova.player.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -31,6 +35,7 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material3.ButtonDefaults
@@ -66,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import de.nova.player.NovaApp
+import de.nova.player.core.Card
 import de.nova.player.core.Details
 import de.nova.player.core.Episode
 import de.nova.player.core.Errors
@@ -88,6 +94,7 @@ import de.nova.player.data.LibraryStore
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.Settings
 import de.nova.player.data.SettingsStore
+import de.nova.player.data.SimilarTitles
 import de.nova.player.data.TitleDiagnose
 import de.nova.player.data.TitleInfoLogic
 import de.nova.player.data.WatchEntry
@@ -140,7 +147,8 @@ fun DetailScreen(
     onSeen: (String) -> Unit = {},
     onBack: () -> Unit,
     onPlay: (Details, Episode) -> Unit,
-    onPlayOffline: (DownloadEntry) -> Unit = {}
+    onPlayOffline: (DownloadEntry) -> Unit = {},
+    onOpenTitle: (Card) -> Unit = {}
 ) {
     val kind = runCatching { Kind.valueOf(kindName) }.getOrDefault(Kind.ANIME)
     val initialSource = runCatching { SourceId.valueOf(sourceName) }.getOrNull()
@@ -157,6 +165,7 @@ fun DetailScreen(
         TitleDiagnose.episodesLine(d, kind, activeSource.id, season, list, cached, metaFor(d))
     var details by remember(url) { mutableStateOf<Load<Details>>(Load.Loading) }
     var episodes by remember(url) { mutableStateOf<Load<List<Episode>>>(Load.Idle) }
+    var similar by remember(url) { mutableStateOf<List<Card>>(emptyList()) }
     // Null until the details are there, so the app never starts on "Filme".
     var seasonIndex by remember(url) { mutableStateOf<Int?>(null) }
     var attempt by remember(url) { mutableStateOf(0) }
@@ -336,6 +345,27 @@ fun DetailScreen(
 
     val loaded = (details as? Load.Ok)?.value
     val loadedEpisodes = (episodes as? Load.Ok)?.value
+    // Similar titles from the same catalog, only while online and with a loaded title.
+    LaunchedEffect(loaded?.url, loaded?.genres, offline, activeSource.id) {
+        val d = loaded
+        if (d == null || offline) {
+            similar = emptyList()
+            return@LaunchedEffect
+        }
+        similar = try {
+            SimilarTitles.load(activeSource, d)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            Diagnose.record(
+                "Ähnliche",
+                "Art=${kind.name}, Quelle=${activeSource.id.name}, " +
+                    "Titel-Slug=${TitleDiagnose.slug(activeUrl)}",
+                t
+            )
+            emptyList()
+        }
+    }
     LaunchedEffect(
         activeUrl,
         kind,
@@ -563,6 +593,23 @@ fun DetailScreen(
                                 }
                             },
                             onPlayOffline = onPlayOffline,
+                            trailerUrl = if (offline) null else d.trailerUrl,
+                            onTrailer = {
+                                val link = d.trailerUrl
+                                if (link != null) {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link))
+                                    if (context !is android.app.Activity) {
+                                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    val opened = try {
+                                        context.startActivity(intent)
+                                        true
+                                    } catch (_: Exception) {
+                                        false
+                                    }
+                                    if (!opened) showNote("Keine App für Trailer gefunden.")
+                                }
+                            },
                             trackingChips = trackingChips
                         )
                     }
@@ -849,6 +896,11 @@ fun DetailScreen(
                             }
                         }
                     }
+                    if (similar.isNotEmpty()) {
+                        item(key = "similar", contentType = "similar") {
+                            SimilarTitlesRow(cards = similar, onOpen = onOpenTitle)
+                        }
+                    }
                     item(key = "bottom-space", contentType = "bottom-space") {
                         Spacer(Modifier.height(24.dp))
                     }
@@ -985,6 +1037,8 @@ private fun Header(
     downloadTask: DownloadTask? = null,
     onDownload: () -> Unit = {},
     onPlayOffline: (DownloadEntry) -> Unit = {},
+    trailerUrl: String? = null,
+    onTrailer: () -> Unit = {},
     trackingChips: (@Composable () -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
@@ -1149,6 +1203,21 @@ private fun Header(
                             softWrap = false
                         )
                     }
+                    if (!trailerUrl.isNullOrBlank()) {
+                        FilledTonalButton(
+                            onClick = onTrailer,
+                            modifier = Modifier
+                                .focusRing(shape)
+                                .buttonHint(
+                                    "Trailer",
+                                    "Öffnet den Trailer in einer anderen App."
+                                )
+                        ) {
+                            Icon(Icons.Default.Movie, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Trailer", maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
                 if (d.single) {
                     val shape = RoundedCornerShape(24.dp)
@@ -1303,6 +1372,37 @@ private fun Header(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 2.dp)
             )
+        }
+    }
+}
+
+@Composable
+private fun SimilarTitlesRow(cards: List<Card>, onOpen: (Card) -> Unit) {
+    val isTv = LocalIsTv.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+    ) {
+        Text(
+            text = "Ähnliche Titel",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+        )
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = if (isTv) 8.dp else 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(cards, key = { it.url }, contentType = { "similar" }) { card ->
+                PosterCard(
+                    card = card,
+                    onClick = { onOpen(card) },
+                    modifier = Modifier.width(if (isTv) 132.dp else 108.dp)
+                )
+            }
         }
     }
 }

@@ -407,6 +407,9 @@ private fun AppNavHost(
                 metadata = app.metadata,
                 offline = entry.arguments?.getString("offline") == "1" || !online,
                 posterFallback = entry.arguments?.getString("poster")?.takeIf { it.isNotBlank() },
+                onOpenTitle = { card ->
+                    nav.navigate(detailRoute(card.url, card.kind.name, card.poster, card.source.name))
+                },
                 onSeen = onSeenTitle,
                 onBack = { nav.popBackStack() },
                 onPlay = { details, episode -> nav.navigate(playerRoute(details, episode)) },

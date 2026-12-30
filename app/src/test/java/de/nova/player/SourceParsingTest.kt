@@ -7,6 +7,7 @@ import de.nova.player.source.AniworldSource
 import de.nova.player.source.FilmoSource
 import de.nova.player.source.SerienstreamSource
 import de.nova.player.source.SeriesAnimeFilter
+import de.nova.player.source.Trailers
 
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -85,6 +86,41 @@ class SourceParsingTest {
         assertEquals("tt21209876", AniworldSource().details("https://aniworld.to/anime/solo-leveling").imdbId)
         assertEquals("tt5753856", SerienstreamSource().details("https://serienstream.to/serie/dark").imdbId)
         assertNull(FilmoSource().details("https://filmo.to/movies/bad-day").imdbId)
+    }
+
+    @Test
+    fun detailsCarryTrailerLinks() = runBlocking {
+        assertEquals(
+            "https://www.youtube.com/watch?v=L6intOXRodo",
+            SerienstreamSource().details("https://serienstream.to/serie/dark").trailerUrl
+        )
+        assertEquals(
+            "https://www.youtube.com/watch?v=zHSYXDLH4io",
+            FilmoSource().details("https://filmo.to/movies/bad-day").trailerUrl
+        )
+        // The anime fixture only has a website link, which is not a trailer video.
+        assertNull(AniworldSource().details("https://aniworld.to/anime/solo-leveling").trailerUrl)
+    }
+
+    @Test
+    fun trailerLinksBecomeYouTubeWatchLinks() {
+        assertEquals(
+            "https://www.youtube.com/watch?v=79oqWomZ6x4",
+            Trailers.normalize("https://youtu.be/79oqWomZ6x4")
+        )
+        assertEquals(
+            "https://www.youtube.com/watch?v=79oqWomZ6x4",
+            Trailers.normalize("https://www.youtube.com/embed/79oqWomZ6x4?rel=0")
+        )
+        assertEquals(
+            "https://www.youtube.com/watch?v=79oqWomZ6x4",
+            Trailers.normalize(
+                "https://www.google.com/url?sa=t&amp;url=" +
+                    "https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D79oqWomZ6x4"
+            )
+        )
+        assertNull(Trailers.normalize("https://example.test/seite"))
+        assertNull(Trailers.normalize(""))
     }
 
     @Test

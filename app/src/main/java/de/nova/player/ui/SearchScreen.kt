@@ -68,6 +68,8 @@ fun SearchSection(
     onQueryChange: (String) -> Unit,
     results: Load<SearchHits>,
     history: List<String>,
+    suggestions: List<Card>,
+    onSuggestion: (String) -> Unit,
     onSearch: (String) -> Unit,
     onVoice: (String) -> Unit,
     onClearHistory: () -> Unit,
@@ -185,6 +187,71 @@ fun SearchSection(
                 }
             }
         }
+        // Title suggestions while the user types. A press fills the field and
+        // starts the search at once.
+        if (suggestions.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                suggestions.forEach { card ->
+                    val shape = RoundedCornerShape(8.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRing(shape)
+                            .clip(shape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable {
+                                voice.cancel()
+                                closeHistory()
+                                onSuggestion(card.title)
+                            }
+                            .buttonHint(
+                                "Vorschlag: ${card.title}",
+                                "Trägt den Titel ins Suchfeld ein und sucht danach."
+                            )
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = card.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 8.dp)
+                        )
+                        if (allCategories) {
+                            Text(
+                                text = card.kind.single,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 8.dp)
+                            )
+                        }
+                        Icon(
+                            Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .padding(start = 4.dp)
+                                .size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
         // One switch under the search field: on looks in all three catalogs
         // together, off looks only in the category chosen above. The chip
         // is highlighted while the global search is on.
@@ -207,7 +274,7 @@ fun SearchSection(
         )
         // The history stays visible after a search too, so the user always
         // sees the last terms and can pick one with the remote.
-        if (history.isNotEmpty() && historyUi.visible) {
+        if (history.isNotEmpty() && historyUi.visible && suggestions.isEmpty()) {
             // hasFocus also reports the focus of the chips inside, so the
             // history stays while the user picks a term.
             Box(

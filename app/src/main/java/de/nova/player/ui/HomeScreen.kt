@@ -59,6 +59,7 @@ import de.nova.player.data.LibraryStore
 import de.nova.player.data.ProgressEntry
 import de.nova.player.data.QuickInfoArea
 import de.nova.player.data.SearchLogic
+import de.nova.player.data.SearchSuggestLogic
 import de.nova.player.data.Settings
 import de.nova.player.data.SettingsStore
 import de.nova.player.data.TitleDiagnose
@@ -73,6 +74,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -143,6 +145,10 @@ internal fun HomeScreen(
     // A section change keeps text and results; a category change clears them.
     var query by rememberSaveable { mutableStateOf("") }
     var results by remember { mutableStateOf<Load<SearchHits>>(Load.Idle) }
+    // Suggestions for the text the user is typing. They come from the same
+    // search as the results, after a short wait.
+    var suggestions by remember { mutableStateOf<List<Card>>(emptyList()) }
+    var suggestSeq by remember { mutableStateOf(0) }
     // Global search is off by default: the search uses the category chosen
     // above. The switch "Alle Kategorien" turns it on and off.
     var searchAll by rememberSaveable { mutableStateOf(false) }
@@ -367,6 +373,39 @@ internal fun HomeScreen(
         }
     }
 
+    // Autocomplete: while the user types, a short wait, then the matching
+    // titles appear under the field. A new keystroke cancels the old request.
+    LaunchedEffect(
+        query, section, searchAll, kind, prefsLoaded, prefs.extraMovieSource, searchedText
+    ) {
+        val clean = query.trim()
+        if (!prefsLoaded || section != SEARCH || !SearchSuggestLogic.enabled(query) ||
+            searchedText == clean
+        ) {
+            suggestSeq += 1
+            suggestions = emptyList()
+            return@LaunchedEffect
+        }
+        val all = searchAll
+        val chosen = kind
+        val extraMovieSource = prefs.extraMovieSource
+        val seq = ++suggestSeq
+        delay(SearchSuggestLogic.DELAY_MS)
+        val found = try {
+            val hits = if (all) {
+                SearchLogic.all(clean, extraMovieSource = extraMovieSource)
+            } else {
+                SearchLogic.one(chosen, clean, extraMovieSource = extraMovieSource)
+            }
+            SearchSuggestLogic.titles(SearchLogic.rank(hits, clean).cards, clean)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        if (seq == suggestSeq) suggestions = found
+    }
+
     // The category row stays visible in every section, also in the search.
     // Picking a category turns the global search off.
     val categoryLabels = categoryKinds.map { it.label }
@@ -485,6 +524,12 @@ internal fun HomeScreen(
                 onQueryChange = { query = it },
                 results = shownResults,
                 history = prefs.searches[scopeIndex].orEmpty(),
+                suggestions = if (SearchSuggestLogic.show(query, searchedText)) suggestions
+                else emptyList(),
+                onSuggestion = { title ->
+                    query = title
+                    runSearch(title, "Vorschlag")
+                },
                 onSearch = { runSearch(it, "Eingabe") },
                 onVoice = { runSearch(it, "Sprachsuche") },
                 onClearHistory = { scope.launch { settings.clearSearches(scopeIndex) } },

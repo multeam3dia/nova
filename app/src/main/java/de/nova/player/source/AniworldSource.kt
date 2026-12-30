@@ -232,7 +232,8 @@ class AniworldSource : ContentSource {
                 seasons = SeasonOrder.sort(seasons.values),
                 directors = directors,
                 actors = actors,
-                countries = countries
+                countries = countries,
+                trailerUrl = Trailers.fromDocument(doc)
             )
         }
 
