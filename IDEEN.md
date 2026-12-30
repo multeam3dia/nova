@@ -1022,6 +1022,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.139 (30.12.2026)
+
+- Tracking: Simkl ordnet Staffeln jetzt auch dann richtig zu, wenn die Staffelnummern der lokalen Quelle anders zählen als bei Simkl und TVDB. Zum Beispiel geht „Black Clover“ Staffel 5 an den Simkl-Eintrag für Staffel 2, und die früheren Staffeln bleiben beim Haupt-Eintrag. Die Zuordnung nutzt die absolute Folgennummer und die TVDB-Folgenkoordinaten der Simkl-Einträge; das gilt auch für die manuelle Zuordnung. Alte zwischengespeicherte Folgenregeln, die Regeln mit offenem Ende nicht enthielten, werden einmal neu geladen.
+- Hinweis: Echte Konto- und Gerätetests mit Simkl, MAL und MDBList stehen weiter aus; die Änderungen sind über Unit-Tests mit angenommenen Antworten geprüft.
+
 ## Stand 0.9.138 (29.12.2026)
 
 - Tracking: Bei Abgleichfehlern durch Verbindungsprobleme steht jetzt ein klarer Grund wie „Simkl: Netzwerkfehler“ statt nur „Fehler“. Das gilt für Meldungen im Abgleich, in den Einstellungen, bei der Zuordnung und nach dem Zuordnen.

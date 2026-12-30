@@ -8,6 +8,8 @@ import de.nova.player.core.Season
 import de.nova.player.core.SourceId
 import de.nova.player.metadata.AnimeEpisodeMapStore
 import de.nova.player.metadata.AnimeEpisodeMapper
+import de.nova.player.metadata.AnimeEpisodeRecord
+import de.nova.player.metadata.AnimeSeasonMap
 import de.nova.player.metadata.MalRelationRule
 import de.nova.player.metadata.fetchMalRelationRules
 import kotlinx.coroutines.runBlocking
@@ -273,6 +275,43 @@ class AnimeEpisodeMapTest {
         }
         val rules = fetchMalRelationRules(16498)
         assertEquals(listOf(MalRelationRule(26, 37, 25777, 1, 12)), rules)
+    }
+
+    @Test
+    fun oldCachedRulesWithoutVersionAreFetchedAgain() = runBlocking {
+        val store = AnimeEpisodeMapStore({ null }, {})
+        val key = "https://aniworld.to/anime/black-clover"
+        val seasons = listOf(Season("Staffel 1", "s1", 1), Season("Staffel 2", "s2", 2))
+        store.put(
+            AnimeEpisodeRecord(
+                titleUrl = key, source = SourceId.ANIWORLD, malId = 34572,
+                seasons = listOf(
+                    AnimeSeasonMap(1, "s1", 170, 1, 1000L),
+                    AnimeSeasonMap(2, "s2", 12, 171, 1000L)
+                ),
+                rules = emptyList(), rulesAt = 1000L, rulesVersion = 0
+            )
+        )
+        var ruleLoads = 0
+        val mapper = AnimeEpisodeMapper(
+            store = store,
+            loadDetails = { _, _ -> details(SourceId.ANIWORLD, seasons) },
+            loadEpisodes = { _, url -> if (url == "s1") episodes(1, 170) else episodes(2, 13) },
+            loadRules = {
+                ruleLoads++
+                listOf(MalRelationRule(171, Int.MAX_VALUE, 61967, 1, Int.MAX_VALUE))
+            },
+            now = { 2000L }
+        )
+        val mapped = mapper.map(key, SourceId.ANIWORLD, 34572, 2, 1)
+        assertEquals(61967, mapped?.malId)
+        assertEquals(1, mapped?.episode)
+        assertEquals(1, ruleLoads)
+        assertEquals(1, store.get(key)?.rulesVersion)
+        val again = mapper.map(key, SourceId.ANIWORLD, 34572, 2, 2)
+        assertEquals(61967, again?.malId)
+        assertEquals(2, again?.episode)
+        assertEquals(1, ruleLoads)
     }
 
     @Test

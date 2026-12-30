@@ -491,6 +491,20 @@ class TrackingManagerTest {
                 ),
                 MetadataStatus.FILLED, MetadataOrigin.MDBLIST, 1L, null, null
             )
+            override suspend fun absoluteEpisode(
+                titleUrl: String,
+                source: SourceId,
+                season: Int,
+                number: Int
+            ) = if (season >= 5) 170 + number else number
+            override suspend fun skipEpisodes(
+                absolute: Int,
+                tmdbId: Int?,
+                tvdbId: Int?
+            ) = MappedSkipEpisodes(
+                tvdb = if (absolute > 170) ServiceEpisode(5, absolute - 170)
+                else ServiceEpisode(1, absolute)
+            )
         }
         val base = RemoteItem(
             remoteId = "simkl:anime:644079", kind = TrackKind.ANIME,
@@ -557,6 +571,20 @@ class TrackingManagerTest {
                 season: Int,
                 number: Int
             ) = MappedMalEpisode(malId, number, number, season, number, false)
+            override suspend fun absoluteEpisode(
+                titleUrl: String,
+                source: SourceId,
+                season: Int,
+                number: Int
+            ) = if (season >= 5) 170 + number else number
+            override suspend fun skipEpisodes(
+                absolute: Int,
+                tmdbId: Int?,
+                tvdbId: Int?
+            ) = MappedSkipEpisodes(
+                tvdb = if (absolute > 170) ServiceEpisode(5, absolute - 170)
+                else ServiceEpisode(1, absolute)
+            )
         }
         val base = RemoteItem(
             remoteId = "simkl:anime:644079", kind = TrackKind.ANIME,
@@ -766,6 +794,288 @@ class TrackingManagerTest {
         assertEquals(1, watched.size)
         assertEquals(61967, watched.single().ref.ids.mal)
         assertEquals(MediaKey(null, 2), watched.single().key)
+    }
+
+    @Test fun simklSplitAnimeMapsLocalSeasonByAbsoluteTvdbEpisode() = runBlocking {
+        val lookup = object : Lookup() {
+            override suspend fun metadata(
+                kind: Kind,
+                titleUrl: String,
+                title: String,
+                source: SourceId
+            ) = TitleMetadata(
+                titleUrl, "Black Clover", 2017, kind, source, "tt7441658",
+                ExternalIds(imdb = "tt7441658", mal = 34572),
+                MetadataStatus.FILLED, MetadataOrigin.MDBLIST, 1L, null, null
+            )
+            override suspend fun malEpisode(
+                titleUrl: String,
+                source: SourceId,
+                malId: Int,
+                season: Int,
+                number: Int
+            ): MappedMalEpisode {
+                val absolute = absoluteEpisode(titleUrl, source, season, number)
+                return if (season >= 5) {
+                    MappedMalEpisode(61967, number, absolute, season, number, true)
+                } else {
+                    MappedMalEpisode(34572, absolute, absolute, season, number, false)
+                }
+            }
+            override suspend fun absoluteEpisode(
+                titleUrl: String,
+                source: SourceId,
+                season: Int,
+                number: Int
+            ): Int = when (season) {
+                1 -> number
+                2 -> 51 + number
+                3 -> 102 + number
+                4 -> 154 + number
+                else -> 170 + number
+            }
+            override suspend fun skipEpisodes(
+                absolute: Int,
+                tmdbId: Int?,
+                tvdbId: Int?
+            ) = MappedSkipEpisodes(
+                tvdb = when {
+                    absolute in 1..170 -> ServiceEpisode(1, absolute)
+                    absolute in 171..183 -> ServiceEpisode(2, absolute - 170)
+                    else -> null
+                }
+            )
+        }
+        val base = RemoteItem(
+            remoteId = "simkl:anime:644079", kind = TrackKind.ANIME,
+            ids = TrackingIds(
+                imdb = "tt7441658", tmdb = 73223, tvdb = 331753, mal = 34572, simkl = 644079
+            ),
+            title = "Black Clover", year = 2017, bucket = "mal:34572",
+            tvdbEpisodes = (1..170).associate {
+                MediaKey(null, it) to ServiceEpisode(1, it)
+            },
+            mappedTvdbSeasons = listOf(1),
+            coveredSeasons = setOf(1)
+        )
+        val split = RemoteItem(
+            remoteId = "simkl:anime:2829490", kind = TrackKind.ANIME,
+            ids = TrackingIds(
+                imdb = "tt7441658", tmdb = 336735, tvdb = 331753, mal = 61967, simkl = 2829490
+            ),
+            title = "Black Clover 2nd Season", year = 2026, bucket = "mal:61967",
+            tvdbEpisodes = (1..13).associate {
+                MediaKey(null, it) to ServiceEpisode(2, it)
+            },
+            mappedTvdbSeasons = listOf(2),
+            coveredSeasons = setOf(2)
+        )
+        val source = Provider(TrackingService.SIMKL).apply {
+            snapshot = RemoteSnapshot(TrackingService.SIMKL, listOf(base, split), 1L)
+        }
+        val store = MemoryStore()
+        val ep1 = entry(
+            key = "ep1", season = 1, number = 1, finished = false, positionMs = 50_000L,
+            kind = Kind.ANIME, url = "/anime/black-clover/staffel-1/episode-1"
+        )
+        val ep2 = entry(
+            key = "ep2", season = 2, number = 1, finished = true,
+            kind = Kind.ANIME, url = "/anime/black-clover/staffel-2/episode-1"
+        )
+        val ep5 = entry(
+            key = "ep5", season = 5, number = 2, finished = true,
+            kind = Kind.ANIME, url = "/anime/black-clover/staffel-5/episode-2"
+        )
+        val library = ProgressPort(listOf(ep1, ep2, ep5))
+        manager(
+            TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL),
+            store, listOf(source), library, lookup
+        ).sync("p")
+        val bindings = store.bindings.filter { it.service == TrackingService.SIMKL }
+        assertEquals(setOf("mal:34572", "mal:61967"), bindings.map { it.bucket }.toSet())
+        assertEquals(
+            "simkl:anime:2829490",
+            bindings.first { it.bucket == "mal:61967" }.remoteId
+        )
+        assertFalse(library.progress.first { it.key == "ep1" }.finished)
+        val watched = source.pushed.filterIsInstance<PushCommand.Watched>()
+            .associate { it.ref.bucket to it.key }
+        assertEquals(
+            mapOf("mal:34572" to MediaKey(null, 52), "mal:61967" to MediaKey(null, 2)),
+            watched
+        )
+    }
+
+    @Test fun simklSplitAnimeUsesTvdbCoordinateWithoutMalRuleOrLookup() = runBlocking {
+        val lookup = object : Lookup() {
+            override suspend fun metadata(
+                kind: Kind,
+                titleUrl: String,
+                title: String,
+                source: SourceId
+            ) = TitleMetadata(
+                titleUrl, "Black Clover", 2017, kind, source, "tt7441658",
+                ExternalIds(imdb = "tt7441658", mal = 34572),
+                MetadataStatus.FILLED, MetadataOrigin.MDBLIST, 1L, null, null
+            )
+            override suspend fun malEpisode(
+                titleUrl: String,
+                source: SourceId,
+                malId: Int,
+                season: Int,
+                number: Int
+            ) = MappedMalEpisode(malId, 170 + number, 170 + number, season, number, false)
+            override suspend fun absoluteEpisode(
+                titleUrl: String,
+                source: SourceId,
+                season: Int,
+                number: Int
+            ) = 170 + number
+            override suspend fun skipEpisodes(
+                absolute: Int,
+                tmdbId: Int?,
+                tvdbId: Int?
+            ) = MappedSkipEpisodes()
+        }
+        val base = RemoteItem(
+            remoteId = "simkl:anime:644079", kind = TrackKind.ANIME,
+            ids = TrackingIds(
+                imdb = "tt7441658", tvdb = 331753, mal = 34572, simkl = 644079
+            ),
+            title = "Black Clover", year = 2017, bucket = "mal:34572",
+            tvdbEpisodes = (1..170).associate {
+                MediaKey(null, it) to ServiceEpisode(1, it)
+            },
+            mappedTvdbSeasons = listOf(1),
+            coveredSeasons = setOf(1)
+        )
+        val split = RemoteItem(
+            remoteId = "simkl:anime:2829490", kind = TrackKind.ANIME,
+            ids = TrackingIds(
+                imdb = "tt7441658", tvdb = 331753, mal = 61967, simkl = 2829490
+            ),
+            title = "Black Clover 2nd Season", year = 2026, bucket = "mal:61967",
+            tvdbEpisodes = (1..13).associate {
+                MediaKey(null, it) to ServiceEpisode(2, it)
+            },
+            mappedTvdbSeasons = listOf(2),
+            coveredSeasons = setOf(2)
+        )
+        val source = Provider(TrackingService.SIMKL).apply {
+            snapshot = RemoteSnapshot(TrackingService.SIMKL, listOf(base, split), 1L)
+        }
+        val store = MemoryStore()
+        val ep5 = entry(
+            key = "ep5", season = 5, number = 1, finished = true,
+            kind = Kind.ANIME, url = "/anime/black-clover/staffel-5/episode-1"
+        )
+        val library = ProgressPort(listOf(ep5))
+        manager(
+            TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL),
+            store, listOf(source), library, lookup
+        ).sync("p")
+        val binding = store.bindings.single()
+        assertEquals("mal:61967", binding.bucket)
+        assertEquals("simkl:anime:2829490", binding.remoteId)
+        val pushed = source.pushed.filterIsInstance<PushCommand.Watched>().single()
+        assertEquals(61967, pushed.ref.ids.mal)
+        assertEquals(MediaKey(null, 1), pushed.key)
+    }
+
+    @Test fun manualSplitAnimeBindingMapsEpisodesByTvdbSeason() = runBlocking {
+        val lookup = object : Lookup() {
+            override suspend fun metadata(
+                kind: Kind,
+                titleUrl: String,
+                title: String,
+                source: SourceId
+            ) = TitleMetadata(
+                titleUrl, "Black Clover", 2017, kind, source, "tt7441658",
+                ExternalIds(imdb = "tt7441658", mal = 34572),
+                MetadataStatus.FILLED, MetadataOrigin.MDBLIST, 1L, null, null
+            )
+            override suspend fun malEpisode(
+                titleUrl: String,
+                source: SourceId,
+                malId: Int,
+                season: Int,
+                number: Int
+            ) = MappedMalEpisode(malId, 170 + number, 170 + number, season, number, false)
+            override suspend fun absoluteEpisode(
+                titleUrl: String,
+                source: SourceId,
+                season: Int,
+                number: Int
+            ) = 170 + number
+            override suspend fun skipEpisodes(
+                absolute: Int,
+                tmdbId: Int?,
+                tvdbId: Int?
+            ) = MappedSkipEpisodes(
+                tvdb = if (absolute in 171..183) ServiceEpisode(2, absolute - 170) else null
+            )
+        }
+        val url1 = "/anime/black-clover/staffel-5/episode-1"
+        val url2 = "/anime/black-clover/staffel-5/episode-2"
+        val titleKey = titleUrl(url1)
+        val base = RemoteItem(
+            remoteId = "simkl:anime:644079", kind = TrackKind.ANIME,
+            ids = TrackingIds(
+                imdb = "tt7441658", tvdb = 331753, mal = 34572, simkl = 644079
+            ),
+            title = "Black Clover", year = 2017, bucket = "mal:34572",
+            tvdbEpisodes = (1..170).associate {
+                MediaKey(null, it) to ServiceEpisode(1, it)
+            },
+            mappedTvdbSeasons = listOf(1),
+            coveredSeasons = setOf(1)
+        )
+        val split = RemoteItem(
+            remoteId = "simkl:anime:2829490", kind = TrackKind.ANIME,
+            ids = TrackingIds(
+                imdb = "tt7441658", tvdb = 331753, mal = 61967, simkl = 2829490
+            ),
+            title = "Black Clover 2nd Season", year = 2026, bucket = "mal:61967",
+            watched = setOf(MediaKey(null, 1)),
+            watchedAt = mapOf(MediaKey(null, 1) to 5_000L),
+            tvdbEpisodes = (1..13).associate {
+                MediaKey(null, it) to ServiceEpisode(2, it)
+            },
+            mappedTvdbSeasons = listOf(2),
+            coveredSeasons = setOf(2)
+        )
+        val source = Provider(TrackingService.SIMKL).apply {
+            snapshot = RemoteSnapshot(TrackingService.SIMKL, listOf(base, split), 1L)
+        }
+        val store = MemoryStore()
+        store.putBinding(
+            TrackingBinding(
+                profile = "p", titleKey = titleKey, service = TrackingService.SIMKL,
+                bucket = "mal:61967", remoteId = "simkl:anime:2829490", manual = true,
+                numbering = "ANIME_ABSOLUTE", title = "Black Clover 2nd Season", updatedAt = 1L,
+                kind = Kind.ANIME, source = SourceId.ANIWORLD,
+                remoteKind = TrackKind.ANIME,
+                remoteIds = TrackingIds(mal = 61967, tvdb = 331753, simkl = 2829490)
+            )
+        )
+        val ep1 = entry(
+            key = "ep1", season = 5, number = 1, finished = false, positionMs = 50_000L,
+            kind = Kind.ANIME, url = url1
+        )
+        val ep2 = entry(
+            key = "ep2", season = 5, number = 2, finished = true,
+            kind = Kind.ANIME, url = url2
+        )
+        val library = ProgressPort(listOf(ep1, ep2))
+        manager(
+            TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL),
+            store, listOf(source), library, lookup
+        ).sync("p")
+        assertTrue(library.progress.first { it.key == "ep1" }.finished)
+        val watched = source.pushed.filterIsInstance<PushCommand.Watched>().single()
+        assertEquals(61967, watched.ref.ids.mal)
+        assertEquals("mal:61967", watched.ref.bucket)
+        assertEquals(MediaKey(null, 2), watched.key)
     }
 
     @Test fun mdbListSplitShowSeasonsBindAndPushToRightEntry() = runBlocking {

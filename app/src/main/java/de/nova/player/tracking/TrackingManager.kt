@@ -9,6 +9,7 @@ import de.nova.player.data.ProgressEntry
 import de.nova.player.data.TitleText
 import de.nova.player.data.WatchEntry
 import de.nova.player.data.WriteSource
+import de.nova.player.metadata.ServiceEpisode
 import de.nova.player.source.Sources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -422,9 +423,42 @@ class TrackingManager(
     }
 
     private fun RemoteItem.tvdbKeyFor(season: Int, number: Int): MediaKey? =
-        tvdbEpisodes.entries.firstOrNull { (_, coordinate) ->
-            coordinate.season == season && coordinate.episode == number
-        }?.key
+        tvdbKeyForCoordinate(ServiceEpisode(season, number))
+
+    private fun RemoteItem.tvdbKeyForCoordinate(coordinate: ServiceEpisode): MediaKey? =
+        tvdbEpisodes.entries.firstOrNull { (_, known) -> known == coordinate }?.key
+
+    /**
+     * Episode key of this Simkl anime entry for a TVDB coordinate. Split Simkl
+     * entries often use another TVDB season than the source (Black Clover
+     * season 5 is TVDB season 2). Known coordinates win; with partial episode
+     * data the offset inside the TVDB season is used.
+     */
+    private fun RemoteItem.simklKeyForTvdb(coordinate: ServiceEpisode): MediaKey? {
+        if (coordinate.season < 0 || coordinate.episode <= 0) return null
+        tvdbKeyForCoordinate(coordinate)?.let { return it }
+        val known = tvdbEpisodes.entries.filter { (key, c) ->
+            key.season == null && key.number > 0 &&
+                c.season == coordinate.season && c.episode > 0
+        }
+        val offsets = known.map { (key, c) -> c.episode - key.number }.distinct()
+        if (offsets.size == 1) {
+            val number = coordinate.episode - offsets.single()
+            if (number > 0) return MediaKey(null, number)
+        }
+        if (known.isEmpty() && coordinate.season > 0 &&
+            mappedTvdbSeasons == listOf(coordinate.season)
+        ) {
+            return MediaKey(null, coordinate.episode)
+        }
+        return null
+    }
+
+    private fun RemoteItem.coversTvdbSeason(season: Int): Boolean =
+        season > 0 && (
+            season in mappedTvdbSeasons ||
+                tvdbEpisodes.values.any { it.season == season }
+            )
 
     private fun RemoteItem.coversSeason(season: Int): Boolean =
         season > 0 && (
@@ -434,6 +468,60 @@ class TrackingManager(
                 watched.any { it.season == season } ||
                 resume.any { it.key.season == season }
             )
+
+    private suspend fun simklTvdbCoordinateFor(
+        title: TrackingTitle,
+        season: Int,
+        number: Int,
+        items: List<RemoteItem>
+    ): ServiceEpisode? {
+        if (title.kind != Kind.ANIME || season <= 0 || number <= 0) return null
+        val absolute = resolver.absoluteEpisode(title, season, number) ?: return null
+        val tvdbId = items.firstNotNullOfOrNull { it.ids.tvdb } ?: title.ids.tvdb
+        val tmdbId = if (tvdbId == null) {
+            items.firstNotNullOfOrNull { it.ids.tmdb } ?: title.ids.tmdb
+        } else null
+        val mapped = resolver.tvdbEpisode(absolute, tmdbId, tvdbId)
+        return mapped ?: tvdbCoordinateFromItems(items, absolute)
+    }
+
+    /** TVDB order from the item episode coordinates when no TVDB lookup is available. */
+    private fun tvdbCoordinateFromItems(items: List<RemoteItem>, absolute: Int): ServiceEpisode? {
+        if (absolute <= 0) return null
+        val coordinates = items.flatMap { it.tvdbEpisodes.values }
+            .filter { it.season > 0 && it.episode > 0 }
+            .distinct()
+            .sortedWith(compareBy({ it.season }, { it.episode }))
+        if (coordinates.size < absolute) return null
+        if (coordinates.first() != ServiceEpisode(1, 1)) return null
+        for (i in 1 until coordinates.size) {
+            val prev = coordinates[i - 1]
+            val cur = coordinates[i]
+            val next = if (cur.season == prev.season) {
+                cur.episode == prev.episode + 1
+            } else {
+                cur.season == prev.season + 1 && cur.episode == 1
+            }
+            if (!next) return null
+        }
+        return coordinates[absolute - 1]
+    }
+
+    private suspend fun simklEntryKey(
+        item: RemoteItem,
+        title: TrackingTitle,
+        season: Int,
+        number: Int,
+        snapshot: RemoteSnapshot?
+    ): MediaKey? {
+        if (title.kind != Kind.ANIME || season <= 0 || number <= 0) return null
+        val related = snapshot?.items.orEmpty().filter {
+            it.kind == TrackKind.ANIME &&
+                (it.remoteId == item.remoteId || sharesAnyId(item.ids, it.ids))
+        }.ifEmpty { listOf(item) }
+        val coordinate = simklTvdbCoordinateFor(title, season, number, related) ?: return null
+        return item.simklKeyForTvdb(coordinate)
+    }
 
     private fun preferItem(
         items: List<RemoteItem>,
@@ -514,6 +602,22 @@ class TrackingManager(
                     remote !in compatible
             }.forEach { compatible += it }
         }
+        val tvdbCoordinate = if (kind == Kind.ANIME && service == TrackingService.SIMKL) {
+            simklTvdbCoordinateFor(title, season, number, compatible)
+        } else null
+        if (tvdbCoordinate != null) {
+            val matches = compatible.filter { it.simklKeyForTvdb(tvdbCoordinate) != null }
+            if (matches.isNotEmpty()) {
+                val chosen = preferItem(matches, computed, bindings, snapshot)!!
+                return RemoteMatch(chosen, chosen.simklKeyForTvdb(tvdbCoordinate)!!, explicit = true)
+            }
+        }
+        if (computed != null) {
+            val matching = compatible.filter { idsMatch(computed.ref.ids, it.ids) }
+            if (matching.size == 1) {
+                return RemoteMatch(matching.single(), computed.key, explicit = true)
+            }
+        }
         if (kind == Kind.ANIME && service == TrackingService.SIMKL) {
             val exact = compatible.filter { it.tvdbKeyFor(season, number) != null }
             if (exact.isNotEmpty()) {
@@ -521,22 +625,18 @@ class TrackingManager(
                 return RemoteMatch(chosen, chosen.tvdbKeyFor(season, number)!!, explicit = true)
             }
         }
-        val covered = compatible.filter { it.coversSeason(season) }
+        val covered = compatible.filter {
+            it.coversSeason(season) ||
+                (tvdbCoordinate != null && it.coversTvdbSeason(tvdbCoordinate.season))
+        }
         if (covered.isNotEmpty()) {
             val chosen = preferItem(covered, computed, bindings, snapshot)!!
-            val key = keyForCoveredItem(chosen, title, kind, service, season, number, computed)
+            val key = (tvdbCoordinate?.let { chosen.simklKeyForTvdb(it) })
+                ?: keyForCoveredItem(chosen, title, kind, service, season, number, computed)
             if (key != null) return RemoteMatch(chosen, key, explicit = true)
         }
-        if (computed != null && compatible.isNotEmpty()) {
-            val matching = compatible.filter { idsMatch(computed.ref.ids, it.ids) }
-            val targetItem = when {
-                matching.size == 1 -> matching.single()
-                compatible.size == 1 -> compatible.single()
-                else -> null
-            }
-            if (targetItem != null) {
-                return RemoteMatch(targetItem, computed.key, explicit = false)
-            }
+        if (computed != null && compatible.size == 1) {
+            return RemoteMatch(compatible.single(), computed.key, explicit = false)
         }
         return null
     }
@@ -1410,16 +1510,31 @@ class TrackingManager(
             ) {
                 // A Simkl-only anime has absolute episode numbers. Map the
                 // local episode without a MAL entry when the IDs allow it.
-                val binding = localBindings.firstOrNull()
-                val item = binding?.let { snapshotItemFor(snapshot, it) }
-                val ids = binding?.remoteIds
-                val absolute = resolver.absoluteEpisode(localTitle, episode.season, episode.number)
-                if (binding != null && item != null && ids != null && absolute != null) {
+                for (binding in localBindings) {
+                    val item = snapshotItemFor(snapshot, binding) ?: continue
+                    val ids = binding.remoteIds ?: continue
+                    val key = simklEntryKey(
+                        item, localTitle, episode.season, episode.number, snapshot
+                    ) ?: continue
                     target = TrackingTarget(
                         service,
                         RemoteRef(TrackKind.ANIME, ids, binding.bucket, item.title, item.year),
-                        MediaKey(null, absolute)
+                        key
                     )
+                    break
+                }
+                if (target == null && localBindings.size == 1) {
+                    val binding = localBindings.single()
+                    val item = snapshotItemFor(snapshot, binding)
+                    val ids = binding.remoteIds
+                    val absolute = resolver.absoluteEpisode(localTitle, episode.season, episode.number)
+                    if (item != null && ids != null && absolute != null) {
+                        target = TrackingTarget(
+                            service,
+                            RemoteRef(TrackKind.ANIME, ids, binding.bucket, item.title, item.year),
+                            MediaKey(null, absolute)
+                        )
+                    }
                 }
             }
             val resolvedTarget = target ?: continue
@@ -1681,6 +1796,12 @@ class TrackingManager(
                 snapshot, allBindings
             )
             val key: MediaKey? = if (binding.manual) {
+                val tvdbKey = if (local.kind == Kind.ANIME &&
+                    service == TrackingService.SIMKL && item != null &&
+                    entry.season > 0 && entry.number > 0
+                ) {
+                    simklEntryKey(item, local.resolved, entry.season, entry.number, snapshot)
+                } else null
                 val coveredKey = if (local.kind == Kind.ANIME &&
                     service == TrackingService.SIMKL && item != null &&
                     entry.season > 0 && entry.number > 0 && item.coversSeason(entry.season)
@@ -1690,8 +1811,9 @@ class TrackingManager(
                         entry.season, entry.number, computed
                     )
                 } else null
-                coveredKey
-                    ?: computed?.takeIf { it.ref.bucket == binding.bucket }?.key
+                computed?.takeIf { it.ref.bucket == binding.bucket }?.key
+                    ?: tvdbKey
+                    ?: coveredKey
                     ?: manualKey(local.kind, entry.season, entry.number, binding)
                     ?: animeFallbackKey(local.resolved, service, entry.season, entry.number, binding)
             } else if (match != null) {
@@ -1754,7 +1876,20 @@ class TrackingManager(
         val item = snapshotItemFor(snapshot, binding) ?: snapshot?.items?.firstOrNull {
             it.bucket == binding.bucket && computed != null && idsMatch(computed.ref.ids, it.ids)
         }
-        val key = computed?.key
+        val computedKey = computed?.takeIf { it.ref.bucket == binding.bucket }?.key
+        val tvdbKey = if (item != null && title.kind == Kind.ANIME &&
+            service == TrackingService.SIMKL
+        ) {
+            simklEntryKey(item, title, season, number, snapshot)
+        } else null
+        val coveredKey = if (item != null && title.kind == Kind.ANIME &&
+            service == TrackingService.SIMKL && item.coversSeason(season)
+        ) {
+            keyForCoveredItem(item, title, title.kind, service, season, number, computed)
+        } else null
+        val key = computedKey
+            ?: tvdbKey
+            ?: coveredKey
             ?: manualKey(title.kind, season, number, binding)
             ?: animeFallbackKey(title, service, season, number, binding)
             ?: return computed?.takeIf { it.ref.bucket == binding.bucket }

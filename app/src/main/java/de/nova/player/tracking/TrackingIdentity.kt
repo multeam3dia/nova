@@ -75,6 +75,16 @@ class TrackingResolver(private val lookup: TrackingMediaLookup) {
         number: Int
     ): Int? = lookup.absoluteEpisode(title.titleKey, title.source, season, number)
 
+    suspend fun tvdbEpisode(
+        absolute: Int,
+        tmdbId: Int?,
+        tvdbId: Int?
+    ): ServiceEpisode? {
+        if (absolute <= 0) return null
+        if (tmdbId == null && tvdbId == null) return null
+        return lookup.skipEpisodes(absolute, tmdbId, tvdbId)?.tvdb
+    }
+
     suspend fun target(
         title: TrackingTitle,
         service: TrackingService,

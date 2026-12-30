@@ -246,6 +246,9 @@ class SimklTracker(
                     watched += parsed.key
                     if (parsed.at > 0L) watchedAt[parsed.key] = parsed.at
                 }
+                val tvdbSeasons = parseTvdbSeasons(source, entry)
+                val coveredSeasons = (tvdbSeasons + tvdbMap.values.map { it.season })
+                    .filter { it > 0 }.toSet()
                 return TitleRefresh(
                     RemoteItem(
                         remoteId = "simkl:${kind.name.lowercase(Locale.US)}:$idPart",
@@ -258,7 +261,8 @@ class SimklTracker(
                         watched = watched,
                         watchedAt = watchedAt,
                         tvdbEpisodes = tvdbMap,
-                        mappedTvdbSeasons = parseTvdbSeasons(source, entry)
+                        mappedTvdbSeasons = tvdbSeasons,
+                        coveredSeasons = coveredSeasons
                     )
                 )
             }

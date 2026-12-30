@@ -52,7 +52,8 @@ data class AnimeEpisodeRecord(
     val malId: Int,
     val seasons: List<AnimeSeasonMap> = emptyList(),
     val rules: List<MalRelationRule> = emptyList(),
-    val rulesAt: Long = 0
+    val rulesAt: Long = 0,
+    val rulesVersion: Int = 0
 )
 
 /** An episode of a source season resolved to the MAL entry and its episode number. */
@@ -234,7 +235,9 @@ class AnimeEpisodeMapper(
             }
 
             val absolute = targetMap.start + number - 1
-            val rules = if (record.rulesAt > 0 && ts - record.rulesAt <= RULES_TTL_MS) {
+            val rules = if (record.rulesAt > 0 && ts - record.rulesAt <= RULES_TTL_MS &&
+                record.rulesVersion == RULES_VERSION
+            ) {
                 record.rules
             } else {
                 val fresh = try {
@@ -246,7 +249,7 @@ class AnimeEpisodeMapper(
                     null
                 }
                 if (fresh != null) {
-                    record = record.copy(rules = fresh, rulesAt = ts)
+                    record = record.copy(rules = fresh, rulesAt = ts, rulesVersion = RULES_VERSION)
                     withContext(Dispatchers.IO) { store.put(record) }
                     fresh
                 } else record.rules
@@ -376,6 +379,8 @@ class AnimeEpisodeMapper(
     companion object {
         const val RULES_TTL_MS = 7L * 24 * 60 * 60 * 1000
         const val COUNTS_TTL_MS = 7L * 24 * 60 * 60 * 1000
+        // Version 1 reads open-ended rules. Older cached rule lists are stale.
+        const val RULES_VERSION = 1
     }
 }
 
