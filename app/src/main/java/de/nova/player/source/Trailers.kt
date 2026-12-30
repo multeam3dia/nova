@@ -194,6 +194,33 @@ internal object Trailers {
     private fun directVideo(text: String): String? =
         if (DIRECT_VIDEO.matches(text)) text else null
 
+    /** Embed player link for the in-app TV player, or null for a direct video or page. */
+    fun embedLink(link: String): String? {
+        val video = normalize(link) ?: return null
+        val youtube = YOUTUBE_WATCH.find(video)
+        if (youtube != null) {
+            return "https://www.youtube-nocookie.com/embed/" +
+                "${youtube.groupValues[1]}?autoplay=1&playsinline=1&rel=0"
+        }
+        val vimeo = VIMEO_PAGE.find(video)
+        if (vimeo != null) return "https://player.vimeo.com/video/${vimeo.groupValues[1]}?autoplay=1"
+        val dailymotion = DAILYMOTION_PAGE.find(video)
+        if (dailymotion != null) {
+            return "https://www.dailymotion.com/embed/video/${dailymotion.groupValues[1]}?autoplay=1"
+        }
+        return null
+    }
+
+    /** Direct video file link (mp4, webm and so on), or null for every other link. */
+    fun directVideoLink(link: String): String? {
+        val video = normalize(link) ?: return null
+        return directVideo(video)
+    }
+
+    private val YOUTUBE_WATCH = Regex("""^https://www\.youtube\.com/watch\?v=([A-Za-z0-9_-]+)$""")
+    private val VIMEO_PAGE = Regex("""^https://vimeo\.com/(\d+)$""")
+    private val DAILYMOTION_PAGE = Regex("""^https://www\.dailymotion\.com/video/([A-Za-z0-9]+)$""")
+
     private fun find(text: String): String? {
         val youtubeId = YOUTUBE.firstNotNullOfOrNull { regex ->
             regex.find(text)?.groupValues?.get(1)

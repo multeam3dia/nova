@@ -175,6 +175,8 @@ fun DetailScreen(
     var episodes by remember(url) { mutableStateOf<Load<List<Episode>>>(Load.Idle) }
     var similar by remember(url) { mutableStateOf<List<Card>>(emptyList()) }
     var trailerBusy by remember(url) { mutableStateOf(false) }
+    // On TV the trailer plays in Nova; on a phone it opens in another app.
+    var trailerPlayer by remember(url) { mutableStateOf<String?>(null) }
     // Null until the details are there, so the app never starts on "Filme".
     var seasonIndex by remember(url) { mutableStateOf<Int?>(null) }
     var attempt by remember(url) { mutableStateOf(0) }
@@ -222,6 +224,10 @@ fun DetailScreen(
     val context = LocalContext.current
     val app = context.applicationContext as NovaApp
     fun openTrailer(link: String) {
+        if (isTv) {
+            trailerPlayer = link
+            return
+        }
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link))
         if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val opened = try {
@@ -1046,6 +1052,10 @@ fun DetailScreen(
                 }
             }
         }
+    }
+
+    trailerPlayer?.let { link ->
+        TvTrailerPlayer(link = link, onClose = { trailerPlayer = null })
     }
 
     downloadDialog?.let { pending ->
