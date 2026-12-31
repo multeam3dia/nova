@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.SystemClock
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import de.nova.player.core.Card
 import de.nova.player.core.Details
 import de.nova.player.core.DnsIssue
 import de.nova.player.core.DnsResolver
@@ -116,7 +117,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -988,7 +991,12 @@ class NovaApp : Application(), ImageLoaderFactory {
      * Starts the rating lookup for one title and shows stored values right away.
      * With metadata off, only the rating of the source itself is used.
      */
-    fun ensureRatings(kind: Kind, details: Details, source: SourceId = details.source) {
+    fun ensureRatings(
+        kind: Kind,
+        details: Details,
+        source: SourceId = details.source,
+        fromTile: Boolean = false
+    ): Job? {
         val key = details.url
         val sourceScore = RatingsLogic.parseSource(details.rating)
         val stored = metadata.getRatings(key)
@@ -999,7 +1007,7 @@ class NovaApp : Application(), ImageLoaderFactory {
         }
         publishRating(immediate)
         synchronized(ratingJobs) {
-            if (ratingJobs.containsKey(key)) return
+            ratingJobs[key]?.let { return it }
             val job = scope.launch {
                 try {
                     val prefs = settings.flow.first()
@@ -1009,6 +1017,10 @@ class NovaApp : Application(), ImageLoaderFactory {
                     val imdbTitleChecked = record?.evidence?.any {
                         it == "imdb_title_missing" || it == "imdb_title_lookup"
                     } == true
+                    fun logRating(text: String) = Diagnose.log(
+                        "Wertung",
+                        "Titel-Slug=${TitleDiagnose.slug(key)}, Art=$kind, $text"
+                    )
                     if (!prefs.metadataServicesEnabled) {
                         val value = when {
                             old == null -> TitleRatings(key = key, source = sourceScore, updatedAt = now)
@@ -1018,17 +1030,38 @@ class NovaApp : Application(), ImageLoaderFactory {
                         }
                         if (value != old) metadata.putRatings(value)
                         publishRating(value)
+                        logRating(
+                            "Metadaten aus, nur Quellwertung " +
+                                (sourceScore?.let { RatingsLogic.formatScore(it) } ?: "keine")
+                        )
+                        return@launch
+                    }
+                    if (sourceScore != null) {
+                        // Our source has a rating, so no external value is needed.
+                        val value = if (old == null) {
+                            TitleRatings(key = key, source = sourceScore, updatedAt = now)
+                        } else if (old.source != sourceScore) {
+                            old.copy(source = sourceScore)
+                        } else old
+                        if (value != old) metadata.putRatings(value)
+                        publishRating(value)
+                        logRating(
+                            "Quellwertung ${RatingsLogic.formatScore(sourceScore)} vorhanden, " +
+                                "keine externe Wertung"
+                        )
                         return@launch
                     }
                     if (old != null && RatingsLogic.hasExternal(old) &&
                         now - old.updatedAt in 0 until RatingsLogic.TTL_MS &&
                         (kind == Kind.ANIME || old.imdb != null || imdbTitleChecked)
                     ) {
-                        val value = if (sourceScore != null && old.source != sourceScore) {
-                            old.copy(source = sourceScore)
-                        } else old
+                        val value = if (old.source != null) old.copy(source = null) else old
                         if (value != old) metadata.putRatings(value)
                         publishRating(value)
+                        logRating(
+                            "Gespeicherte externe Wertung verwendet: " +
+                                externalRatingLog(value, kind)
+                        )
                         return@launch
                     }
                     var imdbId = (details.imdbId ?: record?.ids?.imdb)
@@ -1057,6 +1090,12 @@ class NovaApp : Application(), ImageLoaderFactory {
                             if (tmdbId == null) tmdbId = resolved.tmdb
                             if (malId == null) malId = resolved.mal
                         }
+                    }
+                    if (!fromTile) {
+                        logRating(
+                            "Keine Quellwertung, Abfrage mit IDs: IMDb=${imdbId ?: "keine"}, " +
+                                "TMDB=${tmdbId ?: "keine"}, MAL=${malId ?: "keine"}"
+                        )
                     }
                     suspend fun <T> fetch(label: String, block: suspend () -> T?): T? = try {
                         block()
@@ -1088,11 +1127,15 @@ class NovaApp : Application(), ImageLoaderFactory {
                         imdb = imdbRating ?: old?.imdb,
                         tmdb = tmdbRating ?: old?.tmdb,
                         anilist = anilist ?: old?.anilist,
-                        source = sourceScore ?: old?.source,
+                        source = sourceScore,
                         updatedAt = now
                     )
                     metadata.putRatings(updated)
                     publishRating(updated)
+                    logRating(
+                        "Keine Quellwertung, externe Werte: " +
+                            externalRatingLog(updated, kind)
+                    )
                 } catch (c: CancellationException) {
                     throw c
                 } catch (t: Throwable) {
@@ -1102,11 +1145,68 @@ class NovaApp : Application(), ImageLoaderFactory {
                 }
             }
             ratingJobs[key] = job
+            return job
         }
     }
 
     private fun publishRating(value: TitleRatings) {
         _ratings.update { it + (value.key to value) }
+    }
+
+    /** Log text for the external values that were found. */
+    private fun externalRatingLog(ratings: TitleRatings, kind: Kind): String {
+        val imdb = ratings.imdb?.takeIf { it.value > 0.0 }
+            ?.let { "${RatingsLogic.formatScore(it.value)} (${it.count ?: 0})" } ?: "keine"
+        val tmdb = ratings.tmdb?.takeIf { it.value > 0.0 }
+            ?.let { "${RatingsLogic.formatScore(it.value)} (${it.count ?: 0})" } ?: "keine"
+        val anilist = ratings.anilist?.takeIf { it > 0 }
+            ?.let { RatingsLogic.formatScore(it / 10.0) } ?: "keine"
+        val shown = RatingsLogic.detailLine(ratings, metadataEnabled = true, kind = kind)
+            .ifBlank { "keine" }
+        return "IMDb=$imdb, TMDB=$tmdb, AniList=$anilist, Anzeige=$shown"
+    }
+
+    private val tileRatingAttempted = Collections.synchronizedSet(HashSet<String>())
+    private val tileRatingGate = Semaphore(2)
+
+    /** Loads a rating for a cover tile, only while the setting is on. */
+    fun ensureTileRating(card: Card) {
+        if (!tileRatingAttempted.add(card.url)) return
+        scope.launch {
+            try {
+                tileRatingGate.withPermit {
+                    val cached = withContext(Dispatchers.IO) { cache.details(card.url) }
+                    val details = cached ?: try {
+                        val fetched = Sources.byId(card.source).details(card.url)
+                        val normalized = if (fetched.kind == card.kind) fetched
+                        else fetched.copy(kind = card.kind)
+                        withContext(Dispatchers.IO) { cache.putDetails(card.url, normalized) }
+                        normalized
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        tileRatingAttempted.remove(card.url)
+                        Diagnose.log(
+                            "Wertung",
+                            "Kachel Titel-Slug=${TitleDiagnose.slug(card.url)}: " +
+                                "Details fehlgeschlagen (${t.javaClass.simpleName})"
+                        )
+                        null
+                    }
+                    if (details != null) {
+                        // Hold the gate for the whole lookup, so only two tiles run at once.
+                        ensureRatings(card.kind, details, card.source, fromTile = true)?.join()
+                    } else {
+                        tileRatingAttempted.remove(card.url)
+                    }
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                tileRatingAttempted.remove(card.url)
+                Diagnose.log("Wertung", "Kachel: Fehler (${t.javaClass.simpleName})")
+            }
+        }
     }
 
     /** TMDB client with the saved token or the built-in token, or null when no token exists. */

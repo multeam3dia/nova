@@ -1156,9 +1156,11 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
             "Es gelten nur die Angaben der Quelle. Beim Öffnen eines zweifelhaften " +
             "Anime-Titels prüft Nova einmalig Kitsu und springt bei einer Dublette " +
             "zur passenden Seite. An: Beim Abspielen und beim Öffnen der Infoseite " +
-                "werden Kennungen, Metadaten und Wertungen extern abgefragt. Sind " +
-                "Skip-Dienste an, läuft diese Abfrage automatisch als Abhängigkeit mit. " +
-                "Ist sie aus, zeigt Nova nur eine Wertung, die die Quelle selbst liefert.",
+                "werden Kennungen und Metadaten extern abgefragt. Eine Wertung kommt " +
+                "nur von außen, wenn die Quelle keine eigene Wertung liefert. Angezeigt " +
+                "wird jede Wertung gleich als ★ x,x. Sind Skip-Dienste an, läuft diese " +
+                "Abfrage automatisch als Abhängigkeit mit. Ist sie aus, zeigt Nova nur " +
+                "eine Wertung, die die Quelle selbst liefert.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
@@ -1188,8 +1190,37 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
                         settings.metadataServicesEnabled ->
                             "Schaltet die externen Abfragen ab. Danach gelten nur die Angaben der Quelle."
                         else ->
-                            "Fragt Kennungen, Metadaten und Wertungen bei TMDB, MDBList, IMDb und AniList ab. " +
+                            "Fragt Kennungen und Metadaten bei TMDB, MDBList, IMDb und AniList ab. " +
+                                "Eine Wertung kommt nur von außen, wenn die Quelle keine eigene hat. " +
                                 "Das passiert beim Abspielen und beim Öffnen der Infoseite."
+                    }
+                )
+        )
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Wertungen in Kacheln laden",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = settings.ratingsInTilesEnabled,
+            onCheckedChange = { scope.launch { store.setRatingsInTilesEnabled(it) } },
+            modifier = Modifier
+                .focusRing(CircleShape)
+                .buttonHint(
+                    "Wertungen in Kacheln laden",
+                    if (settings.ratingsInTilesEnabled) {
+                        "Schaltet das Laden der Wertungen in Kacheln aus. Wertungen erscheinen " +
+                            "dann erst beim Öffnen eines Titels."
+                    } else {
+                        "Schaltet das Laden der Wertungen in Kacheln ein. Nova lädt Wertungen " +
+                            "dann schon beim Anzeigen der Kacheln. Standardmäßig aus."
                     }
                 )
         )

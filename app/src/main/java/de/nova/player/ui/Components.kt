@@ -58,6 +58,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -68,9 +69,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import de.nova.player.NovaApp
 import de.nova.player.core.Card
 import de.nova.player.data.QuickInfoArea
 import de.nova.player.metadata.RatingsLogic
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 
 /** Result of one network call, shown by every screen. */
@@ -234,6 +237,21 @@ fun PosterGrid(
     // A title twice in one list would break the keys of the items.
     val items = remember(cards) { cards.distinctBy { it.url } }
     val gridState = rememberLazyGridState()
+    // Optional: load ratings already while the tile covers are visible.
+    val settings = LocalAppSettings.current
+    val app = LocalContext.current.applicationContext as NovaApp
+    val ratingsInTiles = settings.ratingsInTilesEnabled
+    LaunchedEffect(ratingsInTiles, gridState, items) {
+        if (!ratingsInTiles) return@LaunchedEffect
+        snapshotFlow { gridState.layoutInfo.visibleItemsInfo.map { it.index } }
+            .distinctUntilChanged()
+            .collect { indices ->
+                for (index in indices) {
+                    val card = items.getOrNull(index) ?: continue
+                    app.ensureTileRating(card)
+                }
+            }
+    }
     val itemFocusCallback = rememberUpdatedState(onItemFocus)
     // A touch user scrolls down to the covers instead of moving the focus.
     LaunchedEffect(gridState, onItemFocus != null) {

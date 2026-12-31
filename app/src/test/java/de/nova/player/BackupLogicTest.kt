@@ -269,15 +269,22 @@ class BackupLogicTest {
     fun externalDiscoverSwitchesDefaultsAndTravelWithBackup() {
         assertTrue(Settings().externalRecommendationsEnabled)
         assertFalse(Settings().externalTrailersEnabled)
+        assertFalse(Settings().ratingsInTilesEnabled)
         val backupSettings = BackupLogic.settingsOf(
-            Settings(externalRecommendationsEnabled = true, externalTrailersEnabled = true),
+            Settings(
+                externalRecommendationsEnabled = true,
+                externalTrailersEnabled = true,
+                ratingsInTilesEnabled = true
+            ),
             isTv = false
         )
         assertEquals(true, backupSettings.externalRecommendationsEnabled)
         assertEquals(true, backupSettings.externalTrailersEnabled)
+        assertEquals(true, backupSettings.ratingsInTilesEnabled)
         val text = BackupLogic.encode(emptyList(), emptyList(), 1L, backupSettings)
         assertEquals(backupSettings, BackupLogic.parse(text)!!.settings)
         assertNull(BackupSettings().externalRecommendationsEnabled)
         assertNull(BackupSettings().externalTrailersEnabled)
+        assertNull(BackupSettings().ratingsInTilesEnabled)
     }
 }

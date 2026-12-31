@@ -35,33 +35,27 @@ class RatingsLogicTest {
     }
 
     @Test
-    fun metadataOnShowsImdbOrTmdbForFilmsAndAnilistForAnime() {
-        val film = TitleRatings(
+    fun metadataOnUsesExternalOnlyWithoutSourceRating() {
+        val filmWithSource = TitleRatings(
             key = "k",
             imdb = RatingValue(8.7, 2123456),
             tmdb = RatingValue(8.2, 20000),
             source = 7.5
         )
-        assertEquals("★ 8,7", RatingsLogic.coverBadge(film, metadataEnabled = true, kind = Kind.MOVIE))
         assertEquals(
-            "IMDb 8,7 (2.123.456)",
-            RatingsLogic.detailLine(film, metadataEnabled = true, kind = Kind.MOVIE)
+            "★ 7,5",
+            RatingsLogic.coverBadge(filmWithSource, metadataEnabled = true, kind = Kind.MOVIE)
         )
+        assertEquals(
+            "★ 7,5",
+            RatingsLogic.detailLine(filmWithSource, metadataEnabled = true, kind = Kind.MOVIE)
+        )
+        val imdbOnly = TitleRatings(key = "i", imdb = RatingValue(8.7, 2123456))
+        assertEquals("★ 8,7", RatingsLogic.coverBadge(imdbOnly, metadataEnabled = true, kind = Kind.MOVIE))
+        assertEquals("★ 8,7", RatingsLogic.detailLine(imdbOnly, metadataEnabled = true, kind = Kind.MOVIE))
         val tmdbOnly = TitleRatings(key = "t", tmdb = RatingValue(8.2, 20000))
         assertEquals("★ 8,2", RatingsLogic.coverBadge(tmdbOnly, metadataEnabled = true, kind = Kind.MOVIE))
-        assertEquals(
-            "TMDB 8,2 (20.000)",
-            RatingsLogic.detailLine(tmdbOnly, metadataEnabled = true, kind = Kind.MOVIE)
-        )
-        val sourceOverTmdb = TitleRatings(key = "s", tmdb = RatingValue(8.2, 20000), source = 7.5)
-        assertEquals(
-            "★ 7,5",
-            RatingsLogic.coverBadge(sourceOverTmdb, metadataEnabled = true, kind = Kind.MOVIE)
-        )
-        assertEquals(
-            "★ 7,5",
-            RatingsLogic.detailLine(sourceOverTmdb, metadataEnabled = true, kind = Kind.MOVIE)
-        )
+        assertEquals("★ 8,2", RatingsLogic.detailLine(tmdbOnly, metadataEnabled = true, kind = Kind.MOVIE))
         val anime = TitleRatings(
             key = "a",
             imdb = RatingValue(8.7, 100),
@@ -69,18 +63,18 @@ class RatingsLogicTest {
             anilist = 84,
             source = 7.5
         )
-        assertEquals("★ 84 %", RatingsLogic.coverBadge(anime, metadataEnabled = true, kind = Kind.ANIME))
-        assertEquals(
-            "AniList 84 %",
-            RatingsLogic.detailLine(anime, metadataEnabled = true, kind = Kind.ANIME)
-        )
+        assertEquals("★ 7,5", RatingsLogic.coverBadge(anime, metadataEnabled = true, kind = Kind.ANIME))
+        assertEquals("★ 7,5", RatingsLogic.detailLine(anime, metadataEnabled = true, kind = Kind.ANIME))
+        val animeNoSource = anime.copy(source = null)
+        assertEquals("★ 8,4", RatingsLogic.coverBadge(animeNoSource, metadataEnabled = true, kind = Kind.ANIME))
+        assertEquals("★ 8,4", RatingsLogic.detailLine(animeNoSource, metadataEnabled = true, kind = Kind.ANIME))
         val animeNoAnilist = TitleRatings(
             key = "a2",
             imdb = RatingValue(8.7, 100),
             tmdb = RatingValue(8.2, 500)
         )
         assertEquals(
-            "IMDb 8,7 (100)",
+            "★ 8,7",
             RatingsLogic.detailLine(animeNoAnilist, metadataEnabled = true, kind = Kind.ANIME)
         )
     }

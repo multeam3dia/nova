@@ -1022,6 +1022,14 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.158 (31.12.2026)
+
+- Wertungen: Externe Wertungen ergänzen nur noch, wenn die Quelle selbst keine Wertung liefert. Ist eine Quellwertung da, fragt Nova keine externe Wertung ab. Jede angezeigte Wertung erscheint einheitlich als „★ x,x“, ohne Namen der Herkunft. AniList-Werte werden dafür auf die 10er-Skala umgerechnet.
+- Protokoll: Die Diagnose hält jetzt bei jeder Wertungsauswahl fest, ob die Quellwertung gilt, gespeicherte Werte genutzt werden oder welche externen Werte gefunden wurden.
+- Einstellungen: Neuer Schalter „Wertungen in Kacheln laden“ (standardmäßig aus). Eingeschaltet lädt Nova Wertungen schon beim Anzeigen der Kacheln und zeigt sie auf dem Cover.
+- Tests: Unit-Tests prüfen die neue Wertungsauswahl und die einheitliche Anzeige.
+- Hinweis: Die Darstellung auf echten Geräten steht aus; die Änderung ist über Unit-Tests, Lint und den Bau geprüft.
+
 ## Stand 0.9.157 (31.12.2026)
 
 - Wertungen: Hat ein Titel bei TMDB keine IMDb-Kennung, sucht Nova zusätzlich bei IMDb nach Titel und Jahr. Die IMDb-Wertung wird dadurch auch für Titel wie „Die Prinzessin aus Glas“ gefunden und angezeigt.
