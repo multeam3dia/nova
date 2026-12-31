@@ -1066,11 +1066,11 @@ private fun DiscoverSettings(store: SettingsStore, settings: Settings) {
 
     SectionTitle("Empfehlungen und Trailer")
     Text(
-        text = "Standard: Ähnliche Titel kommen aus den Genres der Quelle, Trailer von der " +
-            "Titelseite. Eingeschaltet fragt Nova für Filme TMDB, für Serien IMDb (Rückfall " +
-            "TMDB) und für Anime AniList. Ähnliche Titel erscheinen nur, wenn sie im Bestand " +
-            "sind. Trailer werden erst beim Klick auf den Knopf geladen; dafür können " +
-            "Kennungen nötig sein.",
+        text = "Ähnliche Titel kommen standardmäßig von externer Quelle: für Filme TMDB, " +
+            "für Serien IMDb (Rückfall TMDB) und für Anime AniList. Sie erscheinen nur, wenn " +
+            "sie im Bestand sind. Ausgeschaltet nutzt Nova die Genre-Vorschläge der Quelle. " +
+            "Trailer kommen standardmäßig von der Titelseite; eingeschaltet sucht Nova " +
+            "externe Trailer erst beim Klick auf den Knopf.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)

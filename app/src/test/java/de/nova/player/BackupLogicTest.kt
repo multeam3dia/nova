@@ -266,8 +266,8 @@ class BackupLogicTest {
     }
 
     @Test
-    fun externalDiscoverSwitchesDefaultOffAndTravelWithBackup() {
-        assertFalse(Settings().externalRecommendationsEnabled)
+    fun externalDiscoverSwitchesDefaultsAndTravelWithBackup() {
+        assertTrue(Settings().externalRecommendationsEnabled)
         assertFalse(Settings().externalTrailersEnabled)
         val backupSettings = BackupLogic.settingsOf(
             Settings(externalRecommendationsEnabled = true, externalTrailersEnabled = true),

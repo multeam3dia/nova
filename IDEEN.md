@@ -1022,6 +1022,11 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.155 (31.12.2026)
+
+- Empfehlungen: „Externe Empfehlungen“ ist jetzt standardmäßig eingeschaltet. Ähnliche Titel kommen damit für Filme von TMDB, für Serien von IMDb (Rückfall TMDB) und für Anime von AniList. Wer den Schalter ausschaltet, bekommt wieder die Genre-Vorschläge der Quelle. Eine bereits gespeicherte Wahl bleibt erhalten.
+- Tests: Der Unit-Test prüft den neuen Standardwert und die Sicherung.
+
 ## Stand 0.9.154 (31.12.2026)
 
 - Wertungen: Die Detailseite und der Infodialog zeigen jetzt Bewertungen. Filme und Serien zeigen IMDb (mit Stimmenzahl) und TMDB, Anime AniList (als Prozentwert) und TMDB. Beim Öffnen des Infodialogs und der Detailseite werden die Wertungen sofort mit abgerufen und gespeichert.

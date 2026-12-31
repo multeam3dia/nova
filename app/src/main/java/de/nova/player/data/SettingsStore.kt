@@ -110,8 +110,8 @@ data class Settings(
     val trackingMdbListRefreshToken: String = "",
     val trackingMdbListExpiresAt: Long = 0,
     val trackingMdbListKey: String = "",
-    /** Optional external suggestions for the open title. Off = genre-based row. */
-    val externalRecommendationsEnabled: Boolean = false,
+    /** External suggestions for the open title. Off = genre-based row. */
+    val externalRecommendationsEnabled: Boolean = true,
     /** Optional external trailer lookup on the trailer button. Off = source trailer only. */
     val externalTrailersEnabled: Boolean = false
 ) {
@@ -326,7 +326,7 @@ class SettingsStore(private val context: Context) {
             } ?: skipTypeNames,
             animeSkipClientId = prefs[keyAnimeSkip].orEmpty(),
             externalMetadataEnabled = prefs[keyExternalMetadata] ?: false,
-            externalRecommendationsEnabled = prefs[keyExternalRecommendations] ?: false,
+            externalRecommendationsEnabled = prefs[keyExternalRecommendations] ?: true,
             externalTrailersEnabled = prefs[keyExternalTrailers] ?: false,
             dnsProvider = DnsProviders.parse(prefs[keyDnsProvider]),
             trackingEnabled = prefs[keyTrackingEnabled(currentProfile)] ?: false,
