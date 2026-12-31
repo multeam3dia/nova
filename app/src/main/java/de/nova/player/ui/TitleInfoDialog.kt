@@ -49,7 +49,6 @@ import de.nova.player.core.Card
 import de.nova.player.core.Details
 import de.nova.player.data.TitleInfoLogic
 import de.nova.player.metadata.RatingsLogic
-import de.nova.player.metadata.TitleRatings
 import kotlinx.coroutines.launch
 
 /**
@@ -69,9 +68,10 @@ fun TitleInfoDialog(
     val scrollStep = with(LocalDensity.current) { 120.dp.toPx() }
     val title = TitleInfoLogic.title(card, details)
     val settings = LocalAppSettings.current
-    val ratingsEntry = LocalRatings.current[card.url] ?: details?.let {
-        TitleRatings(key = it.url, source = RatingsLogic.parseSource(it.rating))
-    }
+    val storedRating = rememberTitleRating(card.url)
+    val ratingsEntry = if (details != null) {
+        RatingsLogic.withSource(storedRating, card.url, details.rating)
+    } else storedRating
     val ratingLine = RatingsLogic.detailLine(
         ratingsEntry,
         settings.metadataServicesEnabled,

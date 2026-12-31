@@ -37,6 +37,7 @@ import de.nova.player.metadata.AnimeEpisodeMapStore
 import de.nova.player.metadata.AnimeEpisodeMapper
 import de.nova.player.metadata.ImdbGraphqlClient
 import de.nova.player.metadata.RatingsLogic
+import de.nova.player.metadata.RatingValue
 import de.nova.player.metadata.TitleRatings
 import de.nova.player.metadata.EmbeddedSecrets
 import de.nova.player.metadata.ImdbSuggestionClient
@@ -1013,10 +1014,6 @@ class NovaApp : Application(), ImageLoaderFactory {
                     val prefs = settings.flow.first()
                     val now = System.currentTimeMillis()
                     val old = metadata.getRatings(key)
-                    val record = metadata.get(key)
-                    val imdbTitleChecked = record?.evidence?.any {
-                        it == "imdb_title_missing" || it == "imdb_title_lookup"
-                    } == true
                     fun logRating(text: String) = Diagnose.log(
                         "Wertung",
                         "Titel-Slug=${TitleDiagnose.slug(key)}, Art=$kind, $text"
@@ -1051,9 +1048,16 @@ class NovaApp : Application(), ImageLoaderFactory {
                         )
                         return@launch
                     }
+                    val record = metadata.get(key)
+                    val imdbTitleChecked = record?.evidence?.any {
+                        it == "imdb_title_missing" || it == "imdb_title_lookup"
+                    } == true
+                    val knownImdbId = (details.imdbId ?: record?.ids?.imdb)
+                        ?.takeIf { MetadataMatcher.isValidImdb(it) }
                     if (old != null && RatingsLogic.hasExternal(old) &&
                         now - old.updatedAt in 0 until RatingsLogic.TTL_MS &&
-                        (kind == Kind.ANIME || old.imdb != null || imdbTitleChecked)
+                        (kind == Kind.ANIME || old.imdb != null || imdbTitleChecked ||
+                            knownImdbId != null)
                     ) {
                         val value = if (old.source != null) old.copy(source = null) else old
                         if (value != old) metadata.putRatings(value)
@@ -1064,8 +1068,7 @@ class NovaApp : Application(), ImageLoaderFactory {
                         )
                         return@launch
                     }
-                    var imdbId = (details.imdbId ?: record?.ids?.imdb)
-                        ?.takeIf { MetadataMatcher.isValidImdb(it) }
+                    var imdbId = knownImdbId
                     var tmdbId = details.tmdbId ?: record?.ids?.tmdb
                     var malId = record?.ids?.mal
                     val needsResolve = record == null ||
@@ -1108,20 +1111,39 @@ class NovaApp : Application(), ImageLoaderFactory {
                         )
                         null
                     }
+                    // Ask only the next provider in display order, until one has a value.
                     val imdbKey = imdbId
-                    val imdbRating = imdbKey?.let { id ->
-                        fetch("IMDb") { ImdbGraphqlClient().rating(id) }
-                    }
                     val malKey = malId
-                    val anilist = if (kind == Kind.ANIME && malKey != null) {
-                        fetch("AniList") { AniListClient().rating(malKey) }
-                    } else null
                     val tmdbKey = tmdbId
-                    val tmdbKind = if (kind == Kind.MOVIE || details.single) Kind.MOVIE
-                    else Kind.SERIES
-                    val tmdbRating = if (tmdbKey != null) {
-                        fetch("TMDB") { tmdbClient()?.rating(tmdbKey, tmdbKind) }
-                    } else null
+                    val tmdbToken = prefs.tmdbToken.ifBlank { EmbeddedSecrets.tmdbToken }.trim()
+                    val providers = RatingsLogic.providerOrder(
+                        kind = kind,
+                        hasImdbId = imdbKey != null,
+                        hasMalId = malKey != null,
+                        hasTmdbId = tmdbKey != null && tmdbToken.isNotEmpty()
+                    )
+                    val asked = HashSet<String>()
+                    var imdbRating: RatingValue? = null
+                    var anilist: Int? = null
+                    var tmdbRating: RatingValue? = null
+                    for (provider in providers) {
+                        asked.add(provider.label)
+                        when (provider) {
+                            RatingsLogic.Provider.ANILIST -> malKey?.let { id ->
+                                anilist = fetch(provider.label) { AniListClient().rating(id) }
+                            }
+                            RatingsLogic.Provider.IMDB -> imdbKey?.let { id ->
+                                imdbRating = fetch(provider.label) { ImdbGraphqlClient().rating(id) }
+                            }
+                            RatingsLogic.Provider.TMDB -> tmdbKey?.let { id ->
+                                val tmdbKind = if (kind == Kind.MOVIE || details.single) Kind.MOVIE
+                                else Kind.SERIES
+                                val tmdb = TmdbClient(tmdbToken)
+                                tmdbRating = fetch(provider.label) { tmdb.rating(id, tmdbKind) }
+                            }
+                        }
+                        if (anilist != null || imdbRating != null || tmdbRating != null) break
+                    }
                     val updated = TitleRatings(
                         key = key,
                         imdb = imdbRating ?: old?.imdb,
@@ -1130,11 +1152,11 @@ class NovaApp : Application(), ImageLoaderFactory {
                         source = sourceScore,
                         updatedAt = now
                     )
-                    metadata.putRatings(updated)
+                    if (updated != old) metadata.putRatings(updated)
                     publishRating(updated)
                     logRating(
                         "Keine Quellwertung, externe Werte: " +
-                            externalRatingLog(updated, kind)
+                            externalRatingLog(updated, kind, asked)
                     )
                 } catch (c: CancellationException) {
                     throw c
@@ -1150,20 +1172,31 @@ class NovaApp : Application(), ImageLoaderFactory {
     }
 
     private fun publishRating(value: TitleRatings) {
-        _ratings.update { it + (value.key to value) }
+        _ratings.update { current ->
+            if (current[value.key] == value) current else current + (value.key to value)
+        }
     }
 
     /** Log text for the external values that were found. */
-    private fun externalRatingLog(ratings: TitleRatings, kind: Kind): String {
-        val imdb = ratings.imdb?.takeIf { it.value > 0.0 }
-            ?.let { "${RatingsLogic.formatScore(it.value)} (${it.count ?: 0})" } ?: "keine"
-        val tmdb = ratings.tmdb?.takeIf { it.value > 0.0 }
-            ?.let { "${RatingsLogic.formatScore(it.value)} (${it.count ?: 0})" } ?: "keine"
-        val anilist = ratings.anilist?.takeIf { it > 0 }
-            ?.let { RatingsLogic.formatScore(it / 10.0) } ?: "keine"
+    private fun externalRatingLog(
+        ratings: TitleRatings,
+        kind: Kind,
+        asked: Set<String>? = null
+    ): String {
+        fun entry(label: String, text: String): String =
+            if (asked != null && label !in asked) "$label=nicht gefragt" else "$label=$text"
+        val imdbValue = ratings.imdb?.takeIf { RatingsLogic.validScore(it.value) }
+        val imdb = imdbValue?.let { "${RatingsLogic.formatScore(it.value)} (${it.count ?: 0})" }
+            ?: "keine"
+        val tmdbValue = ratings.tmdb?.takeIf { RatingsLogic.validScore(it.value) }
+        val tmdb = tmdbValue?.let { "${RatingsLogic.formatScore(it.value)} (${it.count ?: 0})" }
+            ?: "keine"
+        val anilistValue = ratings.anilist?.takeIf { RatingsLogic.validAniList(it) }
+        val anilist = anilistValue?.let { RatingsLogic.formatScore(it / 10.0) } ?: "keine"
         val shown = RatingsLogic.detailLine(ratings, metadataEnabled = true, kind = kind)
             .ifBlank { "keine" }
-        return "IMDb=$imdb, TMDB=$tmdb, AniList=$anilist, Anzeige=$shown"
+        return "${entry("IMDb", imdb)}, ${entry("TMDB", tmdb)}, " +
+            "${entry("AniList", anilist)}, Anzeige=$shown"
     }
 
     private val tileRatingAttempted = Collections.synchronizedSet(HashSet<String>())
@@ -1175,6 +1208,10 @@ class NovaApp : Application(), ImageLoaderFactory {
         scope.launch {
             try {
                 tileRatingGate.withPermit {
+                    if (!settings.flow.first().ratingsInTilesEnabled) {
+                        tileRatingAttempted.remove(card.url)
+                        return@withPermit
+                    }
                     val cached = withContext(Dispatchers.IO) { cache.details(card.url) }
                     val details = cached ?: try {
                         val fetched = Sources.byId(card.source).details(card.url)

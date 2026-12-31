@@ -114,8 +114,9 @@ fun PosterCard(
 ) {
     val isTv = LocalIsTv.current
     val settings = LocalAppSettings.current
+    val ratingEntry = rememberTitleRating(card.url)
     val ratingBadge = RatingsLogic.coverBadge(
-        LocalRatings.current[card.url],
+        ratingEntry,
         settings.metadataServicesEnabled,
         card.kind
     )

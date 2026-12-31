@@ -1022,6 +1022,15 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.159 (31.12.2026)
+
+- Wertungen: Externe Anbieter werden nur noch der Reihe nach gefragt, bis einer eine Wertung liefert. Das spart Abfragen und Wartezeit. Eine gespeicherte IMDb-Kennung ohne IMDb-Wertung führt nicht mehr bei jedem Öffnen zu neuen Abfragen.
+- Performance: Eine neue Wertung berechnet nur noch die betroffene Kachel oder die geöffnete Detailseite neu, nicht die ganze Ansicht. Die Wertungsanzeige erzeugt den Text ohne Sprachformatierung.
+- Protokoll: Die Diagnose kennzeichnet übersprungene Anbieter als „nicht gefragt“ und zeigt nur gültige Werte an.
+- Kacheln: Wird „Wertungen in Kacheln laden“ ausgeschaltet, starten wartende Kachel-Abfragen nicht mehr.
+- Tests: Unit-Tests prüfen die Anbieter-Reihenfolge, das Zusammenführen der Quellwertung, ungültige gespeicherte Werte und die Formatierung.
+- Hinweis: Die Darstellung auf echten Geräten steht aus; die Änderung ist über Unit-Tests, Lint und den Bau geprüft.
+
 ## Stand 0.9.158 (31.12.2026)
 
 - Wertungen: Externe Wertungen ergänzen nur noch, wenn die Quelle selbst keine Wertung liefert. Ist eine Quellwertung da, fragt Nova keine externe Wertung ab. Jede angezeigte Wertung erscheint einheitlich als „★ x,x“, ohne Namen der Herkunft. AniList-Werte werden dafür auf die 10er-Skala umgerechnet.

@@ -15,7 +15,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,15 +55,27 @@ val LocalIsTv = staticCompositionLocalOf { false }
 /** The current settings, already collected once at the app root. */
 val LocalAppSettings = staticCompositionLocalOf { Settings() }
 
-/** Stored ratings per title URL, for cover badges. */
-val LocalRatings = staticCompositionLocalOf<Map<String, TitleRatings>> { emptyMap() }
+/** Stored ratings per title URL, for cover badges. Read one title with [rememberTitleRating]. */
+val LocalRatings = compositionLocalOf<State<Map<String, TitleRatings>>> {
+    mutableStateOf(emptyMap())
+}
+
+/**
+ * The stored rating of one title. A change of another title's rating does not
+ * recompose the caller.
+ */
+@Composable
+fun rememberTitleRating(url: String): TitleRatings? {
+    val ratings = LocalRatings.current
+    return remember(url, ratings) { derivedStateOf { ratings.value[url] } }.value
+}
 
 @Composable
 fun ProvideTvFlag(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as NovaApp
     val settings by app.settings.flow.collectAsState(initial = Settings())
-    val ratings by app.ratings.collectAsState(initial = emptyMap())
+    val ratings = app.ratings.collectAsState(initial = emptyMap())
     val detected = remember(context) { context.isTelevision() }
     val tv = LayoutMode.usesTv(settings.layout, detected)
     // Button descriptions use the same trigger time as the quick info.

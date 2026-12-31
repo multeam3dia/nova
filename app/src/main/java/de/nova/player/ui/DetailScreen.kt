@@ -49,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,7 +105,6 @@ import de.nova.player.data.WatchLogic
 import de.nova.player.metadata.ExternalIds
 import de.nova.player.metadata.MetadataStore
 import de.nova.player.metadata.RatingsLogic
-import de.nova.player.metadata.TitleRatings
 import de.nova.player.source.SeriesAnimeFilter
 import de.nova.player.source.Sources
 import de.nova.player.source.Trailers
@@ -230,7 +230,7 @@ fun DetailScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val app = context.applicationContext as NovaApp
-    val ratingsMap by app.ratings.collectAsState()
+    val ratingsState = app.ratings.collectAsState()
     fun openExternalTrailer(link: String): Boolean {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link))
         if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -574,10 +574,11 @@ fun DetailScreen(
             is Load.Fail -> if (offline) ErrorBox(s.message) else ErrorBox(s.message) { attempt++ }
             is Load.Ok -> {
                 val d = s.value
-                val ratingEntry = ratingsMap[d.url] ?: TitleRatings(
-                    key = d.url,
-                    source = RatingsLogic.parseSource(d.rating)
-                )
+                val ratingEntry by remember(d.url, d.rating, ratingsState) {
+                    derivedStateOf {
+                        RatingsLogic.withSource(ratingsState.value[d.url], d.url, d.rating)
+                    }
+                }
                 val ratingLine = RatingsLogic.detailLine(
                     ratingEntry,
                     settings.metadataServicesEnabled,

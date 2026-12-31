@@ -1,7 +1,7 @@
 package de.nova.player.metadata
 
 import de.nova.player.core.Kind
-import java.util.Locale
+import kotlin.math.roundToInt
 
 /** Formats ratings and picks the values that the title page and cover show. */
 object RatingsLogic {
@@ -14,16 +14,63 @@ object RatingsLogic {
     fun parseSource(raw: String?): Double? {
         val text = raw?.trim().orEmpty()
         if (text.isEmpty()) return null
-        val match = SOURCE.find(text) ?: return null
+        val match = SOURCE.matchEntire(text) ?: return null
         val value = (match.groupValues[1] + "." + match.groupValues[2].ifBlank { "0" })
             .toDoubleOrNull() ?: return null
         return value.takeIf { it in 0.1..10.0 }
     }
 
-    fun hasExternal(ratings: TitleRatings?): Boolean =
-        ratings != null && (ratings.imdb != null || ratings.tmdb != null || ratings.anilist != null)
+    fun hasExternal(ratings: TitleRatings?): Boolean {
+        val r = ratings ?: return false
+        return validScore(r.imdb?.value) || validScore(r.tmdb?.value) || validAniList(r.anilist)
+    }
 
-    fun formatScore(value: Double): String = String.format(Locale.GERMANY, "%.1f", value)
+    /** One value from 0 to 10 with a comma, like "8,3". No formatter allocation. */
+    fun formatScore(value: Double): String {
+        if (!value.isFinite()) return "0,0"
+        val tenths = (value * 10.0).roundToInt().coerceIn(0, 100)
+        return "${tenths / 10},${tenths % 10}"
+    }
+
+    /** Stored ratings with a numeric source rating from the loaded details filled in. */
+    fun withSource(ratings: TitleRatings?, key: String, rawSource: String?): TitleRatings? {
+        val source = parseSource(rawSource)
+        if (ratings == null) {
+            return if (source == null) null else TitleRatings(key = key, source = source)
+        }
+        return if (source != null && ratings.source != source) ratings.copy(source = source)
+        else ratings
+    }
+
+    /** True for a usable rating from 0.1 to 10. */
+    fun validScore(value: Double?): Boolean = value != null && value in 0.1..10.0
+
+    /** True for a usable anime score from 1 to 100. */
+    fun validAniList(value: Int?): Boolean = value != null && value in 1..100
+
+    /** External providers in the order they are asked. */
+    enum class Provider(val label: String) {
+        ANILIST("AniList"),
+        IMDB("IMDb"),
+        TMDB("TMDB")
+    }
+
+    /**
+     * External providers in display order. The caller asks the next provider
+     * only while the previous one has no value.
+     */
+    fun providerOrder(
+        kind: Kind,
+        hasImdbId: Boolean,
+        hasMalId: Boolean,
+        hasTmdbId: Boolean
+    ): List<Provider> {
+        val out = ArrayList<Provider>(3)
+        if (kind == Kind.ANIME && hasMalId) out.add(Provider.ANILIST)
+        if (hasImdbId) out.add(Provider.IMDB)
+        if (hasTmdbId) out.add(Provider.TMDB)
+        return out
+    }
 
     /**
      * One value from 0 to 10 for cover and detail line. The rating of our own
@@ -31,14 +78,16 @@ object RatingsLogic {
      */
     private fun displayValue(ratings: TitleRatings?, metadataEnabled: Boolean, kind: Kind): Double? {
         val r = ratings ?: return null
-        r.source?.let { return it }
+        val source = r.source
+        if (validScore(source)) return source
         if (!metadataEnabled) return null
-        return when {
-            kind == Kind.ANIME && r.anilist != null && r.anilist > 0 -> r.anilist / 10.0
-            r.imdb != null && r.imdb.value > 0.0 -> r.imdb.value
-            r.tmdb != null && r.tmdb.value > 0.0 -> r.tmdb.value
-            else -> null
-        }
+        val anilist = r.anilist
+        if (kind == Kind.ANIME && anilist != null && validAniList(anilist)) return anilist / 10.0
+        val imdb = r.imdb?.value
+        if (validScore(imdb)) return imdb
+        val tmdb = r.tmdb?.value
+        if (validScore(tmdb)) return tmdb
+        return null
     }
 
     /** One short value for the cover, for example "★ 8,3". */

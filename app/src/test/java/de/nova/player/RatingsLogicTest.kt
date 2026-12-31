@@ -80,6 +80,60 @@ class RatingsLogicTest {
     }
 
     @Test
+    fun formatScoreUsesOneDecimalWithComma() {
+        assertEquals("7,5", RatingsLogic.formatScore(7.5))
+        assertEquals("8,4", RatingsLogic.formatScore(8.4))
+        assertEquals("0,1", RatingsLogic.formatScore(0.1))
+        assertEquals("10,0", RatingsLogic.formatScore(10.0))
+        assertEquals("0,0", RatingsLogic.formatScore(Double.NaN))
+    }
+
+    @Test
+    fun withSourceFillsNumericRatingAndIgnoresText() {
+        val stored = TitleRatings(key = "k", imdb = RatingValue(8.7))
+        assertEquals(7.5, RatingsLogic.withSource(stored, "k", "7,5")?.source ?: 0.0, 0.0001)
+        assertEquals(8.7, RatingsLogic.withSource(stored, "k", "FSK 12")?.imdb?.value ?: 0.0, 0.0001)
+        assertNull(RatingsLogic.withSource(stored, "k", "FSK 12")?.source)
+        val oldSource = stored.copy(source = 6.0)
+        assertEquals(7.5, RatingsLogic.withSource(oldSource, "k", "7,5")?.source ?: 0.0, 0.0001)
+        assertEquals(7.5, RatingsLogic.withSource(null, "k", "7.5")?.source ?: 0.0, 0.0001)
+        assertNull(RatingsLogic.withSource(null, "k", null))
+    }
+
+    @Test
+    fun providerOrderFollowsDisplayPriority() {
+        assertEquals(
+            listOf(
+                RatingsLogic.Provider.ANILIST,
+                RatingsLogic.Provider.IMDB,
+                RatingsLogic.Provider.TMDB
+            ),
+            RatingsLogic.providerOrder(Kind.ANIME, hasImdbId = true, hasMalId = true, hasTmdbId = true)
+        )
+        assertEquals(
+            listOf(RatingsLogic.Provider.IMDB, RatingsLogic.Provider.TMDB),
+            RatingsLogic.providerOrder(Kind.MOVIE, hasImdbId = true, hasMalId = true, hasTmdbId = true)
+        )
+        assertEquals(
+            listOf(RatingsLogic.Provider.IMDB),
+            RatingsLogic.providerOrder(Kind.ANIME, hasImdbId = true, hasMalId = false, hasTmdbId = false)
+        )
+        assertEquals(
+            emptyList<RatingsLogic.Provider>(),
+            RatingsLogic.providerOrder(Kind.SERIES, hasImdbId = false, hasMalId = true, hasTmdbId = false)
+        )
+    }
+
+    @Test
+    fun invalidStoredValuesAreIgnored() {
+        val badSource = TitleRatings(key = "k", imdb = RatingValue(8.7), source = 0.0)
+        assertEquals("★ 8,7", RatingsLogic.coverBadge(badSource, metadataEnabled = true, kind = Kind.MOVIE))
+        val badAniList = TitleRatings(key = "a", imdb = RatingValue(8.7), anilist = 140)
+        assertEquals("★ 8,7", RatingsLogic.coverBadge(badAniList, metadataEnabled = true, kind = Kind.ANIME))
+        assertEquals(false, RatingsLogic.hasExternal(TitleRatings(key = "z", imdb = RatingValue(0.0))))
+    }
+
+    @Test
     fun missingExternalValueFallsBackToSource() {
         val ratings = TitleRatings(key = "k", source = 7.5)
         assertEquals("★ 7,5", RatingsLogic.coverBadge(ratings, metadataEnabled = true, kind = Kind.SERIES))
