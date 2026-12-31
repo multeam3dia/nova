@@ -1022,6 +1022,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.153 (31.12.2026)
+
+- Handy: Die untere Leiste mit „Start“, „Meine Liste“ und „Einstellungen“ ist jetzt flacher. Ihre Höhe richtet sich nach der Bildschirmhöhe und liegt zwischen 48 und 60 dp; die System-Leiste bleibt frei.
+- Tests: Ein Unit-Test prüft die Höhe der Leiste für kleine, mittlere und große Bildschirme.
+- Hinweis: Die Darstellung auf echten Handys steht aus; die Änderung ist über Unit-Tests, Lint und den Bau geprüft.
+
 ## Stand 0.9.152 (30.12.2026)
 
 - Trailer: TV und Handy speichern die Wahl „In Nova“ oder „YouTube/Browser“ jetzt getrennt. Eine Übertragung vom Handy auf den TV ändert die TV-Wahl nicht mehr.

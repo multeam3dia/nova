@@ -1,20 +1,32 @@
 package de.nova.player.ui
 
 import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -29,9 +41,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -46,6 +64,7 @@ import de.nova.player.core.Details
 import de.nova.player.core.DnsIssue
 import de.nova.player.core.Episode
 import de.nova.player.core.PersonHit
+import de.nova.player.data.BottomBarLayout
 import de.nova.player.data.ButtonHelpArea
 import de.nova.player.data.CheckInterval
 import de.nova.player.data.CheckMode
@@ -248,11 +267,7 @@ fun NovaRoot() {
         Scaffold(
             bottomBar = {
                 if (onMain) {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        destinations.forEach { item ->
-                            BottomItem(nav, item, route == item.route, listLabel)
-                        }
-                    }
+                    PhoneBottomBar(nav, route, listLabel)
                 }
             }
         ) { padding ->
@@ -509,19 +524,82 @@ private fun NavHostController.goTo(route: String) {
 }
 
 @Composable
+private fun PhoneBottomBar(
+    nav: NavHostController,
+    route: String?,
+    listLabel: String
+) {
+    // The bar stays compact on a phone. Its height follows the screen height.
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val barHeight = BottomBarLayout.heightDp(screenHeightDp).dp
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 3.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                // Keep the background under the system navigation bar.
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .height(barHeight)
+                .selectableGroup(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            destinations.forEach { item ->
+                BottomItem(nav, item, route == item.route, listLabel)
+            }
+        }
+    }
+}
+
+@Composable
 private fun RowScope.BottomItem(
     nav: NavHostController,
     item: Destination,
     selected: Boolean,
     listLabel: String
 ) {
-    NavigationBarItem(
-        selected = selected,
-        onClick = { nav.goTo(item.route) },
-        icon = { Icon(item.icon, contentDescription = item.label) },
-        label = { Text(item.label) },
-        modifier = Modifier.buttonHint(item.label, destinationHint(item, listLabel))
-    )
+    val colors = MaterialTheme.colorScheme
+    val tint = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant
+    val indicator = if (selected) colors.secondaryContainer else Color.Transparent
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .selectable(
+                selected = selected,
+                onClick = { nav.goTo(item.route) },
+                role = Role.Tab
+            )
+            .buttonHint(item.label, destinationHint(item, listLabel)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .width(52.dp)
+                .height(26.dp)
+                .clip(RoundedCornerShape(50))
+                .background(indicator),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = item.icon,
+                contentDescription = item.label,
+                tint = tint,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = item.label,
+            color = tint,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 private fun destinationHint(item: Destination, listLabel: String): String = when (item.route) {
