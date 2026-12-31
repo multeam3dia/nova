@@ -37,7 +37,7 @@ class TrackingBackupTest {
             trackingMdbListAccessToken = "secret-mdblist",
             trackingMdbListKey = "secret-key"
         )
-        val backup = BackupLogic.settingsOf(settings)
+        val backup = BackupLogic.settingsOf(settings, isTv = false)
         val encoded = BackupLogic.encode(emptyList(), emptyList(), 1L, backup)
         assertFalse(encoded.contains("secret"))
         assertTrue(encoded.contains("\"trackingEnabled\":true"))

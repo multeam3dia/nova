@@ -41,7 +41,8 @@ data class BackupSettings(
     val externalMetadataEnabled: Boolean? = null,
     val externalRecommendationsEnabled: Boolean? = null,
     val externalTrailersEnabled: Boolean? = null,
-    val trailerPlayback: String? = null,
+    val trailerPlaybackTv: String? = null,
+    val trailerPlaybackPhone: String? = null,
     val dnsProvider: String? = null,
     val trackingEnabled: Boolean? = null,
     val trackingImportService: String? = null,
@@ -88,8 +89,12 @@ object BackupLogic {
         )
     )
 
-    /** The values of [settings] that a backup carries. */
-    fun settingsOf(settings: Settings): BackupSettings = BackupSettings(
+    /**
+     * The values of [settings] that a backup carries. The trailer playback
+     * choice travels only for the device that made the backup, so a phone
+     * backup never changes the TV setting and the other way round.
+     */
+    fun settingsOf(settings: Settings, isTv: Boolean): BackupSettings = BackupSettings(
         track = settings.track,
         hoster = settings.hoster,
         autoplayNext = settings.autoplayNext,
@@ -120,7 +125,8 @@ object BackupLogic {
         externalMetadataEnabled = settings.externalMetadataEnabled,
         externalRecommendationsEnabled = settings.externalRecommendationsEnabled,
         externalTrailersEnabled = settings.externalTrailersEnabled,
-        trailerPlayback = settings.trailerPlayback.takeIf { it.isNotBlank() },
+        trailerPlaybackTv = if (isTv) settings.trailerPlaybackTv.takeIf { it.isNotBlank() } else null,
+        trailerPlaybackPhone = if (isTv) null else settings.trailerPlaybackPhone.takeIf { it.isNotBlank() },
         dnsProvider = settings.dnsProvider,
         trackingEnabled = settings.trackingEnabled,
         trackingImportService = settings.trackingImportService,

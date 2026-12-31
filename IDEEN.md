@@ -1022,6 +1022,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.152 (30.12.2026)
+
+- Trailer: TV und Handy speichern die Wahl „In Nova“ oder „YouTube/Browser“ jetzt getrennt. Eine Übertragung vom Handy auf den TV ändert die TV-Wahl nicht mehr.
+- Trailer: Eine Sicherung nimmt nur die Wahl des Geräts mit, das sie erstellt. Beim Einlesen wird nur die Wahl für den gleichen Gerätetyp übernommen.
+- Tests: Die Unit-Tests prüfen die getrennten Werte und die Sicherung pro Gerät.
+
 ## Stand 0.9.151 (30.12.2026)
 
 - Trailer: In den Einstellungen unter „Wiedergabe“ gibt es den Punkt „Trailer“. Dort wählt man „In Nova“ oder „YouTube/Browser“. Standard: am TV in Nova, am Handy YouTube oder Browser.

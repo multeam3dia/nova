@@ -309,21 +309,26 @@ private fun PlaybackSettings(store: SettingsStore, settings: Settings) {
 
     SectionTitle("Trailer")
     Text(
-        text = "Legt fest, wo der Trailer startet. Standard: am TV direkt in Nova, am " +
-            "Handy in YouTube oder im Browser. Klappt die Wiedergabe in Nova nicht, " +
-            "öffnet Nova den Trailer in YouTube oder im Browser.",
+        text = "Legt fest, wo der Trailer startet. TV und Handy merken sich ihre Wahl " +
+            "getrennt. Standard: am TV direkt in Nova, am Handy in YouTube oder im " +
+            "Browser. Klappt die Wiedergabe in Nova nicht, öffnet Nova den Trailer in " +
+            "YouTube oder im Browser.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
     )
     val trailerModes = listOf(TrailerPlayback.IN_APP, TrailerPlayback.EXTERNAL)
-    val trailerMode = TrailerPlayback.resolve(settings.trailerPlayback, LocalIsTv.current)
+    val tvDevice = LocalIsTv.current
+    val trailerMode = TrailerPlayback.resolve(
+        if (tvDevice) settings.trailerPlaybackTv else settings.trailerPlaybackPhone,
+        tvDevice
+    )
     ChipRow(
         labels = trailerModes.map { it.label },
         selected = trailerModes.indexOf(trailerMode).coerceAtLeast(0),
         onSelect = { index ->
             trailerModes.getOrNull(index)?.let { mode ->
-                scope.launch { store.setTrailerPlayback(mode.name) }
+                scope.launch { store.setTrailerPlayback(mode.name, tvDevice) }
             }
         },
         hint = { index, _ ->
@@ -1484,6 +1489,7 @@ private fun DataSettings(store: SettingsStore, settings: Settings, library: Libr
     )
     val pendingExport = remember { mutableStateOf<String?>(null) }
     var backupNote by remember { mutableStateOf<String?>(null) }
+    val backupIsTv = LocalIsTv.current
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(BackupLogic.MIME)
     ) { uri ->
@@ -1548,7 +1554,10 @@ private fun DataSettings(store: SettingsStore, settings: Settings, library: Libr
                     val now = System.currentTimeMillis()
                     val text = withContext(Dispatchers.IO) {
                         runCatching {
-                            library.exportBackup(now, BackupLogic.settingsOf(settings))
+                            library.exportBackup(
+                                now,
+                                BackupLogic.settingsOf(settings, backupIsTv)
+                            )
                         }.getOrNull()
                     }
                     if (text == null) {

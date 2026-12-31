@@ -164,7 +164,7 @@ class BackupLogicTest {
         val expectedTypes = de.nova.player.skip.SkipType.entries
             .filter { it.name in types }
             .joinToString(",") { it.name }
-        val settings = BackupLogic.settingsOf(Settings(
+        val settings = BackupLogic.settingsOf(isTv = false, settings = Settings(
             directDownload = true,
             skipAutoEnabled = true,
             skipAutoCountdownSeconds = 8,
@@ -214,7 +214,7 @@ class BackupLogicTest {
 
     @Test
     fun metadataTokensAreNotInBackup() {
-        val text = BackupLogic.encode(emptyList(), emptyList(), 1L, BackupLogic.settingsOf(Settings(
+        val text = BackupLogic.encode(emptyList(), emptyList(), 1L, BackupLogic.settingsOf(isTv = false, settings = Settings(
             tmdbToken = "tmdb-geheim", mdbListKey = "key-geheim",
             mdbListAccessToken = "access-geheim", mdbListRefreshToken = "refresh-geheim", mdbListExpiresAt = 123L)))
         assertFalse(text.contains("geheim"))
@@ -270,7 +270,8 @@ class BackupLogicTest {
         assertFalse(Settings().externalRecommendationsEnabled)
         assertFalse(Settings().externalTrailersEnabled)
         val backupSettings = BackupLogic.settingsOf(
-            Settings(externalRecommendationsEnabled = true, externalTrailersEnabled = true)
+            Settings(externalRecommendationsEnabled = true, externalTrailersEnabled = true),
+            isTv = false
         )
         assertEquals(true, backupSettings.externalRecommendationsEnabled)
         assertEquals(true, backupSettings.externalTrailersEnabled)

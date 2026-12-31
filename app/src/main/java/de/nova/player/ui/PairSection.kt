@@ -184,7 +184,7 @@ fun PairSection(store: SettingsStore, settings: Settings, library: LibraryStore)
                             runCatching {
                                 library.exportBackup(
                                     System.currentTimeMillis(),
-                                    BackupLogic.settingsOf(settings)
+                                    BackupLogic.settingsOf(settings, isTv)
                                 )
                             }.getOrNull()
                         }

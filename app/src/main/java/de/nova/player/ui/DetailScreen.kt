@@ -221,7 +221,10 @@ fun DetailScreen(
     val progressLoaded by library.progressLoaded.collectAsState()
     val settings by settingsStore.flow.collectAsState(initial = Settings())
     val isTv = LocalIsTv.current
-    val trailerMode = TrailerPlayback.resolve(settings.trailerPlayback, isTv)
+    val trailerMode = TrailerPlayback.resolve(
+        if (isTv) settings.trailerPlaybackTv else settings.trailerPlaybackPhone,
+        isTv
+    )
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val app = context.applicationContext as NovaApp

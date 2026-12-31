@@ -59,8 +59,10 @@ data class Settings(
     /** Search history per scope: 0 = all categories, 1..3 = the categories. */
     val searches: Map<Int, List<String>> = emptyMap(),
     val layout: String = LayoutMode.AUTO.name,
-    /** Empty means the device default: in Nova on TV, external on a phone. */
-    val trailerPlayback: String = "",
+    /** Trailer playback on TV. Empty means the device default: in Nova. */
+    val trailerPlaybackTv: String = "",
+    /** Trailer playback on a phone. Empty means the device default: external. */
+    val trailerPlaybackPhone: String = "",
     /** Order of the main categories on the home screen. */
     val kindOrder: List<String> = HomeOrder.kindNames,
     /** Order of the sections on the home screen. */
@@ -184,7 +186,10 @@ class SettingsStore(private val context: Context) {
     private val keySeenVersion = stringPreferencesKey("update_seen_version")
     private fun keySearches(scope: Int) = stringPreferencesKey("searches_$scope")
     private val keyLayout = stringPreferencesKey("layout")
-    private val keyTrailerPlayback = stringPreferencesKey("trailer_playback")
+    private val keyTrailerPlaybackTv = stringPreferencesKey("trailer_playback_tv")
+    private val keyTrailerPlaybackPhone = stringPreferencesKey("trailer_playback_phone")
+    // Single value from version 0.9.151, kept as fallback for that device.
+    private val keyTrailerPlaybackLegacy = stringPreferencesKey("trailer_playback")
     private val keyKindOrder = stringPreferencesKey("home_kind_order")
     private val keySectionOrder = stringPreferencesKey("home_section_order")
     private val keyCheck = stringPreferencesKey("new_episodes_check")
@@ -282,7 +287,12 @@ class SettingsStore(private val context: Context) {
                 if (list.isEmpty()) null else i to list
             }.toMap(),
             layout = LayoutMode.parse(prefs[keyLayout]).name,
-            trailerPlayback = TrailerPlayback.parse(prefs[keyTrailerPlayback])?.name.orEmpty(),
+            trailerPlaybackTv = TrailerPlayback.parse(
+                prefs[keyTrailerPlaybackTv] ?: prefs[keyTrailerPlaybackLegacy]
+            )?.name.orEmpty(),
+            trailerPlaybackPhone = TrailerPlayback.parse(
+                prefs[keyTrailerPlaybackPhone] ?: prefs[keyTrailerPlaybackLegacy]
+            )?.name.orEmpty(),
             kindOrder = HomeOrder.decode(prefs[keyKindOrder], HomeOrder.kindNames),
             sectionOrder = HomeOrder.decode(prefs[keySectionOrder], HomeOrder.sectionKeys),
             newEpisodesCheck = CheckMode.parse(prefs[keyCheck]).name,
@@ -540,12 +550,17 @@ class SettingsStore(private val context: Context) {
                 prefs[keyExternalTrailers] = it
                 applied++
             }
-            backup.trailerPlayback?.let { raw ->
-                TrailerPlayback.parse(raw)?.let {
-                    prefs[keyTrailerPlayback] = it.name
-                    applied++
+            // Only the choice of this device type: a phone backup never
+            // changes the TV setting and the other way round.
+            val tvDevice = LayoutMode.usesTv(prefs[keyLayout], context.isTelevision())
+            val trailerKey = if (tvDevice) keyTrailerPlaybackTv else keyTrailerPlaybackPhone
+            (if (tvDevice) backup.trailerPlaybackTv else backup.trailerPlaybackPhone)
+                ?.let { raw ->
+                    TrailerPlayback.parse(raw)?.let {
+                        prefs[trailerKey] = it.name
+                        applied++
+                    }
                 }
-            }
             backup.dnsProvider?.trim()?.takeIf { DnsProviders.isValid(it) }?.let {
                 prefs[keyDnsProvider] = it
                 applied++
@@ -702,9 +717,11 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[keyLayout] = LayoutMode.parse(value).name }
     }
 
-    suspend fun setTrailerPlayback(value: String) {
+    /** Saves the trailer playback choice for TV or phone, whichever is given. */
+    suspend fun setTrailerPlayback(value: String, tv: Boolean) {
         val mode = TrailerPlayback.parse(value) ?: return
-        context.dataStore.edit { it[keyTrailerPlayback] = mode.name }
+        val key = if (tv) keyTrailerPlaybackTv else keyTrailerPlaybackPhone
+        context.dataStore.edit { it[key] = mode.name }
     }
 
     suspend fun setKindOrder(order: List<String>) {
