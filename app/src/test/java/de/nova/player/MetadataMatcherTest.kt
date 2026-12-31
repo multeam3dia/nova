@@ -365,6 +365,52 @@ class MetadataMatcherTest {
     }
 
     @Test
+    fun releaseTagIsIgnoredForMatchingAndSearch() {
+        assertEquals(1.0, MetadataMatcher.similarity("Avengers: Doomsday *TS*", "Avengers: Doomsday"), 0.0001)
+        assertEquals(1.0, MetadataMatcher.similarity("Avengers: Doomsday *TS* (2026)", "Avengers: Doomsday"), 0.0001)
+        assertTrue(MetadataMatcher.searchQueries("Avengers: Doomsday *TS*").contains("Avengers: Doomsday"))
+        val r = MetadataMatcher.decide(
+            q(title = "Avengers: Doomsday *TS*", year = 2026, kind = Kind.MOVIE, imdb = null),
+            listOf(c(title = "Avengers: Doomsday", year = 2026, type = MediaType.MOVIE, imdb = "tt21357150", mal = null))
+        )
+        assertEquals(MetadataStatus.FILLED, r.status)
+        assertEquals("tt21357150", r.ids.imdb)
+    }
+
+    @Test
+    fun duplicateTitleAndYearNeedsClearMetadataLeadForTieBreak() {
+        val query = MetadataQuery(
+            "https://filmo.to/movies/bad-day", "Bad Day", 2026, Kind.MOVIE, SourceId.FILMO, null,
+            genres = listOf("Action", "Komödie"), runtimeMinutes = 100,
+            directors = listOf("Jake Szymanski"),
+            actors = listOf("Cameron Diaz", "Danielle Brooks", "Ed O'Neill")
+        )
+        val right = MetadataCandidate(
+            "Bad Day", 2026, MediaType.MOVIE, ExternalIds(imdb = "tt37593192"),
+            genres = listOf("Komödie"), runtimeMinutes = 100,
+            directors = listOf("Jake Szymanski"),
+            actors = listOf("Cameron Diaz", "Danielle Brooks", "Ed O'Neill")
+        )
+        val other = MetadataCandidate(
+            "Bad Day", 2026, MediaType.MOVIE, ExternalIds(imdb = "tt0000000"),
+            genres = listOf("Komödie")
+        )
+        val r = MetadataMatcher.decide(query, listOf(right, other))
+        assertEquals(MetadataStatus.FILLED, r.status)
+        assertEquals("tt37593192", r.ids.imdb)
+        assertTrue(r.evidence.contains("metadata_tie_break"))
+
+        val bare = MetadataMatcher.decide(
+            MetadataQuery("https://filmo.to/movies/bad-day", "Bad Day", 2026, Kind.MOVIE, SourceId.FILMO, null),
+            listOf(
+                MetadataCandidate("Bad Day", 2026, MediaType.MOVIE, ExternalIds(imdb = "tt37593192")),
+                MetadataCandidate("Bad Day", 2026, MediaType.MOVIE, ExternalIds(imdb = "tt0000000"))
+            )
+        )
+        assertEquals(MetadataStatus.UNRESOLVED, bare.status)
+    }
+
+    @Test
     fun formatSuffixDifferenceIsNotAutoMatched() {
         val r = MetadataMatcher.decide(
             q(title = "Animal Crossing", year = 2006, kind = Kind.SERIES, imdb = null),

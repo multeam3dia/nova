@@ -7,12 +7,16 @@ import java.util.Locale
 internal object TitleText {
 
     private val PAREN_YEAR = Regex("""\s*[（(](?:19|20)\d{2}[）)]\s*$""")
+    private val RELEASE_TAG = Regex("""(?i)\s*\*[a-z0-9]{2,7}\*\s*$""")
 
-    /** Removes a trailing release year in parentheses, as AniWorld often puts it in the title. */
+    /** Removes a trailing release year in parentheses and tags like "*TS*". */
     fun cleanTitle(title: String): String {
         val trimmed = title.trim()
-        val cleaned = PAREN_YEAR.replace(trimmed, "").trim()
-        return cleaned.ifEmpty { trimmed }
+        var text = PAREN_YEAR.replace(trimmed, "").trim()
+        while (RELEASE_TAG.containsMatchIn(text)) {
+            text = RELEASE_TAG.replace(text, "").trim()
+        }
+        return text.ifEmpty { trimmed }
     }
 
     /** Lower case letters and digits only: "One Piece" and "one-piece!" give the same key. */

@@ -31,6 +31,8 @@ class FilmoSource : ContentSource {
     private val MARKS = Regex("\\p{Mn}+")
     private val PAGE = Regex("""[?&]page=(\d+)""")
     private val YEAR = Regex("""(19|20)\d{2}""")
+    private val RATING = Regex("""IMDb\s+([\d.,]+)\s*/\s*10""")
+    private val RATING_FALLBACK = Regex("""Bewertung\s+([\d.,]+)\s*/\s*10""")
     private val RESOLVE_LINK = Regex(""""x"\s*:\s*"([^"]+)"""")
 
     private fun trim(url: String): String {
@@ -239,6 +241,9 @@ class FilmoSource : ContentSource {
             val year = field(doc, "Erscheinungsdatum")
                 ?.let { YEAR.find(it)?.value }
             val runtime = field(doc, "Laufzeit")?.trim()
+            val pageText = doc.text()
+            val rating = RATING.find(pageText)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
+                ?: RATING_FALLBACK.find(pageText)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
             val genres = fieldLinks(doc, "Genres")
             val directors = fieldLinks(doc, "Regie")
             val actors = fieldLinks(doc, "Darsteller")
@@ -253,6 +258,7 @@ class FilmoSource : ContentSource {
                 description = synopsis,
                 year = year,
                 genres = genres,
+                rating = rating,
                 extra = runtime,
                 imdbId = Cards.imdbId(doc),
                 seasons = listOf(Season("Film", trim(url), 1)),

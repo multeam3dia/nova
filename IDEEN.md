@@ -1022,6 +1022,15 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.156 (31.12.2026)
+
+- Wertungen: Die Filmquelle liefert jetzt die IMDb-Wertung von der Titelseite (z. B. „IMDb 5,7/10“). Damit erscheinen Wertungen der Filmquelle und der zweiten Filmquelle auch bei ausgeschalteten Metadaten.
+- Wertungen: Bei eingeschalteten Metadaten zeigt Nova nur noch IMDb (oder AniList bei Anime). TMDB erscheint nur, wenn kein IMDb-Wert vorhanden ist.
+- Zuordnung: Hinweise wie „*TS*“ am Titelende werden für Suche und Vergleich entfernt. Titel wie „Avengers: Doomsday *TS*“ werden damit bei TMDB gefunden.
+- Zuordnung: Haben zwei Filme mit gleichem Titel und Jahr denselben Titeltreffer, entscheiden weitere passende Angaben (Darsteller, Regie, Laufzeit, Genres). „Bad Day“ wird so dem richtigen Film zugeordnet, statt unaufgelöst zu bleiben.
+- Tests: Unit-Tests prüfen das Lesen der Filmquellen-Wertung, die neue Wertungsanzeige, das Entfernen von Titelhänge-Anhängen und die Auflösung der beiden Beispiele.
+- Hinweis: Die Darstellung auf echten Geräten steht aus; die Änderung ist über Unit-Tests, Lint und den Bau geprüft.
+
 ## Stand 0.9.155 (31.12.2026)
 
 - Empfehlungen: „Externe Empfehlungen“ ist jetzt standardmäßig eingeschaltet. Ähnliche Titel kommen damit für Filme von TMDB, für Serien von IMDb (Rückfall TMDB) und für Anime von AniList. Wer den Schalter ausschaltet, bekommt wieder die Genre-Vorschläge der Quelle. Eine bereits gespeicherte Wahl bleibt erhalten.

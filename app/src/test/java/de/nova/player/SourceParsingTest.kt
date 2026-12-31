@@ -363,6 +363,7 @@ class SourceParsingTest {
 
         val details = source.details("https://filmo.to/movies/bad-day")
         assertEquals("Bad Day", details.title.trim())
+        assertEquals("5.7", details.rating)
         assertTrue("single flag missing", details.single)
         assertTrue("no description", !details.description.isNullOrBlank())
         assertTrue("no genres: ${details.genres}", details.genres.isNotEmpty())

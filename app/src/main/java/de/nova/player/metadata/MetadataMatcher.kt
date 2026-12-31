@@ -228,13 +228,22 @@ object MetadataMatcher {
             Scored(
                 candidate, titleScore, yearBonus, nearYear, structureMatch, structureMismatch,
                 formatMismatch, baseRescue, candidateBaseExact, yearOutOfTolerance,
-                metadata.signals, raw, score
+                metadata.corroborated, metadata.signals, raw, score
             )
-        }.sortedByDescending { it.raw }
+        }.sortedWith(
+            compareByDescending<Scored> { it.raw }.thenByDescending { it.metadataSignals.size }
+        )
 
         val best = scored.first()
         val secondRaw = scored.getOrNull(1)?.raw ?: 0.0
-        val margin = best.raw - secondRaw
+        val rawMargin = best.raw - secondRaw
+        // Two films with the same title and year stay a tie unless one of them has
+        // clearly more matching metadata, such as cast, runtime and genres.
+        val tiedOthers = scored.drop(1).filter { abs(it.raw - best.raw) < 0.0001 }
+        val tieBreak = tiedOthers.isNotEmpty() && best.metadataCorroborated &&
+            best.metadataSignals.size >= 2 &&
+            tiedOthers.all { it.metadataSignals.size <= best.metadataSignals.size - 2 }
+        val margin = if (tieBreak) maxOf(rawMargin, 0.08) else rawMargin
         val rawDecision = coverage(best.score, margin, best.titleScore, best.nearYear)
         val decision = if (best.yearOutOfTolerance && rawDecision.assign) {
             CoverageDecision(ConfidenceBand.MEDIUM, false)
@@ -260,6 +269,7 @@ object MetadataMatcher {
         ) evidence.add("year_tolerance")
         if (best.structureMismatch) evidence.add("structure_mismatch")
         best.metadataSignals.forEach { evidence.add("metadata_$it") }
+        if (tieBreak) evidence.add("metadata_tie_break")
         evidence.add(if (decision.assign) "coverage_assign" else "coverage_review")
 
         val exactTitleCount = scored.count { it.titleScore >= 0.999 }
@@ -389,6 +399,7 @@ object MetadataMatcher {
         val baseRescue: Boolean,
         val candidateBaseExact: Boolean,
         val yearOutOfTolerance: Boolean,
+        val metadataCorroborated: Boolean,
         val metadataSignals: List<String>,
         val raw: Double,
         val score: Double
