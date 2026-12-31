@@ -82,6 +82,22 @@ data class TitleMetadata(
 )
 
 @Serializable
+data class RatingValue(
+    val value: Double,
+    val count: Int? = null
+)
+
+@Serializable
+data class TitleRatings(
+    val key: String,
+    val imdb: RatingValue? = null,
+    val tmdb: RatingValue? = null,
+    val anilist: Int? = null,
+    val source: Double? = null,
+    val updatedAt: Long = 0
+)
+
+@Serializable
 data class MetadataReport(
     val record: TitleMetadata,
     val candidates: List<MetadataCandidate> = emptyList()

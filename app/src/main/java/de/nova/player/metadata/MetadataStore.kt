@@ -14,7 +14,8 @@ class MetadataStore(
     @Serializable
     private data class StoreFile(
         val records: List<TitleMetadata> = emptyList(),
-        val reports: List<MetadataReport> = emptyList()
+        val reports: List<MetadataReport> = emptyList(),
+        val ratings: List<TitleRatings> = emptyList()
     )
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -23,6 +24,7 @@ class MetadataStore(
     private var loaded = false
     private val records = LinkedHashMap<String, TitleMetadata>()
     private val reportMap = LinkedHashMap<String, MetadataReport>()
+    private val ratingMap = LinkedHashMap<String, TitleRatings>()
 
     private fun load() {
         if (loaded) return
@@ -31,11 +33,20 @@ class MetadataStore(
         val file = runCatching { json.decodeFromString<StoreFile>(raw) }.getOrNull() ?: return
         for (r in file.records) records[r.key] = r
         for (r in file.reports) reportMap[r.record.key] = r
+        for (r in file.ratings) ratingMap[r.key] = r
         trace("Speicher: ${records.size} Datensätze geladen (Grenze $MAX_RECORDS)")
     }
 
     private fun save() {
-        write(json.encodeToString(StoreFile(records.values.toList(), reportMap.values.toList())))
+        write(
+            json.encodeToString(
+                StoreFile(
+                    records.values.toList(),
+                    reportMap.values.toList(),
+                    ratingMap.values.toList()
+                )
+            )
+        )
     }
 
     @Synchronized
@@ -113,6 +124,29 @@ class MetadataStore(
     }
 
     @Synchronized
+    fun getRatings(key: String): TitleRatings? {
+        load()
+        return ratingMap[key]
+    }
+
+    @Synchronized
+    fun allRatings(): Map<String, TitleRatings> {
+        load()
+        return ratingMap.toMap()
+    }
+
+    @Synchronized
+    fun putRatings(value: TitleRatings) {
+        load()
+        ratingMap[value.key] = value
+        while (ratingMap.size > MAX_RATINGS) {
+            val oldest = ratingMap.entries.minByOrNull { it.value.updatedAt }?.key ?: break
+            ratingMap.remove(oldest)
+        }
+        save()
+    }
+
+    @Synchronized
     fun reportText(): String {
         load()
         val raw = pretty.encodeToString(ListSerializer(MetadataReport.serializer()), reports())
@@ -122,5 +156,6 @@ class MetadataStore(
     companion object {
         const val MAX_RECORDS = 500
         const val MAX_REPORTS = 200
+        const val MAX_RATINGS = 500
     }
 }

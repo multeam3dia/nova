@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import de.nova.player.core.Card
 import de.nova.player.data.QuickInfoArea
+import de.nova.player.metadata.RatingsLogic
 import kotlinx.coroutines.flow.filter
 
 /** Result of one network call, shown by every screen. */
@@ -109,6 +110,12 @@ fun PosterCard(
     onLongPress: (() -> Unit)? = null
 ) {
     val isTv = LocalIsTv.current
+    val settings = LocalAppSettings.current
+    val ratingBadge = RatingsLogic.coverBadge(
+        LocalRatings.current[card.url],
+        settings.metadataServicesEnabled,
+        card.kind
+    )
     var wasFocused by remember { mutableStateOf(false) }
     Column(
         modifier = modifier
@@ -158,6 +165,18 @@ fun PosterCard(
                     color = Color.White,
                     modifier = Modifier
                         .align(Alignment.TopStart)
+                        .padding(4.dp)
+                        .background(Color(0xB3000000), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                )
+            }
+            if (ratingBadge != null) {
+                Text(
+                    text = ratingBadge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
                         .padding(4.dp)
                         .background(Color(0xB3000000), RoundedCornerShape(4.dp))
                         .padding(horizontal = 4.dp, vertical = 1.dp)

@@ -48,6 +48,8 @@ import coil.compose.AsyncImage
 import de.nova.player.core.Card
 import de.nova.player.core.Details
 import de.nova.player.data.TitleInfoLogic
+import de.nova.player.metadata.RatingsLogic
+import de.nova.player.metadata.TitleRatings
 import kotlinx.coroutines.launch
 
 /**
@@ -66,7 +68,16 @@ fun TitleInfoDialog(
     val scope = rememberCoroutineScope()
     val scrollStep = with(LocalDensity.current) { 120.dp.toPx() }
     val title = TitleInfoLogic.title(card, details)
-    val meta = TitleInfoLogic.meta(details)
+    val settings = LocalAppSettings.current
+    val ratingsEntry = LocalRatings.current[card.url] ?: details?.let {
+        TitleRatings(key = it.url, source = RatingsLogic.parseSource(it.rating))
+    }
+    val ratingLine = RatingsLogic.detailLine(
+        ratingsEntry,
+        settings.metadataServicesEnabled,
+        card.kind
+    )
+    val meta = TitleInfoLogic.meta(details, hasRatingLine = ratingLine.isNotBlank())
     val genres = TitleInfoLogic.genres(details)
     val cast = TitleInfoLogic.cast(details)
     val directors = TitleInfoLogic.directors(details)
@@ -177,6 +188,14 @@ fun TitleInfoDialog(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(top = 4.dp)
+                                )
+                            }
+                            if (ratingLine.isNotBlank()) {
+                                Text(
+                                    text = ratingLine,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = 6.dp)
                                 )
                             }
                             if (genres.isNotBlank()) {

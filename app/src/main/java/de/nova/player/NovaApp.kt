@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.SystemClock
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import de.nova.player.core.Details
 import de.nova.player.core.DnsIssue
 import de.nova.player.core.DnsResolver
 import de.nova.player.core.Kind
@@ -30,8 +31,12 @@ import de.nova.player.data.TitleDiagnose
 import de.nova.player.data.runLibraryLoad
 import de.nova.player.data.db.NovaDatabase
 import de.nova.player.data.isTelevision
+import de.nova.player.metadata.AniListClient
 import de.nova.player.metadata.AnimeEpisodeMapStore
 import de.nova.player.metadata.AnimeEpisodeMapper
+import de.nova.player.metadata.ImdbGraphqlClient
+import de.nova.player.metadata.RatingsLogic
+import de.nova.player.metadata.TitleRatings
 import de.nova.player.metadata.EmbeddedSecrets
 import de.nova.player.metadata.ImdbSuggestionClient
 import de.nova.player.metadata.MdbListAuth
@@ -108,6 +113,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -147,6 +153,11 @@ class NovaApp : Application(), ImageLoaderFactory {
 
     val externalSimilar = ExternalSimilar()
     val externalTrailer = ExternalTrailer()
+
+    private val _ratings = MutableStateFlow<Map<String, TitleRatings>>(emptyMap())
+    /** Ratings of titles, keyed by title URL, for the title page and the covers. */
+    val ratings: StateFlow<Map<String, TitleRatings>> = _ratings.asStateFlow()
+    private val ratingJobs = Collections.synchronizedMap(HashMap<String, Job>())
 
     private lateinit var metadataService: MetadataService
     private lateinit var animeEpisodeMapper: AnimeEpisodeMapper
@@ -320,6 +331,7 @@ class NovaApp : Application(), ImageLoaderFactory {
             write = { text -> fileWriter.submit("metadata.json", text) },
             trace = { Diagnose.log("Metadaten", it) }
         )
+        scope.launch { _ratings.value = metadata.allRatings() }
         // Saved IMDb IDs help the anime comparison without extra requests.
         SeriesAnimeFilter.cachedImdb = { url ->
             cache.savedDetails(url)?.imdbId?.takeIf { MetadataMatcher.isValidImdb(it) }
@@ -971,6 +983,127 @@ class NovaApp : Application(), ImageLoaderFactory {
         title: String,
         source: SourceId = Sources.of(kind).id
     ): TitleMetadata? = metadataService.resolve(kind, pageUrl, title, source)
+
+    /**
+     * Starts the rating lookup for one title and shows stored values right away.
+     * With metadata off, only the rating of the source itself is used.
+     */
+    fun ensureRatings(kind: Kind, details: Details, source: SourceId = details.source) {
+        val key = details.url
+        val sourceScore = RatingsLogic.parseSource(details.rating)
+        val stored = metadata.getRatings(key)
+        val immediate = when {
+            stored == null -> TitleRatings(key = key, source = sourceScore)
+            sourceScore != null && stored.source != sourceScore -> stored.copy(source = sourceScore)
+            else -> stored
+        }
+        publishRating(immediate)
+        synchronized(ratingJobs) {
+            if (ratingJobs.containsKey(key)) return
+            val job = scope.launch {
+                try {
+                    val prefs = settings.flow.first()
+                    val now = System.currentTimeMillis()
+                    val old = metadata.getRatings(key)
+                    if (!prefs.metadataServicesEnabled) {
+                        val value = when {
+                            old == null -> TitleRatings(key = key, source = sourceScore, updatedAt = now)
+                            sourceScore != null && old.source != sourceScore ->
+                                old.copy(source = sourceScore)
+                            else -> old
+                        }
+                        if (value != old) metadata.putRatings(value)
+                        publishRating(value)
+                        return@launch
+                    }
+                    if (old != null && RatingsLogic.hasExternal(old) &&
+                        now - old.updatedAt in 0 until RatingsLogic.TTL_MS
+                    ) {
+                        val value = if (sourceScore != null && old.source != sourceScore) {
+                            old.copy(source = sourceScore)
+                        } else old
+                        if (value != old) metadata.putRatings(value)
+                        publishRating(value)
+                        return@launch
+                    }
+                    val record = metadata.get(key)
+                    var imdbId = (details.imdbId ?: record?.ids?.imdb)
+                        ?.takeIf { MetadataMatcher.isValidImdb(it) }
+                    var tmdbId = details.tmdbId ?: record?.ids?.tmdb
+                    var malId = record?.ids?.mal
+                    val needsResolve = record == null ||
+                        (kind == Kind.ANIME && malId == null) ||
+                        (kind != Kind.ANIME && imdbId == null && tmdbId == null)
+                    if (needsResolve) {
+                        val resolved = try {
+                            metadataService.resolve(kind, key, details.title, source)?.ids
+                        } catch (c: CancellationException) {
+                            throw c
+                        } catch (t: Throwable) {
+                            Diagnose.log(
+                                "Wertung",
+                                "Kennungen fehlgeschlagen: ${t.javaClass.simpleName}"
+                            )
+                            null
+                        }
+                        if (resolved != null) {
+                            if (imdbId == null) {
+                                imdbId = resolved.imdb?.takeIf { MetadataMatcher.isValidImdb(it) }
+                            }
+                            if (tmdbId == null) tmdbId = resolved.tmdb
+                            if (malId == null) malId = resolved.mal
+                        }
+                    }
+                    suspend fun <T> fetch(label: String, block: suspend () -> T?): T? = try {
+                        block()
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        Diagnose.log(
+                            "Wertung",
+                            "Anbieter $label fehlgeschlagen: ${t.javaClass.simpleName}"
+                        )
+                        null
+                    }
+                    val imdbKey = imdbId
+                    val imdbRating = imdbKey?.let { id ->
+                        fetch("IMDb") { ImdbGraphqlClient().rating(id) }
+                    }
+                    val malKey = malId
+                    val anilist = if (kind == Kind.ANIME && malKey != null) {
+                        fetch("AniList") { AniListClient().rating(malKey) }
+                    } else null
+                    val tmdbKey = tmdbId
+                    val tmdbKind = if (kind == Kind.MOVIE || details.single) Kind.MOVIE
+                    else Kind.SERIES
+                    val tmdbRating = if (tmdbKey != null) {
+                        fetch("TMDB") { tmdbClient()?.rating(tmdbKey, tmdbKind) }
+                    } else null
+                    val updated = TitleRatings(
+                        key = key,
+                        imdb = imdbRating ?: old?.imdb,
+                        tmdb = tmdbRating ?: old?.tmdb,
+                        anilist = anilist ?: old?.anilist,
+                        source = sourceScore ?: old?.source,
+                        updatedAt = now
+                    )
+                    metadata.putRatings(updated)
+                    publishRating(updated)
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    Diagnose.log("Wertung", "Fehler: ${t.javaClass.simpleName}")
+                } finally {
+                    synchronized(ratingJobs) { ratingJobs.remove(key) }
+                }
+            }
+            ratingJobs[key] = job
+        }
+    }
+
+    private fun publishRating(value: TitleRatings) {
+        _ratings.update { it + (value.key to value) }
+    }
 
     /** TMDB client with the saved token or the built-in token, or null when no token exists. */
     suspend fun tmdbClient(): TmdbClient? {

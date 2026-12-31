@@ -44,6 +44,7 @@ import de.nova.player.NovaApp
 import de.nova.player.data.LayoutMode
 import de.nova.player.data.Settings
 import de.nova.player.data.isTelevision
+import de.nova.player.metadata.TitleRatings
 
 /** True on Android TV and Fire TV. */
 val LocalIsTv = staticCompositionLocalOf { false }
@@ -51,11 +52,15 @@ val LocalIsTv = staticCompositionLocalOf { false }
 /** The current settings, already collected once at the app root. */
 val LocalAppSettings = staticCompositionLocalOf { Settings() }
 
+/** Stored ratings per title URL, for cover badges. */
+val LocalRatings = staticCompositionLocalOf<Map<String, TitleRatings>> { emptyMap() }
+
 @Composable
 fun ProvideTvFlag(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as NovaApp
     val settings by app.settings.flow.collectAsState(initial = Settings())
+    val ratings by app.ratings.collectAsState(initial = emptyMap())
     val detected = remember(context) { context.isTelevision() }
     val tv = LayoutMode.usesTv(settings.layout, detected)
     // Button descriptions use the same trigger time as the quick info.
@@ -63,6 +68,7 @@ fun ProvideTvFlag(content: @Composable () -> Unit) {
     CompositionLocalProvider(
         LocalIsTv provides tv,
         LocalAppSettings provides settings,
+        LocalRatings provides ratings,
         LocalButtonHelp provides buttonHelp,
         content = content
     )

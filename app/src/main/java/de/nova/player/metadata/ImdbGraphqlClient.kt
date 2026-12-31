@@ -6,30 +6,46 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-/** Reads "more like this" suggestions from the IMDb GraphQL endpoint. */
+/** Reads "more like this" suggestions and ratings from the IMDb GraphQL endpoint. */
 class ImdbGraphqlClient {
+    private val headers = mapOf(
+        "Origin" to "https://www.imdb.com",
+        "Referer" to "https://www.imdb.com/",
+        "x-imdb-client-name" to "imdb-web-next",
+        "x-imdb-user-country" to "DE",
+        "x-imdb-user-language" to "de-DE"
+    )
+
+    /** IMDb rating and vote count of one title, or null when it has none. */
+    suspend fun rating(imdbId: String): RatingValue? {
+        if (!MetadataMatcher.isValidImdb(imdbId)) return null
+        val query = "query { title(id: \"$imdbId\") { ratingsSummary { aggregateRating voteCount } } }"
+        val body = buildJsonObject { put("query", query) }.toString()
+        val raw = Net.apiPostJson(ENDPOINT, body, headers)
+        val root = runCatching { Net.json.parseToJsonElement(raw).jsonObject }.getOrNull()
+            ?: throw IOException("IMDb")
+        if (root["errors"] != null) throw IOException("IMDb")
+        val title = (root["data"] as? JsonObject)?.get("title") as? JsonObject ?: return null
+        val summary = title["ratingsSummary"] as? JsonObject ?: return null
+        val average = summary["aggregateRating"]?.jsonPrimitive?.doubleOrNull ?: return null
+        if (average <= 0.0) return null
+        val count = summary["voteCount"]?.jsonPrimitive?.intOrNull
+        return RatingValue(average, count)
+    }
+
     suspend fun moreLikeThis(imdbId: String, limit: Int = 20): List<ExternalTitle> {
         if (!MetadataMatcher.isValidImdb(imdbId) || limit <= 0) return emptyList()
         val n = limit.coerceIn(1, 50)
         val query = "query { title(id: \"$imdbId\") { moreLikeThisTitles(first: $n) { " +
             "edges { node { id titleText { text } releaseYear { year } titleType { id } } } } } }"
         val body = buildJsonObject { put("query", query) }.toString()
-        val raw = Net.apiPostJson(
-            "https://api.graphql.imdb.com/",
-            body,
-            mapOf(
-                "Origin" to "https://www.imdb.com",
-                "Referer" to "https://www.imdb.com/",
-                "x-imdb-client-name" to "imdb-web-next",
-                "x-imdb-user-country" to "DE",
-                "x-imdb-user-language" to "de-DE"
-            )
-        )
+        val raw = Net.apiPostJson(ENDPOINT, body, headers)
         val root = runCatching { Net.json.parseToJsonElement(raw).jsonObject }.getOrNull()
             ?: throw IOException("IMDb")
         if (root["errors"] != null) throw IOException("IMDb")
@@ -51,5 +67,9 @@ class ImdbGraphqlClient {
             out.add(ExternalTitle(text, year))
         }
         return out
+    }
+
+    private companion object {
+        const val ENDPOINT = "https://api.graphql.imdb.com/"
     }
 }

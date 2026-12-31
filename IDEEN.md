@@ -1022,6 +1022,14 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.154 (31.12.2026)
+
+- Wertungen: Die Detailseite und der Infodialog zeigen jetzt Bewertungen. Filme und Serien zeigen IMDb (mit Stimmenzahl) und TMDB, Anime AniList (als Prozentwert) und TMDB. Beim Öffnen des Infodialogs und der Detailseite werden die Wertungen sofort mit abgerufen und gespeichert.
+- Cover: Geladene Wertungen erscheinen als kurzes Abzeichen oben rechts auf dem Cover (z. B. „★ 8,3“ oder „★ 84 %“).
+- Ohne externe Metadaten: Ist „Externe Metadaten verwenden“ aus, fragt Nova nichts ab und nutzt nur eine Wertung, die die Quelle selbst liefert (z. B. als „★ 7,5“).
+- Tests: Unit-Tests prüfen das Lesen der Wertungen bei IMDb, TMDB und AniList, die Anzeigeformatierung und das Speichern.
+- Hinweis: Die Darstellung auf echten Geräten steht aus; die Änderung ist über Unit-Tests, Lint und den Bau geprüft.
+
 ## Stand 0.9.153 (31.12.2026)
 
 - Handy: Die untere Leiste mit „Start“, „Meine Liste“ und „Einstellungen“ ist jetzt flacher. Ihre Höhe richtet sich nach der Bildschirmhöhe und liegt zwischen 48 und 60 dp; die System-Leiste bleibt frei.

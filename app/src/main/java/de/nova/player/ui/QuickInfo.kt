@@ -100,13 +100,17 @@ internal class QuickInfoState(
                 if (seq != infoSeq) return@launch
                 if (cached != null) {
                     infoState = Load.Ok(cached)
+                    app.ensureRatings(card.kind, cached, card.source)
                     return@launch
                 }
                 val fetched = Sources.byId(card.source).details(card.url)
                 val normalized = if (fetched.kind == card.kind) fetched
                 else fetched.copy(kind = card.kind)
                 withContext(Dispatchers.IO) { app.cache.putDetails(card.url, normalized) }
-                if (seq == infoSeq) infoState = Load.Ok(normalized)
+                if (seq == infoSeq) {
+                    infoState = Load.Ok(normalized)
+                    app.ensureRatings(card.kind, normalized, card.source)
+                }
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {

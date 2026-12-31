@@ -1155,9 +1155,10 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
         text = "Aus (Standard): keine Abfragen bei TMDB, MDBList oder IMDb. " +
             "Es gelten nur die Angaben der Quelle. Beim Öffnen eines zweifelhaften " +
             "Anime-Titels prüft Nova einmalig Kitsu und springt bei einer Dublette " +
-            "zur passenden Seite. An: Beim Abspielen werden Kennungen und " +
-            "Metadaten extern abgefragt. Sind Skip-Dienste an, läuft diese Abfrage " +
-            "automatisch als Abhängigkeit mit.",
+            "zur passenden Seite. An: Beim Abspielen und beim Öffnen der Infoseite " +
+                "werden Kennungen, Metadaten und Wertungen extern abgefragt. Sind " +
+                "Skip-Dienste an, läuft diese Abfrage automatisch als Abhängigkeit mit. " +
+                "Ist sie aus, zeigt Nova nur eine Wertung, die die Quelle selbst liefert.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
@@ -1187,7 +1188,8 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
                         settings.metadataServicesEnabled ->
                             "Schaltet die externen Abfragen ab. Danach gelten nur die Angaben der Quelle."
                         else ->
-                            "Fragt Kennungen und Metadaten bei TMDB, MDBList und IMDb ab. Das passiert beim Abspielen."
+                            "Fragt Kennungen, Metadaten und Wertungen bei TMDB, MDBList, IMDb und AniList ab. " +
+                                "Das passiert beim Abspielen und beim Öffnen der Infoseite."
                     }
                 )
         )

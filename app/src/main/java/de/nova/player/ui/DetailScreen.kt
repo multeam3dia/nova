@@ -103,6 +103,8 @@ import de.nova.player.data.WatchEntry
 import de.nova.player.data.WatchLogic
 import de.nova.player.metadata.ExternalIds
 import de.nova.player.metadata.MetadataStore
+import de.nova.player.metadata.RatingsLogic
+import de.nova.player.metadata.TitleRatings
 import de.nova.player.source.SeriesAnimeFilter
 import de.nova.player.source.Sources
 import de.nova.player.source.Trailers
@@ -228,6 +230,7 @@ fun DetailScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val app = context.applicationContext as NovaApp
+    val ratingsMap by app.ratings.collectAsState()
     fun openExternalTrailer(link: String): Boolean {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link))
         if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -387,6 +390,11 @@ fun DetailScreen(
 
     val loaded = (details as? Load.Ok)?.value
     val loadedEpisodes = (episodes as? Load.Ok)?.value
+    // Ratings load when the title opens, so the info is complete right away.
+    LaunchedEffect(loaded?.url, activeSource.id, offline) {
+        val d = loaded ?: return@LaunchedEffect
+        if (!offline) app.ensureRatings(kind, d, activeSource.id)
+    }
     // Similar titles from the same catalog, only while online and with a loaded title.
     LaunchedEffect(
         loaded?.url,
@@ -566,6 +574,15 @@ fun DetailScreen(
             is Load.Fail -> if (offline) ErrorBox(s.message) else ErrorBox(s.message) { attempt++ }
             is Load.Ok -> {
                 val d = s.value
+                val ratingEntry = ratingsMap[d.url] ?: TitleRatings(
+                    key = d.url,
+                    source = RatingsLogic.parseSource(d.rating)
+                )
+                val ratingLine = RatingsLogic.detailLine(
+                    ratingEntry,
+                    settings.metadataServicesEnabled,
+                    kind
+                )
                 val listState = rememberLazyListState()
                 // A focus jump up from the episodes scrolls right to the top,
                 // so the cover is fully visible again, not only the first button.
@@ -650,6 +667,7 @@ fun DetailScreen(
                     item(key = "header", contentType = "header") {
                         Header(
                             d = d,
+                            ratingLine = ratingLine,
                             posterFallback = posterFallback,
                             library = library,
                             resume = resume,
@@ -1171,6 +1189,7 @@ fun DetailScreen(
 @Composable
 private fun Header(
     d: Details,
+    ratingLine: String = "",
     posterFallback: String?,
     library: LibraryStore,
     resume: ProgressEntry?,
@@ -1232,7 +1251,13 @@ private fun Header(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
-                val meta = listOfNotNull(d.year, d.rating, d.extra)
+                val meta = listOfNotNull(
+                    d.year,
+                    d.rating?.takeIf {
+                        ratingLine.isBlank() || RatingsLogic.parseSource(it) == null
+                    },
+                    d.extra
+                )
                     .filter { it.isNotBlank() }
                     .joinToString(" · ")
                 if (meta.isNotBlank()) {
@@ -1240,6 +1265,14 @@ private fun Header(
                         text = meta,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+                if (ratingLine.isNotBlank()) {
+                    Text(
+                        text = ratingLine,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(top = 4.dp)
                     )
                 }

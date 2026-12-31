@@ -2,6 +2,7 @@ package de.nova.player.data
 
 import de.nova.player.core.Card
 import de.nova.player.core.Details
+import de.nova.player.metadata.RatingsLogic
 
 /** Texts and timings for the quick info shown over a title in the lists. */
 object TitleInfoLogic {
@@ -19,9 +20,18 @@ object TitleInfoLogic {
     fun title(card: Card, details: Details?): String =
         details?.title?.takeIf { it.isNotBlank() } ?: card.title
 
-    /** Year, rating and extra info, like the line on the title page. */
-    fun meta(details: Details?): String = cleanList(
-        listOfNotNull(details?.year, details?.rating, details?.extra)
+    /**
+     * Year, rating and extra info, like the line on the title page. With a
+     * rating line, a numeric source rating is hidden there and shown as a star.
+     */
+    fun meta(details: Details?, hasRatingLine: Boolean = false): String = cleanList(
+        listOfNotNull(
+            details?.year,
+            details?.rating?.takeIf {
+                !hasRatingLine || RatingsLogic.parseSource(it) == null
+            },
+            details?.extra
+        )
     ).joinToString(" · ")
 
     /** Genres of the title, separated with commas. */

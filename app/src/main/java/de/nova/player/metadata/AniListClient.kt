@@ -65,6 +65,18 @@ class AniListClient {
         return Trailers.youtubeWatch(trailer["id"]?.jsonPrimitive?.contentOrNull.orEmpty())
     }
 
+    /** Average score of one anime on the 0 to 100 scale, or null when it has none. */
+    suspend fun rating(malId: Int): Int? {
+        val body = buildJsonObject {
+            put("query", RATING_QUERY)
+            putJsonObject("variables") { put("idMal", malId) }
+        }.toString()
+        val root = parse(Net.apiPostJson(URL, body))
+        if (root["errors"] != null) throw IOException("AniList")
+        val media = (root["data"] as? JsonObject)?.get("Media") as? JsonObject ?: return null
+        return media["averageScore"]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 }
+    }
+
     private fun parse(raw: String): JsonObject =
         runCatching { Net.json.parseToJsonElement(raw).jsonObject }.getOrNull()
             ?: throw IOException("AniList")
@@ -72,6 +84,8 @@ class AniListClient {
     private companion object {
         const val URL = "https://graphql.anilist.co"
         val FORMATS = setOf("TV", "TV_SHORT", "MOVIE", "OVA", "ONA", "SPECIAL")
+        const val RATING_QUERY =
+            "query (\$idMal: Int) { Media(idMal: \$idMal, type: ANIME) { averageScore } }"
         const val TRAILER_QUERY =
             "query (\$idMal: Int) { Media(idMal: \$idMal, type: ANIME) { trailer { id site } } }"
         val RECOMMENDATIONS_QUERY = """

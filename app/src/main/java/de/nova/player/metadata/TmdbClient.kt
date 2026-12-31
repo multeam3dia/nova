@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -402,6 +403,15 @@ class TmdbClient(private val token: String) : MetadataProvider {
             if (bestLink != null) return bestLink
         }
         return null
+    }
+
+    /** TMDB rating and vote count of one title, or null when it has none. */
+    suspend fun rating(tmdbId: Int, kind: Kind): RatingValue? {
+        val root = get("/${tmdbType(kind)}/$tmdbId?language=de-DE")
+        val average = root["vote_average"]?.jsonPrimitive?.doubleOrNull ?: return null
+        if (average <= 0.0) return null
+        val count = root["vote_count"]?.jsonPrimitive?.intOrNull
+        return RatingValue(average, count)
     }
 
     companion object {

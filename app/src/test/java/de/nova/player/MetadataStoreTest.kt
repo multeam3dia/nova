@@ -7,7 +7,9 @@ import de.nova.player.metadata.MetadataOrigin
 import de.nova.player.metadata.MetadataReport
 import de.nova.player.metadata.MetadataStatus
 import de.nova.player.metadata.MetadataStore
+import de.nova.player.metadata.RatingValue
 import de.nova.player.metadata.TitleMetadata
+import de.nova.player.metadata.TitleRatings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -65,5 +67,34 @@ class MetadataStoreTest {
         assertNull(store.reports().firstOrNull { it.record.key == "k0" })
         store.putReport(MetadataReport(rec(1).copy(status = MetadataStatus.KEPT)))
         assertEquals(MetadataStatus.KEPT, store.reports().first { it.record.key == "k1" }.record.status)
+    }
+
+    @Test
+    fun ratingsSurviveReloadAndAreCapped() {
+        var file: String? = null
+        fun store() = MetadataStore(read = { file }, write = { file = it })
+        store().putRatings(
+            TitleRatings(
+                key = "k",
+                imdb = RatingValue(8.7, 2123456),
+                tmdb = RatingValue(8.2, 20000),
+                anilist = 84,
+                source = 7.5,
+                updatedAt = 10
+            )
+        )
+        val again = store()
+        val rating = again.getRatings("k")
+        assertEquals(8.7, rating?.imdb?.value ?: 0.0, 0.0001)
+        assertEquals(2123456, rating?.imdb?.count)
+        assertEquals(84, rating?.anilist)
+        assertEquals(7.5, rating?.source ?: 0.0, 0.0001)
+        assertEquals("k", again.allRatings()["k"]?.key)
+
+        for (i in 0..MetadataStore.MAX_RATINGS) {
+            again.putRatings(TitleRatings(key = "r$i", updatedAt = i.toLong() + 100))
+        }
+        assertEquals(MetadataStore.MAX_RATINGS, again.allRatings().size)
+        assertNull(again.getRatings("k"))
     }
 }
