@@ -47,11 +47,20 @@ class RatingsLogicTest {
             "IMDb 8,7 (2.123.456)",
             RatingsLogic.detailLine(film, metadataEnabled = true, kind = Kind.MOVIE)
         )
-        val tmdbOnly = TitleRatings(key = "t", tmdb = RatingValue(8.2, 20000), source = 7.5)
+        val tmdbOnly = TitleRatings(key = "t", tmdb = RatingValue(8.2, 20000))
         assertEquals("★ 8,2", RatingsLogic.coverBadge(tmdbOnly, metadataEnabled = true, kind = Kind.MOVIE))
         assertEquals(
             "TMDB 8,2 (20.000)",
             RatingsLogic.detailLine(tmdbOnly, metadataEnabled = true, kind = Kind.MOVIE)
+        )
+        val sourceOverTmdb = TitleRatings(key = "s", tmdb = RatingValue(8.2, 20000), source = 7.5)
+        assertEquals(
+            "★ 7,5",
+            RatingsLogic.coverBadge(sourceOverTmdb, metadataEnabled = true, kind = Kind.MOVIE)
+        )
+        assertEquals(
+            "★ 7,5",
+            RatingsLogic.detailLine(sourceOverTmdb, metadataEnabled = true, kind = Kind.MOVIE)
         )
         val anime = TitleRatings(
             key = "a",

@@ -313,6 +313,45 @@ class MetadataResolver(
                 }
             }
         }
+        // TMDB can know a title without an IMDb link. Then a direct IMDb title
+        // search fills the missing ID, so the IMDb rating is used.
+        val assignedStatus = finalStatus == MetadataStatus.CONFIRMED ||
+            finalStatus == MetadataStatus.CORRECTED ||
+            finalStatus == MetadataStatus.FILLED ||
+            finalStatus == MetadataStatus.KEPT
+        val hasOtherIdentity = finalIds.tmdb != null || finalIds.mal != null ||
+            finalIds.tvdb != null
+        if (assignedStatus && hasOtherIdentity &&
+            !MetadataMatcher.isValidImdb(finalIds.imdb) && query.title.isNotBlank()
+        ) {
+            val started = System.currentTimeMillis()
+            try {
+                val hits = imdb.search(query.title, query.year, query.kind)
+                val found = MetadataMatcher.matchingImdbId(query.title, query.year, query.kind, hits)
+                if (found != null) {
+                    finalIds = finalIds.copy(imdb = found)
+                    finalEvidence = (finalEvidence + "imdb_title_lookup").distinct()
+                    if (finalNote == "identified_without_imdb") finalNote = null
+                    trace(
+                        "IMDb-Titelsuche: Treffer $found in " +
+                            "${System.currentTimeMillis() - started} ms"
+                    )
+                } else {
+                    finalEvidence = (finalEvidence + "imdb_title_missing").distinct()
+                    trace(
+                        "IMDb-Titelsuche: kein eindeutiger Treffer (${hits.size} Treffer) in " +
+                            "${System.currentTimeMillis() - started} ms"
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                trace(
+                    "IMDb-Titelsuche: Fehler ${t.javaClass.simpleName}: ${t.message.orEmpty()} " +
+                        "in ${System.currentTimeMillis() - started} ms"
+                )
+            }
+        }
         trace(
             "Entscheidung: Status=${finalStatus.name}, Notiz=${finalNote ?: "-"}, " +
                 "Kandidaten=${candidates.size}, IDs ${TitleDiagnose.ids(finalIds)}"

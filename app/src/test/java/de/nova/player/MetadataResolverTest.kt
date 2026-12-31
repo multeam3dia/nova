@@ -582,6 +582,87 @@ class MetadataResolverTest {
     }
 
     @Test
+    fun tmdbWithoutImdbGetsImdbFromTitleSearch() = runBlocking {
+        val tmdb = FakeProvider(
+            MetadataOrigin.TMDB,
+            hits = listOf(
+                MetadataCandidate(
+                    "Die Prinzessin aus Glas", 2026, MediaType.MOVIE,
+                    ExternalIds(tmdb = 1571895)
+                )
+            )
+        )
+        val imdb = FakeProvider(
+            MetadataOrigin.IMDB,
+            hits = listOf(
+                MetadataCandidate(
+                    "Die Prinzessin aus Glas", 2026, MediaType.MOVIE,
+                    ExternalIds(imdb = "tt53801143")
+                )
+            )
+        )
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val q = MetadataQuery(
+            "https://filmo.to/movies/die-prinzessin-aus-glas", "Die Prinzessin aus Glas", 2026,
+            Kind.MOVIE, SourceId.FILMO, null
+        )
+        val result = MetadataResolver(imdb, null, MetadataCorrections(), store, tmdb = tmdb)
+            .resolve(q)
+        assertEquals(MetadataStatus.FILLED, result.status)
+        assertEquals(1571895, result.ids.tmdb)
+        assertEquals("tt53801143", result.ids.imdb)
+        assertNull(result.note)
+        assertTrue(result.evidence.contains("imdb_title_lookup"))
+        assertEquals("tt53801143", store.get(q.key)?.ids?.imdb)
+    }
+
+    @Test
+    fun imdbTitleSearchRejectsWrongYear() = runBlocking {
+        val tmdb = FakeProvider(
+            MetadataOrigin.TMDB,
+            hits = listOf(
+                MetadataCandidate(
+                    "Die Prinzessin aus Glas", 2026, MediaType.MOVIE,
+                    ExternalIds(tmdb = 1571895)
+                )
+            )
+        )
+        val imdb = FakeProvider(
+            MetadataOrigin.IMDB,
+            hits = listOf(
+                MetadataCandidate(
+                    "Die Prinzessin aus Glas", 1990, MediaType.MOVIE,
+                    ExternalIds(imdb = "tt0000001")
+                )
+            )
+        )
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val q = MetadataQuery(
+            "https://filmo.to/movies/die-prinzessin-aus-glas", "Die Prinzessin aus Glas", 2026,
+            Kind.MOVIE, SourceId.FILMO, null
+        )
+        val result = MetadataResolver(imdb, null, MetadataCorrections(), store, tmdb = tmdb)
+            .resolve(q)
+        assertEquals(1571895, result.ids.tmdb)
+        assertNull(result.ids.imdb)
+        assertTrue(result.evidence.contains("imdb_title_missing"))
+    }
+
+    @Test
+    fun cachedTmdbOnlyRecordIsDueForImdbFillOnce() {
+        val record = TitleMetadata(
+            "https://filmo.to/movies/die-prinzessin-aus-glas", "Die Prinzessin aus Glas", 2026,
+            Kind.MOVIE, SourceId.FILMO, null, ExternalIds(tmdb = 1571895),
+            MetadataStatus.FILLED, MetadataOrigin.TMDB, 1000L, null
+        )
+        assertTrue(MetadataPolicy.isDue(record, 2000L, false))
+        val checked = record.copy(evidence = listOf("imdb_title_missing"))
+        assertFalse(MetadataPolicy.isDue(checked, 2000L, false))
+    }
+
+    @Test
     fun freshRecordSkipsNetworkAndForceRepeats() = runBlocking {
         val mdb = FakeProvider(MetadataOrigin.MDBLIST, hits = listOf(MetadataCandidate("Solo Leveling", 2024, MediaType.SHOW, ExternalIds(imdb = "tt21209876", mal = 52299))))
         var file: String? = null

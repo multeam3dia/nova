@@ -35,8 +35,9 @@ object RatingsLogic {
         if (metadataEnabled) {
             val value = when {
                 kind == Kind.ANIME && r.anilist != null -> "${r.anilist} %"
-                r.imdb != null -> formatScore(r.imdb.value)
-                r.tmdb != null -> formatScore(r.tmdb.value)
+                r.imdb != null && r.imdb.value > 0.0 -> formatScore(r.imdb.value)
+                r.source != null -> formatScore(r.source)
+                r.tmdb != null && r.tmdb.value > 0.0 -> formatScore(r.tmdb.value)
                 else -> null
             }
             if (value != null) return "★ $value"
@@ -44,7 +45,7 @@ object RatingsLogic {
         return r.source?.let { "★ ${formatScore(it)}" }
     }
 
-    /** Rating line for the title page and the info dialog. TMDB only when IMDb is missing. */
+    /** Rating line for the title page and the info dialog. TMDB only without IMDb and source rating. */
     fun detailLine(ratings: TitleRatings?, metadataEnabled: Boolean, kind: Kind): String {
         val r = ratings ?: return ""
         val parts = ArrayList<String>()
@@ -53,6 +54,8 @@ object RatingsLogic {
                 parts.add("AniList ${r.anilist} %")
             } else if (r.imdb != null && r.imdb.value > 0.0) {
                 addNamed(parts, "IMDb", r.imdb)
+            } else if (r.source != null) {
+                parts.add("★ ${formatScore(r.source)}")
             } else {
                 addNamed(parts, "TMDB", r.tmdb)
             }

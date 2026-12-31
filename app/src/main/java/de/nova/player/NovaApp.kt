@@ -1005,6 +1005,10 @@ class NovaApp : Application(), ImageLoaderFactory {
                     val prefs = settings.flow.first()
                     val now = System.currentTimeMillis()
                     val old = metadata.getRatings(key)
+                    val record = metadata.get(key)
+                    val imdbTitleChecked = record?.evidence?.any {
+                        it == "imdb_title_missing" || it == "imdb_title_lookup"
+                    } == true
                     if (!prefs.metadataServicesEnabled) {
                         val value = when {
                             old == null -> TitleRatings(key = key, source = sourceScore, updatedAt = now)
@@ -1017,7 +1021,8 @@ class NovaApp : Application(), ImageLoaderFactory {
                         return@launch
                     }
                     if (old != null && RatingsLogic.hasExternal(old) &&
-                        now - old.updatedAt in 0 until RatingsLogic.TTL_MS
+                        now - old.updatedAt in 0 until RatingsLogic.TTL_MS &&
+                        (kind == Kind.ANIME || old.imdb != null || imdbTitleChecked)
                     ) {
                         val value = if (sourceScore != null && old.source != sourceScore) {
                             old.copy(source = sourceScore)
@@ -1026,14 +1031,13 @@ class NovaApp : Application(), ImageLoaderFactory {
                         publishRating(value)
                         return@launch
                     }
-                    val record = metadata.get(key)
                     var imdbId = (details.imdbId ?: record?.ids?.imdb)
                         ?.takeIf { MetadataMatcher.isValidImdb(it) }
                     var tmdbId = details.tmdbId ?: record?.ids?.tmdb
                     var malId = record?.ids?.mal
                     val needsResolve = record == null ||
                         (kind == Kind.ANIME && malId == null) ||
-                        (kind != Kind.ANIME && imdbId == null && tmdbId == null)
+                        (kind != Kind.ANIME && imdbId == null)
                     if (needsResolve) {
                         val resolved = try {
                             metadataService.resolve(kind, key, details.title, source)?.ids

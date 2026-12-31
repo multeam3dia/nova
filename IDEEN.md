@@ -1022,6 +1022,14 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.157 (31.12.2026)
+
+- Wertungen: Hat ein Titel bei TMDB keine IMDb-Kennung, sucht Nova zusätzlich bei IMDb nach Titel und Jahr. Die IMDb-Wertung wird dadurch auch für Titel wie „Die Prinzessin aus Glas“ gefunden und angezeigt.
+- Wertungen: Bei Anime gilt AniList, sonst IMDb. Fehlt die IMDb-Wertung, zeigt Nova die Wertung der Quellseite. TMDB erscheint nur, wenn auch die Quellseite keine Wertung hat.
+- Zuordnung: Gespeicherte Titel ohne IMDb-Kennung werden einmal neu geprüft und mit der IMDb-Kennung ergänzt.
+- Tests: Unit-Tests prüfen die IMDb-Titelsuche, die Ablehnung falscher Jahre, die einmalige Nachprüfung alter Datensätze und die neue Wertungsauswahl.
+- Hinweis: Die Darstellung auf echten Geräten steht aus; die Änderung ist über Unit-Tests, Lint und den Bau geprüft.
+
 ## Stand 0.9.156 (31.12.2026)
 
 - Wertungen: Die Filmquelle liefert jetzt die IMDb-Wertung von der Titelseite (z. B. „IMDb 5,7/10“). Damit erscheinen Wertungen der Filmquelle und der zweiten Filmquelle auch bei ausgeschalteten Metadaten.

@@ -25,6 +25,34 @@ object MetadataMatcher {
 
     fun isValidImdb(id: String?): Boolean = id != null && IMDB.matches(id)
 
+    /**
+     * Finds one IMDb ID in a title search result. A hit counts only with a very
+     * similar title, a fitting year and a matching media type. Two different
+     * IDs stay unused.
+     */
+    fun matchingImdbId(
+        title: String,
+        year: Int?,
+        kind: Kind,
+        candidates: List<MetadataCandidate>
+    ): String? {
+        val allowed = when (kind) {
+            Kind.MOVIE -> setOf(MediaType.MOVIE)
+            Kind.SERIES -> setOf(MediaType.SHOW)
+            Kind.ANIME -> setOf(MediaType.MOVIE, MediaType.SHOW)
+        }
+        val found = candidates.filter { candidate ->
+            val score = similarity(title, candidate.title)
+            val yearOk = if (year == null) {
+                score >= 0.999
+            } else {
+                candidate.year != null && abs(year - candidate.year) <= 1
+            }
+            isValidImdb(candidate.ids.imdb) && candidate.type in allowed && score >= 0.94 && yearOk
+        }.mapNotNull { it.ids.imdb }.distinct()
+        return found.singleOrNull()
+    }
+
     /** Removes a trailing release year in parentheses, as AniWorld often puts it in the title. */
     fun cleanTitle(title: String): String = TitleText.cleanTitle(title)
 
