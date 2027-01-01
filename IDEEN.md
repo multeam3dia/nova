@@ -1022,6 +1022,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.165 (01.01.2027)
+
+- Trailer: Externe Trailer werden nur genutzt, wenn die Quelle keinen direkten Trailer liefert. Ein Video auf der Titelseite hat Vorrang. Hat die Quelle nur einen Link auf eine Seite, liest Nova zuerst deren eingebettetes Video; erst wenn dabei kein Video herauskommt, ersetzt ein externer Trailer den Seiten-Link.
+- Trailer: Bei Anime gilt das auch für Seiten-Links: Bleibt trotz Extraktion nur der Seiten-Aufruf übrig, sucht Nova bei eingeschalteten externen Trailern zuerst einen externen Video-Trailer. Findet sie keinen, öffnet der Knopf wie bisher die Seite. Ohne eingeschaltete externe Trailer bleibt alles wie bisher.
+- Tests: Unit-Tests prüfen die Reihenfolge: Quellvideo vor Seitensuche, Seitensuche vor externem Trailer, Seiten-Link als Rückfall und keinen externen Aufruf bei ausgeschalteter Option.
+- Hinweis: Echte Gerätetests für den Trailer-Knopf stehen aus; die Änderung ist über Unit-Tests, Lint und den Bau geprüft.
+
 ## Stand 0.9.164 (01.01.2027)
 
 - Wertungen: Neue Wertungen und Altersfreigaben werden gebündelt gespeichert. Mehrere Änderungen kurz hintereinander lösen höchstens einen Schreibvorgang des Metadaten-Speichers pro Sekunde aus, statt bei jeder Wertung die ganze Datei neu zu serialisieren. Das gilt vor allem beim Laden der Kacheln.

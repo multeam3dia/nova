@@ -26,12 +26,85 @@ class ExternalTrailerTest {
         kind = Kind.MOVIE, tmdbId = tmdbId
     )
 
-    @Test fun shouldFetchExternalOnlyWithoutLocalLinkWhenEnabledAndOnline() {
+    @Test fun shouldFetchExternalOnlyWithoutDirectSourceTrailerWhenEnabledAndOnline() {
         assertTrue(ExternalTrailer.shouldFetchExternal(null, true, false))
         assertTrue(ExternalTrailer.shouldFetchExternal("", true, false))
+        assertTrue(ExternalTrailer.shouldFetchExternal("https://anime-seite.test/titel", true, false))
         assertFalse(ExternalTrailer.shouldFetchExternal("https://www.youtube.com/watch?v=abc123", true, false))
         assertFalse(ExternalTrailer.shouldFetchExternal(null, false, false))
+        assertFalse(ExternalTrailer.shouldFetchExternal("https://anime-seite.test/titel", false, false))
         assertFalse(ExternalTrailer.shouldFetchExternal(null, true, true))
+    }
+
+    @Test fun sourcePageVideoWinsOverExternalTrailer() = runBlocking {
+        var extracted = 0
+        var external = 0
+        val link = ExternalTrailer.pickTrailer(
+            local = "https://anime-seite.test/trailer",
+            externalEnabled = true,
+            offline = false,
+            extractLocal = { page ->
+                extracted += 1
+                assertEquals("https://anime-seite.test/trailer", page)
+                "https://www.youtube.com/watch?v=fromPage1"
+            },
+            loadExternal = {
+                external += 1
+                "https://www.youtube.com/watch?v=external"
+            }
+        )
+        assertEquals("https://www.youtube.com/watch?v=fromPage1", link)
+        assertEquals(1, extracted)
+        assertEquals(0, external)
+    }
+
+    @Test fun externalTrailerReplacesAnimePageWithoutEmbeddedVideo() = runBlocking {
+        val link = ExternalTrailer.pickTrailer(
+            local = "https://anime-seite.test/trailer",
+            externalEnabled = true,
+            offline = false,
+            extractLocal = { null },
+            loadExternal = { "https://www.youtube.com/watch?v=anilist123" }
+        )
+        assertEquals("https://www.youtube.com/watch?v=anilist123", link)
+    }
+
+    @Test fun sourcePageStaysFallbackWithoutExternalTrailer() = runBlocking {
+        val page = ExternalTrailer.pickTrailer(
+            local = "https://anime-seite.test/trailer",
+            externalEnabled = true,
+            offline = false,
+            extractLocal = { null },
+            loadExternal = { null }
+        )
+        assertEquals("https://anime-seite.test/trailer", page)
+        val off = ExternalTrailer.pickTrailer(
+            local = "https://anime-seite.test/trailer",
+            externalEnabled = false,
+            offline = false,
+            extractLocal = { null },
+            loadExternal = { throw AssertionError("kein externer Aufruf bei aus") }
+        )
+        assertEquals("https://anime-seite.test/trailer", off)
+        val offline = ExternalTrailer.pickTrailer(
+            local = "https://anime-seite.test/trailer",
+            externalEnabled = true,
+            offline = true,
+            extractLocal = { throw AssertionError("keine Seitensuche offline") },
+            loadExternal = { throw AssertionError("kein externer Aufruf offline") }
+        )
+        assertEquals("https://anime-seite.test/trailer", offline)
+    }
+
+    @Test fun directSourceVideoMakesNoExternalRequest() = runBlocking {
+        val link = ExternalTrailer.pickTrailer(
+            local = "https://www.youtube.com/watch?v=source123",
+            externalEnabled = true,
+            offline = false,
+            extractLocal = { throw AssertionError("keine Seitensuche bei Video") },
+            loadExternal = { throw AssertionError("kein externer Aufruf bei Quellvideo") }
+        )
+        assertEquals("https://www.youtube.com/watch?v=source123", link)
     }
 
     @Test fun movieTrailerUsesTmdbAndIsCached() = runBlocking {

@@ -1070,7 +1070,8 @@ private fun DiscoverSettings(store: SettingsStore, settings: Settings) {
             "für Serien IMDb (Rückfall TMDB) und für Anime AniList. Sie erscheinen nur, wenn " +
             "sie im Bestand sind. Ausgeschaltet nutzt Nova die Genre-Vorschläge der Quelle. " +
             "Trailer kommen standardmäßig von der Titelseite; eingeschaltet sucht Nova " +
-            "externe Trailer erst beim Klick auf den Knopf.",
+            "externe Trailer erst beim Klick auf den Knopf, wenn die Titelseite keinen " +
+            "direkten Trailer liefert.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
@@ -1125,7 +1126,7 @@ private fun DiscoverSettings(store: SettingsStore, settings: Settings) {
                         "Schaltet die externen Trailer aus. Nova zeigt nur Trailer von der Titelseite."
                     } else {
                         "Schaltet die externen Trailer ein. Sucht Trailer erst beim Klick auf den " +
-                            "Trailer-Knopf, wenn die Quelle keinen nennt."
+                            "Trailer-Knopf, wenn die Quelle keinen direkten Trailer liefert."
                     }
                 )
         )

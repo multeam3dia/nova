@@ -699,61 +699,62 @@ fun DetailScreen(
                             trailerBusy = trailerBusy,
                             onTrailer = {
                                 val local = d.trailerUrl?.takeIf { it.isNotBlank() }
-                                // A source link to another page is only the fallback
-                                // when the external trailer is off or finds nothing.
+                                // A source video wins. A source page is read first:
+                                // only when it yields no video does an external trailer
+                                // replace the page link.
                                 if (local != null && Trailers.isVideo(local)) {
                                     openTrailer(local)
                                 } else if (!offline && !trailerBusy) {
                                     scope.launch {
                                         trailerBusy = true
                                         try {
-                                            var link: String? = null
                                             var failed = false
-                                            if (settings.externalTrailersEnabled) {
-                                                try {
-                                                    val storedIds = metaFor(d)?.ids
-                                                    link = app.externalTrailer.load(
-                                                        kind = kind,
-                                                        details = d,
-                                                        ids = storedIds,
-                                                        resolveIds = { resolveIdsFor(d) },
-                                                        tmdb = app.tmdbClient()
-                                                    )
-                                                } catch (c: CancellationException) {
-                                                    throw c
-                                                } catch (t: Throwable) {
-                                                    failed = true
-                                                    Diagnose.record(
-                                                        "Trailer",
-                                                        "Art=${kind.name}, Quelle=${activeSource.id.name}, " +
-                                                            "Titel-Slug=${TitleDiagnose.slug(activeUrl)}",
-                                                        t
-                                                    )
-                                                }
+                                            fun recordFailure(t: Throwable) {
+                                                failed = true
+                                                Diagnose.record(
+                                                    "Trailer",
+                                                    "Art=${kind.name}, Quelle=${activeSource.id.name}, " +
+                                                        "Titel-Slug=${TitleDiagnose.slug(activeUrl)}",
+                                                    t
+                                                )
                                             }
-                                            // The trailer page of the source embeds the
-                                            // video. Derive its video link and play it.
-                                            if (link == null && local != null) {
-                                                link = try {
-                                                    Trailers.resolve(local, referer = activeUrl)
-                                                } catch (c: CancellationException) {
-                                                    throw c
-                                                } catch (t: Throwable) {
-                                                    failed = true
-                                                    Diagnose.record(
-                                                        "Trailer",
-                                                        "Art=${kind.name}, Quelle=${activeSource.id.name}, " +
-                                                            "Titel-Slug=${TitleDiagnose.slug(activeUrl)}",
-                                                        t
-                                                    )
-                                                    null
+                                            val link = ExternalTrailer.pickTrailer(
+                                                local = local,
+                                                externalEnabled = settings.externalTrailersEnabled,
+                                                offline = offline,
+                                                extractLocal = { page ->
+                                                    try {
+                                                        Trailers.resolve(page, referer = activeUrl)
+                                                    } catch (c: CancellationException) {
+                                                        throw c
+                                                    } catch (t: Throwable) {
+                                                        recordFailure(t)
+                                                        null
+                                                    }
+                                                },
+                                                loadExternal = {
+                                                    try {
+                                                        val storedIds = metaFor(d)?.ids
+                                                        app.externalTrailer.load(
+                                                            kind = kind,
+                                                            details = d,
+                                                            ids = storedIds,
+                                                            resolveIds = { resolveIdsFor(d) },
+                                                            tmdb = app.tmdbClient()
+                                                        )
+                                                    } catch (c: CancellationException) {
+                                                        throw c
+                                                    } catch (t: Throwable) {
+                                                        recordFailure(t)
+                                                        null
+                                                    }
                                                 }
+                                            )
+                                            when {
+                                                link != null -> openTrailer(link)
+                                                failed -> showNote("Trailer konnte nicht geladen werden.")
+                                                else -> showNote("Kein Trailer gefunden.")
                                             }
-                                            if (link != null) openTrailer(link)
-                                            else if (local != null) openTrailer(local)
-                                            else if (failed) {
-                                                showNote("Trailer konnte nicht geladen werden.")
-                                            } else showNote("Kein Trailer gefunden.")
                                         } finally {
                                             trailerBusy = false
                                         }
