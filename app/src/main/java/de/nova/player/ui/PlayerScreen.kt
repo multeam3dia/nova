@@ -918,6 +918,7 @@ fun PlayerScreen(
             }
         )
         if (!skipServicesEnabled) {
+            logPlayer(null)
             Diagnose.log("Skip", "${titleContext()}; Modus=lokal; keine Skip-Dienste")
             skipStamps = emptyList()
             return@LaunchedEffect

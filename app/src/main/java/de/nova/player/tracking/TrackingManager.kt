@@ -68,6 +68,14 @@ class TrackingManager(
 
     private class SyncCounts(var unassigned: Int = 0)
 
+    private data class PendingPush(
+        val row: TrackingOutboxRow,
+        val title: TrackingTitle,
+        val target: TrackingTarget,
+        val intent: TrackingIntent,
+        val command: PushCommand
+    )
+
     private class ServiceRun(
         val service: TrackingService,
         val provider: TrackerProvider?,
@@ -1068,6 +1076,44 @@ class TrackingManager(
         val service = run.service
         val provider = run.provider
         val rows = store.pending(profile, service).sortedBy { it.id }
+        val batch = ArrayList<PendingPush>()
+        var authRefreshed = false
+        suspend fun sendItems(items: List<PendingPush>) {
+            val tracker = provider
+            if (items.isEmpty() || tracker == null) return
+            // One provider call per title: a failure or auth error for one title must
+            // not mark already sent changes of other titles for another attempt.
+            for ((_, group) in items.groupBy { it.command.ref }) {
+                val groupAuth = run.auth ?: return
+                var outcomes = pushBatch(tracker, service, groupAuth, group.map { it.command })
+                val authIndices = group.indices.filter { outcomes[it].status == PushStatus.AUTH }
+                if (authIndices.isNotEmpty() && !authRefreshed) {
+                    authRefreshed = true
+                    val refreshed = auth.refresh(profile, service)
+                    if (refreshed != null) {
+                        run.auth = refreshed
+                        val retried = pushBatch(
+                            tracker, service, refreshed,
+                            authIndices.map { group[it].command }
+                        )
+                        val next = outcomes.toMutableList()
+                        for ((slot, index) in authIndices.withIndex()) {
+                            next[index] = retried.getOrNull(slot) ?: PushOutcome(PushStatus.RETRY)
+                        }
+                        outcomes = next
+                    }
+                }
+                for ((index, item) in group.withIndex()) {
+                    applyPushOutcome(profile, run, item, outcomes[index])
+                }
+            }
+        }
+        suspend fun flushBatch() {
+            if (batch.isEmpty()) return
+            val items = batch.toList()
+            batch.clear()
+            sendItems(items)
+        }
         for (row in rows) {
             val intent = row.intent
             val scope = scopeOf(intent.kind)
@@ -1123,71 +1169,92 @@ class TrackingManager(
                 run.fail("Ungültig")
                 continue
             }
-            var outcome = pushOutcome(provider, service, run.auth ?: serviceAuth, command)
-            if (outcome.status == PushStatus.AUTH) {
-                val refreshed = auth.refresh(profile, service)
-                if (refreshed != null) {
-                    run.auth = refreshed
-                    outcome = pushOutcome(provider, service, refreshed, command)
-                }
+            val item = PendingPush(row, title, target, intent, command)
+            if (service != plan.imports(scope)) {
+                // Safety checks for parallel targets depend on earlier pushes, so
+                // these rows keep the sequential order and per-row baseline.
+                flushBatch()
+                sendItems(listOf(item))
+            } else {
+                batch += item
             }
-            when (outcome.status) {
-                PushStatus.OK, PushStatus.DUPLICATE -> {
-                    store.updateOutbox(row.id, OutboxState.SENT, 0L, null)
-                    updateBaselineAfterPush(profile, title, target, intent)
-                    run.pushed++
-                }
-                PushStatus.AUTH -> {
-                    store.updateOutbox(row.id, OutboxState.FAILED, row.nextAttemptAt, "Anmeldung erneuern")
-                    run.fail("Anmeldung erneuern")
-                }
-                PushStatus.RATE_LIMIT -> {
-                    val delayMs = outcome.retryAfterMs ?: 300_000L
-                    val message = outcome.message?.let { sanitizeText(it) } ?: "Zu viele Anfragen"
-                    store.updateOutbox(row.id, OutboxState.PENDING, now() + delayMs, message)
-                    run.fail(message)
-                }
-                PushStatus.RETRY -> {
-                    val message = outcome.message?.let { sanitizeText(it) } ?: "Netzwerkfehler"
-                    store.updateOutbox(
-                        row.id, OutboxState.PENDING,
-                        now() + TrackingOutboxPolicy.retryDelayMs(row.attempts), message
-                    )
-                    run.fail(message)
-                }
-                PushStatus.NOT_FOUND -> {
-                    store.updateOutbox(row.id, OutboxState.FAILED, row.nextAttemptAt, "Nicht gefunden")
-                    run.fail("Nicht gefunden")
-                }
-                PushStatus.INVALID -> {
-                    val message = outcome.message?.let { sanitizeText(it) } ?: "Ungültig"
-                    store.updateOutbox(row.id, OutboxState.FAILED, row.nextAttemptAt, message)
-                    run.fail(message)
-                }
+        }
+        flushBatch()
+    }
+
+    private suspend fun applyPushOutcome(
+        profile: String,
+        run: ServiceRun,
+        item: PendingPush,
+        outcome: PushOutcome
+    ) {
+        val row = item.row
+        val title = item.title
+        val target = item.target
+        val intent = item.intent
+        when (outcome.status) {
+            PushStatus.OK, PushStatus.DUPLICATE -> {
+                store.updateOutbox(row.id, OutboxState.SENT, 0L, null)
+                updateBaselineAfterPush(profile, title, target, intent)
+                run.pushed++
+            }
+            PushStatus.AUTH -> {
+                store.updateOutbox(row.id, OutboxState.FAILED, row.nextAttemptAt, "Anmeldung erneuern")
+                run.fail("Anmeldung erneuern")
+            }
+            PushStatus.RATE_LIMIT -> {
+                val delayMs = outcome.retryAfterMs ?: 300_000L
+                val message = outcome.message?.let { sanitizeText(it) } ?: "Zu viele Anfragen"
+                store.updateOutbox(row.id, OutboxState.PENDING, now() + delayMs, message)
+                run.fail(message)
+            }
+            PushStatus.RETRY -> {
+                val message = outcome.message?.let { sanitizeText(it) } ?: "Netzwerkfehler"
+                store.updateOutbox(
+                    row.id, OutboxState.PENDING,
+                    now() + TrackingOutboxPolicy.retryDelayMs(row.attempts), message
+                )
+                run.fail(message)
+            }
+            PushStatus.NOT_FOUND -> {
+                store.updateOutbox(row.id, OutboxState.FAILED, row.nextAttemptAt, "Nicht gefunden")
+                run.fail("Nicht gefunden")
+            }
+            PushStatus.INVALID -> {
+                val message = outcome.message?.let { sanitizeText(it) } ?: "Ungültig"
+                store.updateOutbox(row.id, OutboxState.FAILED, row.nextAttemptAt, message)
+                run.fail(message)
             }
         }
     }
 
-    private suspend fun pushOutcome(
+    private suspend fun pushBatch(
         provider: TrackerProvider,
         service: TrackingService,
         serviceAuth: TrackerAuth,
-        command: PushCommand
-    ): PushOutcome {
+        commands: List<PushCommand>
+    ): List<PushOutcome> {
+        if (commands.isEmpty()) return emptyList()
         return try {
-            provider.push(serviceAuth, listOf(command)).firstOrNull() ?: PushOutcome(PushStatus.RETRY)
+            val outcomes = provider.push(serviceAuth, commands)
+            if (outcomes.size == commands.size) outcomes
+            else List(commands.size) { index ->
+                outcomes.getOrNull(index) ?: PushOutcome(PushStatus.RETRY)
+            }
         } catch (c: CancellationException) {
             throw c
         } catch (e: TrackingApiException) {
-            when (e.status) {
+            val outcome = when (e.status) {
                 401 -> PushOutcome(PushStatus.AUTH)
                 429 -> PushOutcome(PushStatus.RATE_LIMIT, e.retryAfterSeconds?.times(1000L), "Zu viele Anfragen")
                 404 -> PushOutcome(PushStatus.NOT_FOUND)
                 400, 422 -> PushOutcome(PushStatus.INVALID)
                 else -> PushOutcome(PushStatus.RETRY, null, TrackingErrors.publicMessage(service, e))
             }
+            List(commands.size) { outcome }
         } catch (e: Throwable) {
-            PushOutcome(PushStatus.RETRY, null, TrackingErrors.publicMessage(service, e))
+            val outcome = PushOutcome(PushStatus.RETRY, null, TrackingErrors.publicMessage(service, e))
+            List(commands.size) { outcome }
         }
     }
 

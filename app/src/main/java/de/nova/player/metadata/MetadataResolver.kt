@@ -3,6 +3,8 @@ package de.nova.player.metadata
 import de.nova.player.core.Kind
 import de.nova.player.data.TitleDiagnose
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 
 class MetadataResolver(
@@ -126,42 +128,20 @@ class MetadataResolver(
             candidates = listOf(directHit)
             origin = MetadataOrigin.TMDB
         } else if (tmdb != null || mdb != null) {
-            var tmdbOk = false
-            var mdbOk = false
-            var tmdbHits: List<MetadataCandidate>? = null
-            var mdbHits: List<MetadataCandidate>? = null
-
-            if (tmdb != null) {
-                val started = System.currentTimeMillis()
-                trace("Anbieter TMDB: Suche Start (Titel=${TitleDiagnose.quoted(query.title)}, Jahr=${query.year ?: "-"})")
-                try {
-                    tmdbHits = tmdb.search(query.title, query.year, query.kind)
-                    tmdbOk = true
-                    trace("Anbieter TMDB: ${tmdbHits.size} Treffer in ${System.currentTimeMillis() - started} ms")
-                } catch (e: CancellationException) {
-                    trace("Anbieter TMDB: abgebrochen nach ${System.currentTimeMillis() - started} ms")
-                    throw e
-                } catch (t: Throwable) {
-                    trace("Anbieter TMDB: Fehler ${t.javaClass.simpleName}: ${t.message.orEmpty()} nach ${System.currentTimeMillis() - started} ms")
-                    onError(t)
+            val (tmdbResult, mdbResult) = coroutineScope {
+                val tmdbJob = tmdb?.let { provider ->
+                    async { searchProvider("TMDB", provider, query, trace, onError) }
                 }
-            }
-            if (mdb != null) {
-                val started = System.currentTimeMillis()
-                trace("Anbieter MDBList: Suche Start (Titel=${TitleDiagnose.quoted(query.title)}, Jahr=${query.year ?: "-"})")
-                try {
-                    mdbHits = mdb.search(query.title, query.year, query.kind)
-                    mdbOk = true
-                    mdbSearchOk = true
-                    trace("Anbieter MDBList: ${mdbHits.size} Treffer in ${System.currentTimeMillis() - started} ms")
-                } catch (e: CancellationException) {
-                    trace("Anbieter MDBList: abgebrochen nach ${System.currentTimeMillis() - started} ms")
-                    throw e
-                } catch (t: Throwable) {
-                    trace("Anbieter MDBList: Fehler ${t.javaClass.simpleName}: ${t.message.orEmpty()} nach ${System.currentTimeMillis() - started} ms")
-                    onError(t)
+                val mdbJob = mdb?.let { provider ->
+                    async { searchProvider("MDBList", provider, query, trace, onError) }
                 }
+                tmdbJob?.await() to mdbJob?.await()
             }
+            val tmdbOk = tmdbResult?.ok == true
+            val mdbOk = mdbResult?.ok == true
+            val tmdbHits = tmdbResult?.hits
+            val mdbHits = mdbResult?.hits
+            mdbSearchOk = mdbOk
 
             if (tmdbOk || mdbOk) {
                 candidates = mergeCandidates(tmdbHits.orEmpty(), mdbHits.orEmpty())
@@ -446,6 +426,40 @@ class MetadataResolver(
 }
 
 private const val KITSU_FALLBACK_TIMEOUT_MS = 4_000L
+
+private data class ProviderSearch(
+    val ok: Boolean,
+    val hits: List<MetadataCandidate>
+)
+
+private suspend fun searchProvider(
+    label: String,
+    provider: MetadataProvider,
+    query: MetadataQuery,
+    trace: (String) -> Unit,
+    onError: (Throwable) -> Unit
+): ProviderSearch {
+    val started = System.currentTimeMillis()
+    trace(
+        "Anbieter $label: Suche Start (Titel=${TitleDiagnose.quoted(query.title)}, " +
+            "Jahr=${query.year ?: "-"})"
+    )
+    return try {
+        val hits = provider.search(query.title, query.year, query.kind)
+        trace("Anbieter $label: ${hits.size} Treffer in ${System.currentTimeMillis() - started} ms")
+        ProviderSearch(true, hits)
+    } catch (e: CancellationException) {
+        trace("Anbieter $label: abgebrochen nach ${System.currentTimeMillis() - started} ms")
+        throw e
+    } catch (t: Throwable) {
+        trace(
+            "Anbieter $label: Fehler ${t.javaClass.simpleName}: ${t.message.orEmpty()} " +
+                "nach ${System.currentTimeMillis() - started} ms"
+        )
+        onError(t)
+        ProviderSearch(false, emptyList())
+    }
+}
 
 internal fun mergeCandidates(
     primary: List<MetadataCandidate>,

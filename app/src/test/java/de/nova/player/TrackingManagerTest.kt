@@ -51,6 +51,7 @@ import de.nova.player.tracking.TitleRefresh
 import de.nova.player.tracking.TrackingState
 import de.nova.player.tracking.TrackingStore
 import de.nova.player.tracking.TrackingTokenStore
+import de.nova.player.tracking.TokenRefresher
 import de.nova.player.tracking.WatchStatus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +62,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -88,8 +90,14 @@ class TrackingManagerTest {
         var snapshot = RemoteSnapshot(service, emptyList(), 0L)
         var pullError: Throwable? = null
         var pushError: Throwable? = null
+        var failTitle: String? = null
+        var failError: Throwable = IOException("Titel nicht erreichbar")
+        var expireAuthOnOldToken: String? = null
+        var expiredAuthTitles: Set<String> = emptySet()
         val pulled = mutableListOf<TrackerAuth>()
         val pushed = mutableListOf<PushCommand>()
+        val pushBatches = mutableListOf<List<PushCommand>>()
+        val pushAuths = mutableListOf<TrackerAuth>()
         var onPull: suspend () -> Unit = {}
         var searchItems: List<RemoteItem> = emptyList()
         val searched = mutableListOf<Pair<String, TrackKind>>()
@@ -111,7 +119,14 @@ class TrackingManagerTest {
         }
         override suspend fun push(auth: TrackerAuth, commands: List<PushCommand>): List<PushOutcome> {
             pushed += commands
+            pushBatches += commands
+            pushAuths += auth
             pushError?.let { throw it }
+            if (failTitle != null && commands.any { it.ref.title == failTitle }) throw failError
+            val expired = expireAuthOnOldToken != null &&
+                auth is TrackerAuth.Bearer && auth.accessToken == expireAuthOnOldToken &&
+                commands.any { it.ref.title in expiredAuthTitles }
+            if (expired) throw TrackingApiException(401, message = "Anmeldung abgelaufen")
             return commands.map { PushOutcome(PushStatus.OK) }
         }
         override suspend fun search(auth: TrackerAuth, query: String, kind: TrackKind): List<RemoteItem> {
@@ -257,13 +272,45 @@ class TrackingManagerTest {
         providers: List<Provider>,
         library: ProgressPort,
         lookup: Lookup = Lookup(),
-        onBindingSaved: (String, TrackingService, String) -> Unit = { _, _, _ -> }
+        onBindingSaved: (String, TrackingService, String) -> Unit = { _, _, _ -> },
+        now: () -> Long = { 1_000L },
+        refreshers: Map<TrackingService, TokenRefresher> = emptyMap()
     ): TrackingManager = TrackingManager(
         configForProfile = { config }, store = store, providers = providers.associateBy { it.service },
-        auth = TrackingAuthManager(Tokens(), emptyMap(), now = { 0L }),
-        resolver = TrackingResolver(lookup), libraryPort = library, now = { 1_000L }, newId = { "id" },
+        auth = TrackingAuthManager(Tokens(), refreshers, now = { 0L }),
+        resolver = TrackingResolver(lookup), libraryPort = library, now = now, newId = { "id" },
         onBindingSaved = onBindingSaved
     )
+
+    private fun twoTitleLookup() = object : Lookup() {
+        override suspend fun metadata(
+            kind: Kind,
+            titleUrl: String,
+            title: String,
+            source: SourceId
+        ): TitleMetadata {
+            val second = titleUrl.contains("show-b")
+            return TitleMetadata(
+                titleUrl, if (second) "Show B" else "Show A", 2020, kind, source,
+                if (second) "tt2" else "tt1",
+                if (second) ExternalIds(imdb = "tt2", tmdb = 2, tvdb = 23)
+                else ExternalIds(imdb = "tt1", tmdb = 1, tvdb = 22),
+                MetadataStatus.FILLED, MetadataOrigin.MDBLIST, 1L, null, null
+            )
+        }
+    }
+
+    private suspend fun enqueueTwoTitles(store: MemoryStore) {
+        val plan = singlePlan(TrackingService.SIMKL)
+        val urlA = "/show-a/staffel-1/episode-1"
+        val urlB = "/show-b/staffel-1/episode-1"
+        assertTrue(store.enqueue("p", plan, TrackingIntent.Watch(
+            titleUrl(urlA), Kind.SERIES, "Show A", SourceId.ANIWORLD, 1, 1, urlA, "w1", 100L
+        )))
+        assertTrue(store.enqueue("p", plan, TrackingIntent.Watch(
+            titleUrl(urlB), Kind.SERIES, "Show B", SourceId.ANIWORLD, 1, 1, urlB, "w2", 110L
+        )))
+    }
 
     private fun plan() = TrackingPlan(
         active = true,
@@ -531,6 +578,138 @@ class TrackingManagerTest {
         source.snapshot = snapshot(TrackingService.SIMKL, setOf(MediaKey(1, 1)))
         m.sync("p")
         assertEquals(1, source.pushed.filterIsInstance<PushCommand.Watched>().size)
+    }
+
+    @Test fun readyOutboxChangesArePushedInOneBatch() = runBlocking {
+        val first = entry(key = "ep-1", number = 1, finished = true)
+        val second = entry(key = "ep-2", number = 2, finished = true)
+        val source = Provider(TrackingService.SIMKL).apply { snapshot = snapshot(TrackingService.SIMKL, emptySet()) }
+        val store = MemoryStore()
+        val library = ProgressPort(listOf(first, second))
+        val plan = singlePlan(TrackingService.SIMKL)
+        val intent1 = TrackingIntent.Watch(
+            titleUrl(first.url), Kind.SERIES, "Show", SourceId.ANIWORLD, 1, 1, first.url, "w1", 100L
+        )
+        val intent2 = TrackingIntent.Watch(
+            titleUrl(second.url), Kind.SERIES, "Show", SourceId.ANIWORLD, 1, 2, second.url, "w2", 110L
+        )
+        assertTrue(store.enqueue("p", plan, intent1))
+        assertTrue(store.enqueue("p", plan, intent2))
+        val config = TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL)
+        manager(config, store, listOf(source), library).sync("p")
+        assertEquals(2, source.pushed.filterIsInstance<PushCommand.Watched>().size)
+        assertTrue(source.pushBatches.any { it.size == 2 })
+        assertTrue(store.pending("p", TrackingService.SIMKL).isEmpty())
+    }
+
+    @Test fun pushFailureForOneTitleDoesNotResendSuccessfulTitle() = runBlocking {
+        val source = Provider(TrackingService.SIMKL).apply {
+            snapshot = RemoteSnapshot(TrackingService.SIMKL, emptyList(), 1L)
+            failTitle = "Show B"
+        }
+        val store = MemoryStore()
+        enqueueTwoTitles(store)
+        var clock = 1_000L
+        val config = TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL)
+        val m = manager(
+            config, store, listOf(source), ProgressPort(emptyList()),
+            lookup = twoTitleLookup(), now = { clock }
+        )
+        m.sync("p")
+        val urlA = titleUrl("/show-a/staffel-1/episode-1")
+        val urlB = titleUrl("/show-b/staffel-1/episode-1")
+        assertEquals(OutboxState.SENT, store.outbox.first { it.intent.titleKey == urlA }.state)
+        assertEquals(OutboxState.PENDING, store.outbox.first { it.intent.titleKey == urlB }.state)
+        assertEquals(listOf("Show A", "Show B"), source.pushed.map { it.ref.title })
+        assertEquals(listOf(1, 1), source.pushBatches.map { it.size })
+
+        source.failTitle = null
+        clock += 600_000L
+        m.sync("p")
+        assertEquals(OutboxState.SENT, store.outbox.first { it.intent.titleKey == urlA }.state)
+        assertEquals(OutboxState.SENT, store.outbox.first { it.intent.titleKey == urlB }.state)
+        assertEquals(1, source.pushed.count { it.ref.title == "Show A" })
+        assertEquals(2, source.pushed.count { it.ref.title == "Show B" })
+        assertEquals(listOf("Show A", "Show B", "Show B"), source.pushed.map { it.ref.title })
+        assertTrue(store.pending("p", TrackingService.SIMKL).isEmpty())
+    }
+
+    @Test fun pushAuthRenewalRetriesOnlyAffectedTitle() = runBlocking {
+        val source = Provider(TrackingService.SIMKL).apply {
+            snapshot = RemoteSnapshot(TrackingService.SIMKL, emptyList(), 1L)
+            expireAuthOnOldToken = "access-SIMKL"
+            expiredAuthTitles = setOf("Show B")
+        }
+        val store = MemoryStore()
+        enqueueTwoTitles(store)
+        val refreshes = AtomicInteger()
+        val refreshers = mapOf<TrackingService, TokenRefresher>(
+            TrackingService.SIMKL to TokenRefresher {
+                refreshes.incrementAndGet()
+                StoredTokens("new-access", "refresh-next", Long.MAX_VALUE)
+            }
+        )
+        val config = TrackingConfig(true, setOf(TrackingService.SIMKL), TrackingService.SIMKL)
+        manager(
+            config, store, listOf(source), ProgressPort(emptyList()),
+            lookup = twoTitleLookup(), refreshers = refreshers
+        ).sync("p")
+        assertEquals(1, refreshes.get())
+        assertEquals(listOf("Show A", "Show B", "Show B"), source.pushed.map { it.ref.title })
+        assertEquals(
+            listOf(
+                TrackerAuth.Bearer("access-SIMKL"),
+                TrackerAuth.Bearer("access-SIMKL"),
+                TrackerAuth.Bearer("new-access")
+            ),
+            source.pushAuths
+        )
+        assertEquals(listOf(1, 1, 1), source.pushBatches.map { it.size })
+        assertTrue(store.pending("p", TrackingService.SIMKL).isEmpty())
+        assertTrue(store.outbox.all { it.state == OutboxState.SENT })
+    }
+
+    @Test fun parallelTargetPendingRowsSeeUpdatedBaseline() = runBlocking {
+        val url = "/show/staffel-1/episode-1"
+        val key = titleUrl(url)
+        val source = Provider(TrackingService.SIMKL)
+        val remote = RemoteItem(
+            remoteId = "mdblist:tt1", kind = TrackKind.SHOW,
+            ids = TrackingIds(imdb = "tt1", tmdb = 1, tvdb = 22),
+            title = "Show", watched = setOf(MediaKey(1, 1))
+        )
+        val target = Provider(TrackingService.MDBLIST).apply {
+            snapshot = RemoteSnapshot(TrackingService.MDBLIST, listOf(remote), 1L)
+        }
+        val store = MemoryStore()
+        store.putBinding(
+            TrackingBinding(
+                profile = "p", titleKey = key, service = TrackingService.MDBLIST,
+                bucket = "title", remoteId = "mdblist:tt1", manual = false,
+                numbering = "", title = "Show", updatedAt = 1L,
+                kind = Kind.SERIES, source = SourceId.ANIWORLD,
+                remoteKind = TrackKind.SHOW,
+                remoteIds = TrackingIds(imdb = "tt1", tmdb = 1, tvdb = 22)
+            )
+        )
+        val plan = singlePlan(TrackingService.MDBLIST)
+        assertTrue(store.enqueue("p", plan, TrackingIntent.Watch(
+            key, Kind.SERIES, "Show", SourceId.ANIWORLD, 1, 1, url, "w1", 100L
+        )))
+        assertTrue(store.enqueue("p", plan, TrackingIntent.Unwatch(
+            key, Kind.SERIES, "Show", SourceId.ANIWORLD, 1, 1, url, "w2", 110L
+        )))
+        val config = TrackingConfig(
+            true, setOf(TrackingService.SIMKL, TrackingService.MDBLIST),
+            TrackingService.SIMKL, parallelEnabled = true,
+            parallelTargets = setOf(TrackingService.MDBLIST)
+        )
+        manager(config, store, listOf(source, target), ProgressPort(emptyList())).sync("p")
+        assertEquals(2, target.pushed.size)
+        assertTrue(target.pushed[0] is PushCommand.Watched)
+        assertTrue(target.pushed[1] is PushCommand.Unwatched)
+        assertTrue(store.conflicts.isEmpty())
+        assertTrue(store.pending("p", TrackingService.MDBLIST).isEmpty())
     }
 
     @Test fun animeWatchIsPushedWithBoundSimklWhenMalMappingIsMissing() = runBlocking {

@@ -28,6 +28,7 @@ class ExternalSimilar(
     private data class Cached(val cards: List<Card>, val at: Long)
 
     private val cache = object : LinkedHashMap<String, Cached>(16, 0.75f, true) {}
+    private val misses = object : LinkedHashMap<String, Long>(16, 0.75f, true) {}
 
     suspend fun load(
         kind: Kind,
@@ -46,8 +47,15 @@ class ExternalSimilar(
             val hit = cache[key]
             if (hit != null && started - hit.at in 0 until TTL_MS) return hit.cards
         }
+        val missKey = "$key|${ids?.imdb.orEmpty()}|${ids?.tmdb ?: ""}|${ids?.mal ?: ""}"
+        synchronized(misses) {
+            val at = misses[missKey]
+            if (at != null && started - at in 0 until MISS_TTL_MS) return emptyList()
+        }
         var resolved = false
         var current = ids
+        var queried = false
+        var failed = false
         suspend fun resolve(): ExternalIds? {
             if (!resolved) {
                 resolved = true
@@ -67,6 +75,7 @@ class ExternalSimilar(
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
+                failed = true
                 trace("Empfehlungen: Anbieter $label fehlgeschlagen: ${t.javaClass.simpleName}")
                 emptyList()
             }
@@ -75,7 +84,10 @@ class ExternalSimilar(
             Kind.MOVIE -> {
                 val tmdbId = details.tmdbId ?: ids?.tmdb ?: resolve()?.tmdb
                 if (tmdbId == null || tmdb == null) emptyList()
-                else fetch("TMDB") { tmdb.recommendations(tmdbId, Kind.MOVIE, PROVIDER_LIMIT) }
+                else {
+                    queried = true
+                    fetch("TMDB") { tmdb.recommendations(tmdbId, Kind.MOVIE, PROVIDER_LIMIT) }
+                }
             }
             Kind.SERIES -> {
                 var imdbId = details.imdbId?.takeIf { MetadataMatcher.isValidImdb(it) }
@@ -84,6 +96,7 @@ class ExternalSimilar(
                     imdbId = resolve()?.imdb?.takeIf { MetadataMatcher.isValidImdb(it) }
                 }
                 val fromImdb = if (imdbId != null) {
+                    queried = true
                     fetch("IMDb") { imdbMoreLikeThis(imdbId, PROVIDER_LIMIT) }
                 } else emptyList()
                 if (fromImdb.isNotEmpty()) {
@@ -91,13 +104,19 @@ class ExternalSimilar(
                 } else {
                     val tmdbId = current?.tmdb ?: resolve()?.tmdb
                     if (tmdbId == null || tmdb == null) emptyList()
-                    else fetch("TMDB") { tmdb.recommendations(tmdbId, Kind.SERIES, PROVIDER_LIMIT) }
+                    else {
+                        queried = true
+                        fetch("TMDB") { tmdb.recommendations(tmdbId, Kind.SERIES, PROVIDER_LIMIT) }
+                    }
                 }
             }
             Kind.ANIME -> {
                 val malId = ids?.mal ?: resolve()?.mal
                 if (malId == null) emptyList()
-                else fetch("AniList") { anilistRecommendations(malId, PROVIDER_LIMIT) }
+                else {
+                    queried = true
+                    fetch("AniList") { anilistRecommendations(malId, PROVIDER_LIMIT) }
+                }
             }
         }
 
@@ -114,19 +133,32 @@ class ExternalSimilar(
             unique.add(candidate.copy(title = title))
         }
 
+        var verifyFailed = false
         val cards = ExternalCatalog.verify(
             kind = kind,
             candidates = unique,
             extraMovieSource = extraMovieSource,
             limit = limit,
             search = search,
-            trace = trace
+            trace = trace,
+            onFailure = { verifyFailed = true }
         )
         if (cards.isNotEmpty()) {
             synchronized(cache) {
                 cache[key] = Cached(cards, now())
                 while (cache.size > MAX_ENTRIES) {
                     val it = cache.entries.iterator()
+                    if (!it.hasNext()) break
+                    it.next()
+                    it.remove()
+                }
+            }
+            synchronized(misses) { misses.remove(missKey) }
+        } else if (queried && !failed && !verifyFailed) {
+            synchronized(misses) {
+                misses[missKey] = now()
+                while (misses.size > MAX_ENTRIES) {
+                    val it = misses.entries.iterator()
                     if (!it.hasNext()) break
                     it.next()
                     it.remove()
@@ -142,10 +174,12 @@ class ExternalSimilar(
 
     fun clearCache() {
         synchronized(cache) { cache.clear() }
+        synchronized(misses) { misses.clear() }
     }
 
     companion object {
         const val TTL_MS = 30L * 60 * 1000
+        const val MISS_TTL_MS = 15L * 60 * 1000
         const val MAX_ENTRIES = 64
         const val PROVIDER_LIMIT = 20
     }

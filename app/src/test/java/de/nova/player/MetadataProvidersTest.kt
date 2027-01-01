@@ -9,7 +9,9 @@ import de.nova.player.metadata.MdbListAuth
 import de.nova.player.metadata.MdbListClient
 import de.nova.player.metadata.MediaType
 import de.nova.player.metadata.TmdbClient
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -423,6 +425,39 @@ class MetadataProvidersTest {
         val netError = runCatching { TmdbClient(key).search("Dark", null, Kind.SERIES) }.exceptionOrNull()
         assertTrue(netError is java.io.IOException)
         assertFalse(netError?.message.orEmpty().contains(key))
+    }
+
+    @Test
+    fun tmdbEnrichesTopResultsInParallel() = runBlocking {
+        val firstStarted = CompletableDeferred<Unit>()
+        val secondStarted = CompletableDeferred<Unit>()
+        Net.apiTransport = { url, _, _ ->
+            when {
+                url.contains("/search/tv?") && url.contains("language=de-DE") ->
+                    """{"results":[{"id":1,"name":"Dark","first_air_date":"2017-12-01"},{"id":2,"name":"Dark","first_air_date":"2017-12-01"}]}"""
+                url.contains("/search/") -> """{"results":[]}"""
+                url.contains("/tv/1/external_ids") -> {
+                    firstStarted.complete(Unit)
+                    if (withTimeoutOrNull(1_500L) { secondStarted.await() } == null) {
+                        throw HttpError(500, url)
+                    }
+                    """{"imdb_id":"tt5753856"}"""
+                }
+                url.contains("/tv/2/external_ids") -> {
+                    secondStarted.complete(Unit)
+                    if (withTimeoutOrNull(1_500L) { firstStarted.await() } == null) {
+                        throw HttpError(500, url)
+                    }
+                    """{"imdb_id":"tt5753857"}"""
+                }
+                url.contains("/tv/1?") -> """{"id":1,"number_of_episodes":26}"""
+                url.contains("/tv/2?") -> """{"id":2,"number_of_episodes":26}"""
+                else -> """{"results":[]}"""
+            }
+        }
+        val list = TmdbClient("t").search("Dark", 2017, Kind.SERIES)
+        assertEquals(2, list.size)
+        assertEquals(listOf("tt5753856", "tt5753857"), list.map { it.ids.imdb })
     }
 
     @Test

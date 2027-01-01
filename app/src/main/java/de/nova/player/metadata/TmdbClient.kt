@@ -10,6 +10,9 @@ import java.net.URLEncoder
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -88,12 +91,10 @@ class TmdbClient(private val token: String) : MetadataProvider {
                 if (best >= 0.94) break
             }
         }
-        val out = ArrayList<MetadataCandidate>()
         val ranked = found.values.sortedByDescending { MetadataMatcher.similarity(title, it.title) }
-        for (c in ranked.take(5)) {
-            enrich(c, title)?.let { out.add(it) }
+        return coroutineScope {
+            ranked.take(5).map { c -> async { enrich(c, title) } }.awaitAll().filterNotNull()
         }
-        return out
     }
 
     private fun addFound(

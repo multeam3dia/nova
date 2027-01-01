@@ -1026,7 +1026,12 @@ Umschalten des Layouts an.
 
 - Korrektur zu 0.9.169: Kachel-Wertungen und Altersfreigaben kommen weiterhin auch ohne externe Metadaten aus der Quelle. Die beiden Kachel-Schalter sind wieder frei bedienbar und ihre Hinweise erklären das.
 - Ohne externe Metadaten lädt Nova für Kacheln nur die Angaben der Quelle und zeigt sie an. Externe Wertungen und Altersfreigaben werden nur bei eingeschalteten externen Metadaten ergänzt.
-- Tests: Ein Unit-Test prüft, dass die Wertung der Quelle auch ohne externe Metadaten auf dem Cover erscheint und rein externe Werte dann ausgeblendet bleiben.
+- Skip: Im lokalen Modus schreibt der Player die Player-Diagnosezeile weiter, ohne Metadaten abzufragen.
+- Tracking: Bereitliegende Änderungen werden je Titel gesammelt an den Dienst gesendet statt einzeln. Ein Fehler oder eine nötige Anmeldung-Erneuerung betrifft nur den jeweiligen Titel; bereits gesendete Änderungen anderer Titel werden nicht erneut gesendet. Fehlgeschlagene Titel bleiben zur späteren Wiederholung offen.
+- Empfehlungen: Externe Empfehlungen starten gleichzeitig mit der lokalen Genre-Zeile. Die lokale Zeile bleibt, bis externe Treffer vorliegen, und dient weiter als Rückfall. Leere externe Ergebnisse werden 15 Minuten gespeichert; Fehler nicht.
+- Metadaten: TMDB- und MDBList-Suche laufen gleichzeitig, ebenso die Anreicherung der besten TMDB-Treffer. Die Reihenfolge der Treffer bleibt gleich.
+- Tests: Unit-Tests prüfen Kachel-Wertung der Quelle ohne externe Metadaten, kurzes Speichern leerer Empfehlungen (nicht bei Anbieter- oder Bestandsfehlern), gleichzeitige TMDB-/MDBList-Suche, gleichzeitige TMDB-Anreicherung sowie gebündeltes Senden von Tracking-Änderungen mit Teilfehler und Anmeldung-Erneuerung.
+- Hinweis: Echte Gerätetests für Einstellungen, Kachel-Wertungen, Empfehlungen und Hintergrundabläufe stehen aus; die Änderung ist über Unit-Tests, Lint und den Bau geprüft.
 
 ## Stand 0.9.169 (01.01.2027)
 

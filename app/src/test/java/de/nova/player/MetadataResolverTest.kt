@@ -17,7 +17,9 @@ import de.nova.player.metadata.MetadataResolver
 import de.nova.player.metadata.MetadataStatus
 import de.nova.player.metadata.MetadataStore
 import de.nova.player.metadata.TitleMetadata
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -673,5 +675,58 @@ class MetadataResolverTest {
         assertEquals(1, mdb.searches)
         resolver.resolve(query(), force = true)
         assertEquals(2, mdb.searches)
+    }
+
+    @Test
+    fun tmdbAndMdbSearchStartTogether() = runBlocking {
+        val tmdbStarted = CompletableDeferred<Unit>()
+        val mdbStarted = CompletableDeferred<Unit>()
+        val tmdb = object : MetadataProvider {
+            override val origin = MetadataOrigin.TMDB
+            override suspend fun search(
+                title: String,
+                year: Int?,
+                kind: Kind?
+            ): List<MetadataCandidate> {
+                tmdbStarted.complete(Unit)
+                if (withTimeoutOrNull(2_000L) { mdbStarted.await() } == null) {
+                    error("MDBList nicht gleichzeitig gestartet")
+                }
+                return listOf(
+                    MetadataCandidate(
+                        "Solo Leveling", 2024, MediaType.SHOW,
+                        ExternalIds(imdb = "tt21209876", tmdb = 127532)
+                    )
+                )
+            }
+        }
+        val mdb = object : MetadataProvider {
+            override val origin = MetadataOrigin.MDBLIST
+            override suspend fun search(
+                title: String,
+                year: Int?,
+                kind: Kind?
+            ): List<MetadataCandidate> {
+                mdbStarted.complete(Unit)
+                if (withTimeoutOrNull(2_000L) { tmdbStarted.await() } == null) {
+                    error("TMDB nicht gleichzeitig gestartet")
+                }
+                return listOf(
+                    MetadataCandidate(
+                        "Solo Leveling", 2024, MediaType.SHOW,
+                        ExternalIds(imdb = "tt21209876", mal = 52299)
+                    )
+                )
+            }
+        }
+        var file: String? = null
+        val store = MetadataStore({ file }, { file = it })
+        val result = MetadataResolver(
+            FakeProvider(MetadataOrigin.IMDB, error = IllegalStateException("darf nicht laufen")),
+            mdb, MetadataCorrections(), store, tmdb = tmdb
+        ).resolve(query())
+        assertEquals(MetadataStatus.CONFIRMED, result.status)
+        assertEquals(52299, result.ids.mal)
+        assertEquals(127532, result.ids.tmdb)
     }
 }

@@ -96,7 +96,8 @@ object ExternalCatalog {
         totalTimeoutMs: Long = TOTAL_TIMEOUT_MS,
         now: () -> Long = System::currentTimeMillis,
         search: suspend (SourceId, String) -> List<Card> = { id, query -> searchSource(id, query) },
-        trace: (String) -> Unit = {}
+        trace: (String) -> Unit = {},
+        onFailure: () -> Unit = {}
     ): List<Card> = coroutineScope {
         if (limit <= 0) return@coroutineScope emptyList()
         val queue = ArrayList<ExternalTitle>()
@@ -124,7 +125,10 @@ object ExternalCatalog {
                     var match: Card? = null
                     for (id in sourceIds) {
                         val remaining = deadline - now()
-                        if (remaining <= 0) break
+                        if (remaining <= 0) {
+                            onFailure()
+                            break
+                        }
                         val cards = try {
                             withTimeoutOrNull(min(searchTimeoutMs.coerceAtLeast(1), remaining)) {
                                 search(id, candidate.title)
@@ -141,6 +145,8 @@ object ExternalCatalog {
                                 match = found
                                 break
                             }
+                        } else {
+                            onFailure()
                         }
                     }
                     match
@@ -155,6 +161,7 @@ object ExternalCatalog {
                 out.add(card)
             }
         }
+        if (out.isEmpty() && index < queue.size) onFailure()
         trace("Bestand: Art=${kind.name}, Geprüft=$checked, Treffer=${out.size}")
         out
     }

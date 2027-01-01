@@ -117,7 +117,7 @@ import de.nova.player.tracking.TrackingService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -409,7 +409,7 @@ fun DetailScreen(
             similar = emptyList()
             return@LaunchedEffect
         }
-        similar = try {
+        suspend fun loadLocal(): List<Card> = try {
             SimilarTitles.load(activeSource, d)
         } catch (c: CancellationException) {
             throw c
@@ -422,11 +422,9 @@ fun DetailScreen(
             )
             emptyList()
         }
-        if (!settings.externalRecommendationsEnabled) return@LaunchedEffect
-        ensureActive()
-        try {
+        suspend fun loadExternal(): List<Card> = try {
             val storedIds = metaFor(d)?.ids
-            val external = app.externalSimilar.load(
+            app.externalSimilar.load(
                 kind = kind,
                 details = d,
                 ids = storedIds,
@@ -435,7 +433,6 @@ fun DetailScreen(
                 extraMovieSource = settings.extraMovieSource,
                 trace = { Diagnose.log("Ähnliche", it) }
             )
-            if (external.isNotEmpty()) similar = external
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
@@ -445,6 +442,27 @@ fun DetailScreen(
                     "Titel-Slug=${TitleDiagnose.slug(activeUrl)}",
                 t
             )
+            emptyList()
+        }
+        if (!settings.externalRecommendationsEnabled) {
+            similar = loadLocal()
+            return@LaunchedEffect
+        }
+        coroutineScope {
+            var externalWon = false
+            val localJob = launch {
+                val local = loadLocal()
+                if (!externalWon) similar = local
+            }
+            val externalJob = launch {
+                val external = loadExternal()
+                if (external.isNotEmpty()) {
+                    externalWon = true
+                    similar = external
+                }
+            }
+            localJob.join()
+            externalJob.join()
         }
     }
     LaunchedEffect(

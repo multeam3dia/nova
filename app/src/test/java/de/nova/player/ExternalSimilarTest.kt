@@ -184,4 +184,75 @@ class ExternalSimilarTest {
         assertEquals(2, providerCalls)
         similar.clearCache()
     }
+
+    @Test fun emptyResultIsCachedBriefly() = runBlocking {
+        var clock = 1_000L
+        var providerCalls = 0
+        val similar = ExternalSimilar(
+            imdbMoreLikeThis = { _, _ ->
+                providerCalls += 1
+                listOf(ExternalTitle("Nicht im Bestand"))
+            },
+            search = { _, _ -> emptyList() },
+            now = { clock }
+        )
+        val details = Details(
+            title = "Dark", url = "https://serienstream.to/serie/dark",
+            source = SourceId.SERIENSTREAM, kind = Kind.SERIES, imdbId = "tt5753856"
+        )
+        assertTrue(similar.load(Kind.SERIES, details, null, noIds, null, false).isEmpty())
+        assertTrue(similar.load(Kind.SERIES, details, null, noIds, null, false).isEmpty())
+        assertEquals(1, providerCalls)
+        clock += ExternalSimilar.MISS_TTL_MS + 1
+        similar.load(Kind.SERIES, details, null, noIds, null, false)
+        assertEquals(2, providerCalls)
+        similar.clearCache()
+    }
+
+    @Test fun providerFailureIsNotCachedAsEmpty() = runBlocking {
+        var calls = 0
+        val similar = ExternalSimilar(
+            imdbMoreLikeThis = { _, _ ->
+                calls += 1
+                throw IOException("offline")
+            },
+            search = { _, _ -> emptyList() }
+        )
+        val details = Details(
+            title = "Dark", url = "https://serienstream.to/serie/dark",
+            source = SourceId.SERIENSTREAM, kind = Kind.SERIES, imdbId = "tt5753856"
+        )
+        assertTrue(similar.load(Kind.SERIES, details, null, noIds, null, false).isEmpty())
+        assertTrue(similar.load(Kind.SERIES, details, null, noIds, null, false).isEmpty())
+        assertEquals(2, calls)
+        similar.clearCache()
+    }
+
+    @Test fun catalogFailureIsNotCachedAsEmpty() = runBlocking {
+        var providerCalls = 0
+        var searchCalls = 0
+        val similar = ExternalSimilar(
+            imdbMoreLikeThis = { _, _ ->
+                providerCalls += 1
+                listOf(ExternalTitle("Barbaren"))
+            },
+            search = { id, query ->
+                searchCalls += 1
+                if (searchCalls == 1) throw IOException("Bestand offline")
+                if (id == SourceId.SERIENSTREAM && query == "Barbaren")
+                    listOf(card("Barbaren", Kind.SERIES, SourceId.SERIENSTREAM))
+                else emptyList()
+            }
+        )
+        val details = Details(
+            title = "Dark", url = "https://serienstream.to/serie/dark",
+            source = SourceId.SERIENSTREAM, kind = Kind.SERIES, imdbId = "tt5753856"
+        )
+        assertTrue(similar.load(Kind.SERIES, details, null, noIds, null, false).isEmpty())
+        val retry = similar.load(Kind.SERIES, details, null, noIds, null, false)
+        assertEquals(listOf("Barbaren"), retry.map { it.title })
+        assertEquals(2, providerCalls)
+        assertEquals(2, searchCalls)
+        similar.clearCache()
+    }
 }
