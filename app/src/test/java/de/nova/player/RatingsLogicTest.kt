@@ -94,6 +94,7 @@ class RatingsLogicTest {
         assertEquals(7.5, RatingsLogic.withSource(stored, "k", "7,5")?.source ?: 0.0, 0.0001)
         assertEquals(8.7, RatingsLogic.withSource(stored, "k", "FSK 12")?.imdb?.value ?: 0.0, 0.0001)
         assertNull(RatingsLogic.withSource(stored, "k", "FSK 12")?.source)
+        assertEquals("FSK 12", RatingsLogic.withSource(stored, "k", "FSK 12")?.sourceAge)
         val oldSource = stored.copy(source = 6.0)
         assertEquals(7.5, RatingsLogic.withSource(oldSource, "k", "7,5")?.source ?: 0.0, 0.0001)
         assertEquals(7.5, RatingsLogic.withSource(null, "k", "7.5")?.source ?: 0.0, 0.0001)

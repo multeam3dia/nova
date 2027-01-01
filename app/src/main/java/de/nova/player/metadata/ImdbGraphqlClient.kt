@@ -22,22 +22,30 @@ class ImdbGraphqlClient {
         "x-imdb-user-language" to "de-DE"
     )
 
-    /** IMDb rating and vote count of one title, or null when it has none. */
-    suspend fun rating(imdbId: String): RatingValue? {
-        if (!MetadataMatcher.isValidImdb(imdbId)) return null
-        val query = "query { title(id: \"$imdbId\") { ratingsSummary { aggregateRating voteCount } } }"
+    /** IMDb rating, vote count and age rating of one title in one request. */
+    suspend fun ratingAndAge(imdbId: String): RatingAndAge {
+        if (!MetadataMatcher.isValidImdb(imdbId)) return RatingAndAge()
+        val query = "query { title(id: \"$imdbId\") { ratingsSummary { aggregateRating " +
+            "voteCount } certificate { rating } } }"
         val body = buildJsonObject { put("query", query) }.toString()
         val raw = Net.apiPostJson(ENDPOINT, body, headers)
         val root = runCatching { Net.json.parseToJsonElement(raw).jsonObject }.getOrNull()
             ?: throw IOException("IMDb")
         if (root["errors"] != null) throw IOException("IMDb")
-        val title = (root["data"] as? JsonObject)?.get("title") as? JsonObject ?: return null
-        val summary = title["ratingsSummary"] as? JsonObject ?: return null
-        val average = summary["aggregateRating"]?.jsonPrimitive?.doubleOrNull ?: return null
-        if (average <= 0.0) return null
-        val count = summary["voteCount"]?.jsonPrimitive?.intOrNull
-        return RatingValue(average, count)
+        val title = (root["data"] as? JsonObject)?.get("title") as? JsonObject
+            ?: return RatingAndAge()
+        val summary = title["ratingsSummary"] as? JsonObject
+        val average = summary?.get("aggregateRating")?.jsonPrimitive?.doubleOrNull
+        val rating = average?.takeIf { it > 0.0 }?.let {
+            RatingValue(it, summary["voteCount"]?.jsonPrimitive?.intOrNull)
+        }
+        val certificate = (title["certificate"] as? JsonObject)
+            ?.get("rating")?.jsonPrimitive?.contentOrNull
+        return RatingAndAge(rating, AgeRatings.normalize(certificate))
     }
+
+    /** IMDb rating and vote count of one title, or null when it has none. */
+    suspend fun rating(imdbId: String): RatingValue? = ratingAndAge(imdbId).rating
 
     suspend fun moreLikeThis(imdbId: String, limit: Int = 20): List<ExternalTitle> {
         if (!MetadataMatcher.isValidImdb(imdbId) || limit <= 0) return emptyList()

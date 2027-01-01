@@ -45,6 +45,36 @@ class RatingsProvidersTest {
     }
 
     @Test
+    fun tmdbRatingAndAgeReadsGermanCertification() = runBlocking {
+        Net.apiTransport = { url, _, _ ->
+            if (url.contains("/movie/949?")) {
+                """{"vote_average":8.2,"vote_count":20000,"release_dates":{"results":[""" +
+                    """{"iso_3166_1":"US","release_dates":[{"certification":"PG-13"}]},""" +
+                    """{"iso_3166_1":"DE","release_dates":[{"certification":"12"}]}]}}"""
+            } else {
+                """{"vote_average":8.1,"vote_count":500,"content_ratings":{"results":[""" +
+                    """{"iso_3166_1":"DE","rating":"16"}]}}"""
+            }
+        }
+        val film = TmdbClient("t").ratingAndAge(949, Kind.MOVIE)
+        assertEquals(8.2, film.rating?.value ?: 0.0, 0.0001)
+        assertEquals("FSK 12", film.age)
+        val series = TmdbClient("t").ratingAndAge(1429, Kind.SERIES)
+        assertEquals("FSK 16", series.age)
+    }
+
+    @Test
+    fun imdbRatingAndAgeReadsCertificate() = runBlocking {
+        Net.jsonTransport = { _, _, _ ->
+            """{"data":{"title":{"ratingsSummary":{"aggregateRating":8.7,""" +
+                """"voteCount":2123456},"certificate":{"rating":"16"}}}}"""
+        }
+        val found = ImdbGraphqlClient().ratingAndAge("tt0944947")
+        assertEquals(8.7, found.rating?.value ?: 0.0, 0.0001)
+        assertEquals("FSK 16", found.age)
+    }
+
+    @Test
     fun tmdbRatingWithoutVotesIsNull() = runBlocking {
         Net.apiTransport = { _, _, _ -> """{"vote_average":0.0,"vote_count":0}""" }
         assertNull(TmdbClient("t").rating(1429, Kind.MOVIE))

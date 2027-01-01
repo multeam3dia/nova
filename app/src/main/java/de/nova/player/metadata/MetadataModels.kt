@@ -94,7 +94,17 @@ data class TitleRatings(
     val tmdb: RatingValue? = null,
     val anilist: Int? = null,
     val source: Double? = null,
-    val updatedAt: Long = 0
+    val updatedAt: Long = 0,
+    val sourceAge: String? = null,
+    val imdbAge: String? = null,
+    val tmdbAge: String? = null,
+    val ageCheckedAt: Long = 0
+)
+
+/** Rating and age rating from one provider request. */
+data class RatingAndAge(
+    val rating: RatingValue? = null,
+    val age: String? = null
 )
 
 @Serializable

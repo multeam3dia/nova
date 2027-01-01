@@ -256,6 +256,7 @@ class SourceParsingTest {
         // The fixture shows 2024 – 2025; the start year wins.
         assertEquals("2024", details.year)
         assertEquals(listOf("Abenteuer", "Action", "Fantasy", "Fighting-Shounen"), details.genres)
+        assertEquals("FSK 16", details.ageRating)
         assertTrue("language label in genres: ${details.genres}", details.genres.none {
             it.startsWith("DUB") || it.startsWith("SUB")
         })

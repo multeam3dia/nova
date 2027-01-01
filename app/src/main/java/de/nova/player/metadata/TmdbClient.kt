@@ -405,13 +405,54 @@ class TmdbClient(private val token: String) : MetadataProvider {
         return null
     }
 
+    /** TMDB rating, vote count and age rating of one title in one request. */
+    suspend fun ratingAndAge(tmdbId: Int, kind: Kind): RatingAndAge {
+        val type = tmdbType(kind)
+        val append = if (type == "tv") "content_ratings" else "release_dates"
+        val root = get("/$type/$tmdbId?language=de-DE&append_to_response=$append")
+        val average = root["vote_average"]?.jsonPrimitive?.doubleOrNull
+        val rating = if (average != null && average > 0.0) {
+            RatingValue(average, root["vote_count"]?.jsonPrimitive?.intOrNull)
+        } else null
+        return RatingAndAge(rating, AgeRatings.normalize(certification(type, root)))
+    }
+
     /** TMDB rating and vote count of one title, or null when it has none. */
-    suspend fun rating(tmdbId: Int, kind: Kind): RatingValue? {
-        val root = get("/${tmdbType(kind)}/$tmdbId?language=de-DE")
-        val average = root["vote_average"]?.jsonPrimitive?.doubleOrNull ?: return null
-        if (average <= 0.0) return null
-        val count = root["vote_count"]?.jsonPrimitive?.intOrNull
-        return RatingValue(average, count)
+    suspend fun rating(tmdbId: Int, kind: Kind): RatingValue? =
+        ratingAndAge(tmdbId, kind).rating
+
+    /** German age rating first, then the US value as fallback. */
+    private fun certification(type: String, root: JsonObject): String? {
+        if (type == "tv") {
+            val results = (root["content_ratings"] as? JsonObject)
+                ?.get("results") as? JsonArray ?: return null
+            return pickCertification(results, "rating")
+        }
+        val results = (root["release_dates"] as? JsonObject)
+            ?.get("results") as? JsonArray ?: return null
+        for (country in listOf("DE", "US")) {
+            val entry = results.firstOrNull {
+                (it as? JsonObject)?.get("iso_3166_1")?.jsonPrimitive?.contentOrNull == country
+            } as? JsonObject ?: continue
+            val dates = entry["release_dates"] as? JsonArray ?: continue
+            val rating = dates.mapNotNull { date ->
+                (date as? JsonObject)?.get("certification")?.jsonPrimitive?.contentOrNull
+                    ?.trim()?.takeIf { it.isNotBlank() && it != "NR" }
+            }.firstOrNull()
+            if (rating != null) return rating
+        }
+        return null
+    }
+
+    private fun pickCertification(results: JsonArray, field: String): String? {
+        for (country in listOf("DE", "US")) {
+            val entry = results.firstOrNull {
+                (it as? JsonObject)?.get("iso_3166_1")?.jsonPrimitive?.contentOrNull == country
+            } as? JsonObject ?: continue
+            val rating = entry[field]?.jsonPrimitive?.contentOrNull?.trim()
+            if (!rating.isNullOrBlank() && rating != "NR") return rating
+        }
+        return null
     }
 
     companion object {

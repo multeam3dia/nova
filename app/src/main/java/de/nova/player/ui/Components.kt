@@ -72,6 +72,7 @@ import coil.compose.AsyncImage
 import de.nova.player.NovaApp
 import de.nova.player.core.Card
 import de.nova.player.data.QuickInfoArea
+import de.nova.player.metadata.AgeRatings
 import de.nova.player.metadata.RatingsLogic
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -115,11 +116,12 @@ fun PosterCard(
     val isTv = LocalIsTv.current
     val settings = LocalAppSettings.current
     val ratingEntry = rememberTitleRating(card.url)
-    val ratingBadge = RatingsLogic.coverBadge(
-        ratingEntry,
-        settings.metadataServicesEnabled,
-        card.kind
-    )
+    val ratingBadge = if (settings.ratingsInTilesEnabled) {
+        RatingsLogic.coverBadge(ratingEntry, settings.metadataServicesEnabled, card.kind)
+    } else null
+    val ageBadge = if (settings.ageRatingsInTilesEnabled) {
+        AgeRatings.coverBadge(ratingEntry, settings.metadataServicesEnabled)
+    } else null
     var wasFocused by remember { mutableStateOf(false) }
     Column(
         modifier = modifier
@@ -186,6 +188,18 @@ fun PosterCard(
                         .padding(horizontal = 4.dp, vertical = 1.dp)
                 )
             }
+            if (ageBadge != null) {
+                Text(
+                    text = ageBadge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(4.dp)
+                        .background(Color(0xB3000000), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                )
+            }
         }
         // The title sits under the cover. PosterGrid narrows the card when the
         // window is short, so the title stays complete at the lower edge.
@@ -241,7 +255,7 @@ fun PosterGrid(
     // Optional: load ratings already while the tile covers are visible.
     val settings = LocalAppSettings.current
     val app = LocalContext.current.applicationContext as NovaApp
-    val ratingsInTiles = settings.ratingsInTilesEnabled
+    val ratingsInTiles = settings.ratingsInTilesEnabled || settings.ageRatingsInTilesEnabled
     LaunchedEffect(ratingsInTiles, gridState, items) {
         if (!ratingsInTiles) return@LaunchedEffect
         snapshotFlow { gridState.layoutInfo.visibleItemsInfo.map { it.index } }

@@ -270,21 +270,25 @@ class BackupLogicTest {
         assertTrue(Settings().externalRecommendationsEnabled)
         assertFalse(Settings().externalTrailersEnabled)
         assertFalse(Settings().ratingsInTilesEnabled)
+        assertFalse(Settings().ageRatingsInTilesEnabled)
         val backupSettings = BackupLogic.settingsOf(
             Settings(
                 externalRecommendationsEnabled = true,
                 externalTrailersEnabled = true,
-                ratingsInTilesEnabled = true
+                ratingsInTilesEnabled = true,
+                ageRatingsInTilesEnabled = true
             ),
             isTv = false
         )
         assertEquals(true, backupSettings.externalRecommendationsEnabled)
         assertEquals(true, backupSettings.externalTrailersEnabled)
         assertEquals(true, backupSettings.ratingsInTilesEnabled)
+        assertEquals(true, backupSettings.ageRatingsInTilesEnabled)
         val text = BackupLogic.encode(emptyList(), emptyList(), 1L, backupSettings)
         assertEquals(backupSettings, BackupLogic.parse(text)!!.settings)
         assertNull(BackupSettings().externalRecommendationsEnabled)
         assertNull(BackupSettings().externalTrailersEnabled)
         assertNull(BackupSettings().ratingsInTilesEnabled)
+        assertNull(BackupSettings().ageRatingsInTilesEnabled)
     }
 }

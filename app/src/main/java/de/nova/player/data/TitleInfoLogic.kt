@@ -2,6 +2,7 @@ package de.nova.player.data
 
 import de.nova.player.core.Card
 import de.nova.player.core.Details
+import de.nova.player.metadata.AgeRatings
 import de.nova.player.metadata.RatingsLogic
 
 /** Texts and timings for the quick info shown over a title in the lists. */
@@ -28,7 +29,8 @@ object TitleInfoLogic {
         listOfNotNull(
             details?.year,
             details?.rating?.takeIf {
-                !hasRatingLine || RatingsLogic.parseSource(it) == null
+                !hasRatingLine ||
+                    (RatingsLogic.parseSource(it) == null && AgeRatings.fromSource(it) == null)
             },
             details?.extra
         )

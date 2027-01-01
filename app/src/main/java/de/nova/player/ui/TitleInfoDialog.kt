@@ -48,6 +48,7 @@ import coil.compose.AsyncImage
 import de.nova.player.core.Card
 import de.nova.player.core.Details
 import de.nova.player.data.TitleInfoLogic
+import de.nova.player.metadata.AgeRatings
 import de.nova.player.metadata.RatingsLogic
 import kotlinx.coroutines.launch
 
@@ -70,13 +71,16 @@ fun TitleInfoDialog(
     val settings = LocalAppSettings.current
     val storedRating = rememberTitleRating(card.url)
     val ratingsEntry = if (details != null) {
-        RatingsLogic.withSource(storedRating, card.url, details.rating)
+        RatingsLogic.withSource(storedRating, card.url, details.rating, details.ageRating)
     } else storedRating
-    val ratingLine = RatingsLogic.detailLine(
-        ratingsEntry,
-        settings.metadataServicesEnabled,
-        card.kind
-    )
+    val ratingLine = listOf(
+        RatingsLogic.detailLine(
+            ratingsEntry,
+            settings.metadataServicesEnabled,
+            card.kind
+        ),
+        AgeRatings.detailLine(ratingsEntry, settings.metadataServicesEnabled)
+    ).filter { it.isNotBlank() }.joinToString(" · ")
     val meta = TitleInfoLogic.meta(details, hasRatingLine = ratingLine.isNotBlank())
     val genres = TitleInfoLogic.genres(details)
     val cast = TitleInfoLogic.cast(details)

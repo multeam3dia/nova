@@ -115,7 +115,9 @@ data class Settings(
     /** Optional external trailer lookup on the trailer button. Off = source trailer only. */
     val externalTrailersEnabled: Boolean = false,
     /** Loads ratings already while tile covers are shown. Off by default. */
-    val ratingsInTilesEnabled: Boolean = false
+    val ratingsInTilesEnabled: Boolean = false,
+    /** Loads age ratings already while tile covers are shown. Off by default. */
+    val ageRatingsInTilesEnabled: Boolean = false
 ) {
     val trackingConnectedServices: Set<TrackingService>
         get() = buildSet {
@@ -219,6 +221,7 @@ class SettingsStore(private val context: Context) {
     private val keyExternalRecommendations = booleanPreferencesKey("external_recommendations_enabled")
     private val keyExternalTrailers = booleanPreferencesKey("external_trailers_enabled")
     private val keyRatingsInTiles = booleanPreferencesKey("ratings_in_tiles_enabled")
+    private val keyAgeRatingsInTiles = booleanPreferencesKey("age_ratings_in_tiles_enabled")
     private val keyDnsProvider = stringPreferencesKey("dns_provider")
     private val skipTypeNames = SkipType.entries.map { it.name }.toSet()
 
@@ -332,6 +335,7 @@ class SettingsStore(private val context: Context) {
             externalRecommendationsEnabled = prefs[keyExternalRecommendations] ?: true,
             externalTrailersEnabled = prefs[keyExternalTrailers] ?: false,
             ratingsInTilesEnabled = prefs[keyRatingsInTiles] ?: false,
+            ageRatingsInTilesEnabled = prefs[keyAgeRatingsInTiles] ?: false,
             dnsProvider = DnsProviders.parse(prefs[keyDnsProvider]),
             trackingEnabled = prefs[keyTrackingEnabled(currentProfile)] ?: false,
             trackingImportService = normalizeTrackingImportService(
@@ -556,6 +560,10 @@ class SettingsStore(private val context: Context) {
             }
             backup.ratingsInTilesEnabled?.let {
                 prefs[keyRatingsInTiles] = it
+                applied++
+            }
+            backup.ageRatingsInTilesEnabled?.let {
+                prefs[keyAgeRatingsInTiles] = it
                 applied++
             }
             // Only the choice of this device type: a phone backup never
@@ -962,6 +970,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setRatingsInTilesEnabled(value: Boolean) {
         context.dataStore.edit { it[keyRatingsInTiles] = value }
+    }
+
+    suspend fun setAgeRatingsInTilesEnabled(value: Boolean) {
+        context.dataStore.edit { it[keyAgeRatingsInTiles] = value }
     }
 
     suspend fun setDnsProvider(value: String) {

@@ -32,6 +32,7 @@ import de.nova.player.data.TitleDiagnose
 import de.nova.player.data.runLibraryLoad
 import de.nova.player.data.db.NovaDatabase
 import de.nova.player.data.isTelevision
+import de.nova.player.metadata.AgeRatings
 import de.nova.player.metadata.AniListClient
 import de.nova.player.metadata.AnimeEpisodeMapStore
 import de.nova.player.metadata.AnimeEpisodeMapper
@@ -1000,12 +1001,22 @@ class NovaApp : Application(), ImageLoaderFactory {
     ): Job? {
         val key = details.url
         val sourceScore = RatingsLogic.parseSource(details.rating)
-        val stored = metadata.getRatings(key)
-        val immediate = when {
-            stored == null -> TitleRatings(key = key, source = sourceScore)
-            sourceScore != null && stored.source != sourceScore -> stored.copy(source = sourceScore)
-            else -> stored
+        val sourceAge = AgeRatings.fromSource(details.ageRating)
+            ?: AgeRatings.fromSource(details.rating)
+        fun withSourceValues(base: TitleRatings, score: Double?, age: String?): TitleRatings {
+            val withScore = if (score != null && base.source != score) {
+                base.copy(source = score)
+            } else base
+            return if (age != null && withScore.sourceAge != age) {
+                withScore.copy(sourceAge = age)
+            } else withScore
         }
+        val stored = metadata.getRatings(key)
+        val immediate = withSourceValues(
+            stored ?: TitleRatings(key = key),
+            sourceScore,
+            sourceAge
+        )
         publishRating(immediate)
         synchronized(ratingJobs) {
             ratingJobs[key]?.let { return it }
@@ -1019,32 +1030,41 @@ class NovaApp : Application(), ImageLoaderFactory {
                         "Titel-Slug=${TitleDiagnose.slug(key)}, Art=$kind, $text"
                     )
                     if (!prefs.metadataServicesEnabled) {
-                        val value = when {
-                            old == null -> TitleRatings(key = key, source = sourceScore, updatedAt = now)
-                            sourceScore != null && old.source != sourceScore ->
-                                old.copy(source = sourceScore)
-                            else -> old
-                        }
+                        val value = if (old == null) {
+                            TitleRatings(
+                                key = key,
+                                source = sourceScore,
+                                sourceAge = sourceAge,
+                                updatedAt = now
+                            )
+                        } else withSourceValues(old, sourceScore, sourceAge)
                         if (value != old) metadata.putRatings(value)
                         publishRating(value)
                         logRating(
-                            "Metadaten aus, nur Quellwertung " +
-                                (sourceScore?.let { RatingsLogic.formatScore(it) } ?: "keine")
+                            "Metadaten aus, nur Quelle: Wertung=" +
+                                (sourceScore?.let { RatingsLogic.formatScore(it) } ?: "keine") +
+                                ", Altersfreigabe=" + (sourceAge ?: "keine")
                         )
                         return@launch
                     }
-                    if (sourceScore != null) {
-                        // Our source has a rating, so no external value is needed.
+                    val needRating = sourceScore == null
+                    val needAge = sourceAge == null
+                    if (!needRating && !needAge) {
+                        // Our source has a rating and an age rating, so no external value is needed.
                         val value = if (old == null) {
-                            TitleRatings(key = key, source = sourceScore, updatedAt = now)
-                        } else if (old.source != sourceScore) {
-                            old.copy(source = sourceScore)
-                        } else old
+                            TitleRatings(
+                                key = key,
+                                source = sourceScore,
+                                sourceAge = sourceAge,
+                                updatedAt = now
+                            )
+                        } else withSourceValues(old, sourceScore, sourceAge)
                         if (value != old) metadata.putRatings(value)
                         publishRating(value)
                         logRating(
-                            "Quellwertung ${RatingsLogic.formatScore(sourceScore)} vorhanden, " +
-                                "keine externe Wertung"
+                            "Quelle hat Wertung und Altersfreigabe " +
+                                "(${RatingsLogic.formatScore(sourceScore ?: 0.0)}, $sourceAge), " +
+                                "keine externe Abfrage"
                         )
                         return@launch
                     }
@@ -1054,16 +1074,22 @@ class NovaApp : Application(), ImageLoaderFactory {
                     } == true
                     val knownImdbId = (details.imdbId ?: record?.ids?.imdb)
                         ?.takeIf { MetadataMatcher.isValidImdb(it) }
-                    if (old != null && RatingsLogic.hasExternal(old) &&
+                    val ageFresh = old != null && old.ageCheckedAt > 0 &&
+                        now - old.ageCheckedAt in 0 until RatingsLogic.TTL_MS
+                    val ageLookup = needAge && !ageFresh
+                    val ratingReady = !needRating ||
+                        (old != null && RatingsLogic.hasExternal(old))
+                    val ageReady = !needAge || AgeRatings.hasExternal(old) || ageFresh
+                    if (old != null && ratingReady && ageReady &&
                         now - old.updatedAt in 0 until RatingsLogic.TTL_MS &&
                         (kind == Kind.ANIME || old.imdb != null || imdbTitleChecked ||
                             knownImdbId != null)
                     ) {
-                        val value = if (old.source != null) old.copy(source = null) else old
+                        val value = old.copy(source = sourceScore, sourceAge = sourceAge)
                         if (value != old) metadata.putRatings(value)
                         publishRating(value)
                         logRating(
-                            "Gespeicherte externe Wertung verwendet: " +
+                            "Gespeicherte Werte verwendet: " +
                                 externalRatingLog(value, kind)
                         )
                         return@launch
@@ -1096,7 +1122,7 @@ class NovaApp : Application(), ImageLoaderFactory {
                     }
                     if (!fromTile) {
                         logRating(
-                            "Keine Quellwertung, Abfrage mit IDs: IMDb=${imdbId ?: "keine"}, " +
+                            "Externe Abfrage nötig, IDs: IMDb=${imdbId ?: "keine"}, " +
                                 "TMDB=${tmdbId ?: "keine"}, MAL=${malId ?: "keine"}"
                         )
                     }
@@ -1111,7 +1137,7 @@ class NovaApp : Application(), ImageLoaderFactory {
                         )
                         null
                     }
-                    // Ask only the next provider in display order, until one has a value.
+                    // Ask only the next provider in display order, until the needed values are found.
                     val imdbKey = imdbId
                     val malKey = malId
                     val tmdbKey = tmdbId
@@ -1123,26 +1149,48 @@ class NovaApp : Application(), ImageLoaderFactory {
                         hasTmdbId = tmdbKey != null && tmdbToken.isNotEmpty()
                     )
                     val asked = HashSet<String>()
+                    var ageCheckSucceeded = false
                     var imdbRating: RatingValue? = null
+                    var imdbAge: String? = null
                     var anilist: Int? = null
                     var tmdbRating: RatingValue? = null
+                    var tmdbAge: String? = null
                     for (provider in providers) {
+                        val ratingDone = !needRating || anilist != null ||
+                            imdbRating != null || tmdbRating != null
+                        val ageDone = !ageLookup || imdbAge != null || tmdbAge != null
+                        if (ratingDone && ageDone) break
+                        // AniList has no age rating, so it cannot fill that gap.
+                        if (provider == RatingsLogic.Provider.ANILIST && ratingDone) continue
                         asked.add(provider.label)
                         when (provider) {
                             RatingsLogic.Provider.ANILIST -> malKey?.let { id ->
                                 anilist = fetch(provider.label) { AniListClient().rating(id) }
                             }
                             RatingsLogic.Provider.IMDB -> imdbKey?.let { id ->
-                                imdbRating = fetch(provider.label) { ImdbGraphqlClient().rating(id) }
+                                val found = fetch(provider.label) {
+                                    ImdbGraphqlClient().ratingAndAge(id)
+                                }
+                                if (found != null) {
+                                    ageCheckSucceeded = true
+                                    imdbRating = found.rating
+                                    imdbAge = found.age
+                                }
                             }
                             RatingsLogic.Provider.TMDB -> tmdbKey?.let { id ->
                                 val tmdbKind = if (kind == Kind.MOVIE || details.single) Kind.MOVIE
                                 else Kind.SERIES
                                 val tmdb = TmdbClient(tmdbToken)
-                                tmdbRating = fetch(provider.label) { tmdb.rating(id, tmdbKind) }
+                                val found = fetch(provider.label) {
+                                    tmdb.ratingAndAge(id, tmdbKind)
+                                }
+                                if (found != null) {
+                                    ageCheckSucceeded = true
+                                    tmdbRating = found.rating
+                                    tmdbAge = found.age
+                                }
                             }
                         }
-                        if (anilist != null || imdbRating != null || tmdbRating != null) break
                     }
                     val updated = TitleRatings(
                         key = key,
@@ -1150,13 +1198,17 @@ class NovaApp : Application(), ImageLoaderFactory {
                         tmdb = tmdbRating ?: old?.tmdb,
                         anilist = anilist ?: old?.anilist,
                         source = sourceScore,
-                        updatedAt = now
+                        updatedAt = now,
+                        sourceAge = sourceAge,
+                        imdbAge = imdbAge ?: old?.imdbAge,
+                        tmdbAge = tmdbAge ?: old?.tmdbAge,
+                        ageCheckedAt = if (ageLookup && ageCheckSucceeded) now
+                        else old?.ageCheckedAt ?: 0
                     )
                     if (updated != old) metadata.putRatings(updated)
                     publishRating(updated)
                     logRating(
-                        "Keine Quellwertung, externe Werte: " +
-                            externalRatingLog(updated, kind, asked)
+                        "Externe Werte: " + externalRatingLog(updated, kind, asked)
                     )
                 } catch (c: CancellationException) {
                     throw c
@@ -1195,8 +1247,9 @@ class NovaApp : Application(), ImageLoaderFactory {
         val anilist = anilistValue?.let { RatingsLogic.formatScore(it / 10.0) } ?: "keine"
         val shown = RatingsLogic.detailLine(ratings, metadataEnabled = true, kind = kind)
             .ifBlank { "keine" }
+        val ageShown = AgeRatings.display(ratings, metadataEnabled = true) ?: "keine"
         return "${entry("IMDb", imdb)}, ${entry("TMDB", tmdb)}, " +
-            "${entry("AniList", anilist)}, Anzeige=$shown"
+            "${entry("AniList", anilist)}, Anzeige=$shown, Altersfreigabe=$ageShown"
     }
 
     private val tileRatingAttempted = Collections.synchronizedSet(HashSet<String>())
@@ -1208,7 +1261,8 @@ class NovaApp : Application(), ImageLoaderFactory {
         scope.launch {
             try {
                 tileRatingGate.withPermit {
-                    if (!settings.flow.first().ratingsInTilesEnabled) {
+                    val prefs = settings.flow.first()
+                    if (!prefs.ratingsInTilesEnabled && !prefs.ageRatingsInTilesEnabled) {
                         tileRatingAttempted.remove(card.url)
                         return@withPermit
                     }

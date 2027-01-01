@@ -32,14 +32,24 @@ object RatingsLogic {
         return "${tenths / 10},${tenths % 10}"
     }
 
-    /** Stored ratings with a numeric source rating from the loaded details filled in. */
-    fun withSource(ratings: TitleRatings?, key: String, rawSource: String?): TitleRatings? {
+    /** Stored ratings with a source rating or age rating from the details filled in. */
+    fun withSource(
+        ratings: TitleRatings?,
+        key: String,
+        rawSource: String?,
+        rawAge: String? = null
+    ): TitleRatings? {
         val source = parseSource(rawSource)
+        val age = AgeRatings.fromSource(rawAge) ?: AgeRatings.fromSource(rawSource)
         if (ratings == null) {
-            return if (source == null) null else TitleRatings(key = key, source = source)
+            return if (source == null && age == null) null
+            else TitleRatings(key = key, source = source, sourceAge = age)
         }
-        return if (source != null && ratings.source != source) ratings.copy(source = source)
-        else ratings
+        val next = ratings.copy(
+            source = source ?: ratings.source,
+            sourceAge = age ?: ratings.sourceAge
+        )
+        return if (next != ratings) next else ratings
     }
 
     /** True for a usable rating from 0.1 to 10. */

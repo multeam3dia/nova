@@ -104,6 +104,7 @@ import de.nova.player.data.WatchEntry
 import de.nova.player.data.WatchLogic
 import de.nova.player.metadata.ExternalIds
 import de.nova.player.metadata.MetadataStore
+import de.nova.player.metadata.AgeRatings
 import de.nova.player.metadata.RatingsLogic
 import de.nova.player.source.SeriesAnimeFilter
 import de.nova.player.source.Sources
@@ -574,16 +575,24 @@ fun DetailScreen(
             is Load.Fail -> if (offline) ErrorBox(s.message) else ErrorBox(s.message) { attempt++ }
             is Load.Ok -> {
                 val d = s.value
-                val ratingEntry by remember(d.url, d.rating, ratingsState) {
+                val ratingEntry by remember(d.url, d.rating, d.ageRating, ratingsState) {
                     derivedStateOf {
-                        RatingsLogic.withSource(ratingsState.value[d.url], d.url, d.rating)
+                        RatingsLogic.withSource(
+                            ratingsState.value[d.url],
+                            d.url,
+                            d.rating,
+                            d.ageRating
+                        )
                     }
                 }
-                val ratingLine = RatingsLogic.detailLine(
-                    ratingEntry,
-                    settings.metadataServicesEnabled,
-                    kind
-                )
+                val ratingLine = listOf(
+                    RatingsLogic.detailLine(
+                        ratingEntry,
+                        settings.metadataServicesEnabled,
+                        kind
+                    ),
+                    AgeRatings.detailLine(ratingEntry, settings.metadataServicesEnabled)
+                ).filter { it.isNotBlank() }.joinToString(" · ")
                 val listState = rememberLazyListState()
                 // A focus jump up from the episodes scrolls right to the top,
                 // so the cover is fully visible again, not only the first button.
@@ -1255,7 +1264,9 @@ private fun Header(
                 val meta = listOfNotNull(
                     d.year,
                     d.rating?.takeIf {
-                        ratingLine.isBlank() || RatingsLogic.parseSource(it) == null
+                        ratingLine.isBlank() ||
+                            (RatingsLogic.parseSource(it) == null &&
+                                AgeRatings.fromSource(it) == null)
                     },
                     d.extra
                 )

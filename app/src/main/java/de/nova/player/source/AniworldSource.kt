@@ -30,6 +30,7 @@ class AniworldSource : ContentSource {
     private val SEASON = Regex("""/staffel-(\d+)""")
     private val EPISODE = Regex("""/staffel-(\d+)/episode-(\d+)""")
     private val FILM = Regex("""/filme/film-(\d+)""")
+    private val FSK = Regex("""FSK\s+(\d+|NA)""")
 
     private fun trim(url: String): String {
         val path = SourceDomains.path(url)
@@ -217,6 +218,8 @@ class AniworldSource : ContentSource {
                 seasons.putIfAbsent(moviePage, Season("Filme", moviePage, null))
             }
 
+            val fsk = FSK.find(doc.selectFirst("p.series-hero__meta")?.text().orEmpty())
+                ?.groupValues?.get(1)
             Details(
                 title = title.ifBlank { trim(url).substringAfterLast("/") },
                 url = trim(url),
@@ -227,6 +230,7 @@ class AniworldSource : ContentSource {
                 year = year,
                 genres = genres,
                 rating = doc.selectFirst("meta[itemprop=ratingValue]")?.attr("content"),
+                ageRating = fsk?.let { if (it == "NA") null else "FSK $it" },
                 imdbId = Cards.imdbId(doc),
                 // Numbered seasons first, then named seasons, films last.
                 seasons = SeasonOrder.sort(seasons.values),

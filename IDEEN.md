@@ -1022,6 +1022,15 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.160 (01.01.2027)
+
+- Altersfreigaben: Nova liest die Altersfreigabe der Quelle (z. B. „FSK 12“) und zeigt sie auf der Detailseite und in der Schnellinfo einheitlich an. Fehlt sie, kommt sie bei eingeschalteten Metadaten von IMDb oder TMDB, in derselben Reihenfolge wie bei den Wertungen. Die Quellangabe hat Vorrang.
+- Abfragen: Wertung und Altersfreigabe kommen je Anbieter in einer Abfrage. Anbieter werden nur gefragt, solange ein Wert fehlt; AniList wird ohne Altersfreigabe übersprungen, wenn nur die Altersfreigabe fehlt. Gespeicherte Werte gelten wie bei den Wertungen 12 Stunden.
+- Anzeige: Wertung und Altersfreigabe erscheinen zusammen als eine Zeile (z. B. „★ 7,5 · FSK 12“). Die Altersfreigabe steht nicht mehr doppelt in den Metadaten.
+- Einstellungen: Neuer Schalter „Altersfreigaben in Kacheln laden“ (standardmäßig aus), wie bei den Wertungen. Eingeschaltet lädt Nova die Altersfreigabe schon beim Anzeigen der Kacheln und zeigt sie auf dem Cover. Der Schalter reist in der Sicherung mit.
+- Tests: Unit-Tests prüfen das Lesen und Vereinheitlichen der Altersfreigabe, die Reihenfolge, die Anzeige, die Anbieter-Antworten, den Speicher und die Sicherung.
+- Hinweis: Die Darstellung auf echten Geräten steht aus; die Änderung ist über Unit-Tests, Lint und den Bau geprüft.
+
 ## Stand 0.9.159 (31.12.2026)
 
 - Wertungen: Externe Anbieter werden nur noch der Reihe nach gefragt, bis einer eine Wertung liefert. Das spart Abfragen und Wartezeit. Eine gespeicherte IMDb-Kennung ohne IMDb-Wertung führt nicht mehr bei jedem Öffnen zu neuen Abfragen.

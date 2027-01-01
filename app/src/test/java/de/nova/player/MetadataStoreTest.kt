@@ -80,7 +80,10 @@ class MetadataStoreTest {
                 tmdb = RatingValue(8.2, 20000),
                 anilist = 84,
                 source = 7.5,
-                updatedAt = 10
+                updatedAt = 10,
+                sourceAge = "FSK 12",
+                imdbAge = "FSK 16",
+                tmdbAge = "FSK 18"
             )
         )
         val again = store()
@@ -89,6 +92,9 @@ class MetadataStoreTest {
         assertEquals(2123456, rating?.imdb?.count)
         assertEquals(84, rating?.anilist)
         assertEquals(7.5, rating?.source ?: 0.0, 0.0001)
+        assertEquals("FSK 12", rating?.sourceAge)
+        assertEquals("FSK 16", rating?.imdbAge)
+        assertEquals("FSK 18", rating?.tmdbAge)
         assertEquals("k", again.allRatings()["k"]?.key)
 
         for (i in 0..MetadataStore.MAX_RATINGS) {

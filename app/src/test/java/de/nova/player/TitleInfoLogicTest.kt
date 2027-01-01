@@ -60,6 +60,19 @@ class TitleInfoLogicTest {
     }
 
     @Test
+    fun metaHidesRatingAndFskWhenTheLineShowsThem() {
+        assertEquals("2024 · 24 Folgen", TitleInfoLogic.meta(details(), hasRatingLine = true))
+        assertEquals(
+            "2024 · 24 Folgen",
+            TitleInfoLogic.meta(details(rating = "FSK 12"), hasRatingLine = true)
+        )
+        assertEquals(
+            "2024 · FSK 12 · 24 Folgen",
+            TitleInfoLogic.meta(details(rating = "FSK 12"), hasRatingLine = false)
+        )
+    }
+
+    @Test
     fun castAndDirectorsAreCleanOneLineLists() {
         assertEquals("Action, Drama", TitleInfoLogic.genres(details()))
         assertEquals("Anna, Bert", TitleInfoLogic.cast(details()))
