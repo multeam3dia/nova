@@ -1,6 +1,7 @@
 package de.nova.player
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.os.Build
 import android.os.SystemClock
 import coil.ImageLoader
@@ -732,6 +733,14 @@ class NovaApp : Application(), ImageLoaderFactory {
                     DnsResolver.setProvider(id)
                     DnsIssue.onProviderChanged()
                 }
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Write waiting rating changes before Android may stop the process.
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && ::metadata.isInitialized) {
+            scope.launch { metadata.flush() }
         }
     }
 

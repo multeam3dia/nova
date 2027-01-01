@@ -5,11 +5,15 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
 class MetadataStore(
     private val read: () -> String?,
     private val write: (String) -> Unit,
-    private val trace: (String) -> Unit = {}
+    private val trace: (String) -> Unit = {},
+    private val saveDelayMs: Long = DEFAULT_SAVE_DELAY_MS
 ) {
     @Serializable
     private data class StoreFile(
@@ -25,6 +29,8 @@ class MetadataStore(
     private val records = LinkedHashMap<String, TitleMetadata>()
     private val reportMap = LinkedHashMap<String, MetadataReport>()
     private val ratingMap = LinkedHashMap<String, TitleRatings>()
+    private var dirty = false
+    private var savePending = false
 
     private fun load() {
         if (loaded) return
@@ -37,7 +43,8 @@ class MetadataStore(
         trace("Speicher: ${records.size} Datensätze geladen (Grenze $MAX_RECORDS)")
     }
 
-    private fun save() {
+    /** Writes the current state now. Caller holds the lock. */
+    private fun saveNow() {
         write(
             json.encodeToString(
                 StoreFile(
@@ -47,6 +54,35 @@ class MetadataStore(
                 )
             )
         )
+        dirty = false
+    }
+
+    /**
+     * Marks the state for a save soon. Rating changes in the wait window
+     * share one full write. Caller holds the lock.
+     */
+    private fun saveSoon() {
+        dirty = true
+        if (saveDelayMs <= 0L) {
+            saveNow()
+            return
+        }
+        if (savePending) return
+        savePending = true
+        SAVE_SCHEDULER.schedule({ flush() }, saveDelayMs, TimeUnit.MILLISECONDS)
+    }
+
+    /** Writes rating changes that wait for the bundled save. */
+    @Synchronized
+    fun flush() {
+        savePending = false
+        if (!dirty) return
+        try {
+            saveNow()
+        } catch (t: Throwable) {
+            dirty = true
+            trace("Speicher: Schreiben fehlgeschlagen (${t.javaClass.simpleName})")
+        }
     }
 
     @Synchronized
@@ -97,7 +133,7 @@ class MetadataStore(
         if (removed > 0) {
             trace("Speicher: $removed alte Datensätze entfernt (Grenze $MAX_RECORDS)")
         }
-        save()
+        saveNow()
     }
 
     @Synchronized
@@ -120,7 +156,7 @@ class MetadataStore(
             val oldest = reportMap.entries.minByOrNull { it.value.record.checkedAt }?.key ?: break
             reportMap.remove(oldest)
         }
-        save()
+        saveNow()
     }
 
     @Synchronized
@@ -143,7 +179,7 @@ class MetadataStore(
             val oldest = ratingMap.entries.minByOrNull { it.value.updatedAt }?.key ?: break
             ratingMap.remove(oldest)
         }
-        save()
+        saveSoon()
     }
 
     @Synchronized
@@ -157,5 +193,13 @@ class MetadataStore(
         const val MAX_RECORDS = 500
         const val MAX_REPORTS = 200
         const val MAX_RATINGS = 500
+
+        /** Wait for more rating changes before one bundled write. */
+        const val DEFAULT_SAVE_DELAY_MS = 1_000L
+
+        private val SAVE_SCHEDULER: ScheduledExecutorService =
+            Executors.newSingleThreadScheduledExecutor { runnable ->
+                Thread(runnable, "nova-metadata-save").apply { isDaemon = true }
+            }
     }
 }

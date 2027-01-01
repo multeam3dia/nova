@@ -1022,6 +1022,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.164 (01.01.2027)
+
+- Wertungen: Neue Wertungen und Altersfreigaben werden gebündelt gespeichert. Mehrere Änderungen kurz hintereinander lösen höchstens einen Schreibvorgang des Metadaten-Speichers pro Sekunde aus, statt bei jeder Wertung die ganze Datei neu zu serialisieren. Das gilt vor allem beim Laden der Kacheln.
+- Sicherung: Wartende Wertungen werden beim Wechsel in den Hintergrund geschrieben, damit sie nicht verloren gehen. Das Dateiformat des Metadaten-Speichers und die Sicherung bleiben unverändert.
+- Tests: Unit-Tests prüfen das gebündelte Speichern, das Schreiben wartender Wertungen und das Laden alter Dateien.
+- Hinweis: Die Darstellung auf echten Geräten steht aus; die Änderung ist über Unit-Tests, Lint und den Bau geprüft.
+
 ## Stand 0.9.163 (01.01.2027)
 
 - Suche: Die erste Suche nach dem App-Start hing teils lange an der zweiten Filmquelle. Hängt die Seitensuche oder die Ersatz-Abfrage, bricht Nova nach wenigen Sekunden ab. Die andere Quelle und die übrigen Treffer kommen weiterhin. Eine langsame Personensuche bei TMDB hält die Filmtitel nicht mehr auf.
