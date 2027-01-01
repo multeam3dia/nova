@@ -1,5 +1,6 @@
 package de.nova.player
 
+import de.nova.player.core.HttpError
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
 import de.nova.player.core.SourceId
@@ -152,6 +153,33 @@ class SourceParsingTest {
             )
         )
         assertEquals(
+            "https://www.youtube.com/watch?v=e1Km0FqUZl0",
+            Trailers.videoFromPage(
+                """<script>const modalOption = { modalYoutubeID: "e1Km0FqUZl0", bgYoutubeID: "" };</script>""",
+                "https://official.example/"
+            )
+        )
+        assertEquals(
+            "https://www.youtube.com/watch?v=zhjpTiaaC8U",
+            Trailers.videoFromPage(
+                """<div class="p-home-movie__player-ground js-Youtube" data-id="zhjpTiaaC8U"></div>""",
+                "https://official.example/"
+            )
+        )
+        assertEquals(
+            "https://www.youtube.com/watch?v=zRvOQb5Vic8",
+            Trailers.videoFromPage(
+                """<iframe data-modal-iframe-src="https://www.youtube.com/embed/zRvOQb5Vic8?autoplay=1"></iframe>""",
+                "https://official.example/"
+            )
+        )
+        assertNull(
+            Trailers.videoFromPage(
+                """<div id="player" data-id="zhjpTiaaC8U"></div>""",
+                "https://official.example/"
+            )
+        )
+        assertEquals(
             "https://vimeo.com/123456789",
             Trailers.videoFromPage(
                 """<iframe src="https://player.vimeo.com/video/123456789"></iframe>""",
@@ -195,11 +223,28 @@ class SourceParsingTest {
             )
         )
         // Direct video links need no page request.
-        assertEquals(
-            "https://www.youtube.com/watch?v=79oqWomZ6x4",
-            Trailers.resolve("https://youtu.be/79oqWomZ6x4")
-        )
+        assertEquals("https://www.youtube.com/watch?v=79oqWomZ6x4", Trailers.resolve("https://youtu.be/79oqWomZ6x4"))
         assertEquals("https://vimeo.com/123456789", Trailers.resolve("https://vimeo.com/123456789"))
+        // A blocked or failing official page reports the error, so the caller
+        // can use an external trailer or open the page only as fallback.
+        Net.transport = { _ -> throw HttpError(403, "https://sololeveling-anime.net") }
+        try {
+            Trailers.resolve(
+                "https://sololeveling-anime.net",
+                referer = "https://aniworld.to/anime/solo-leveling"
+            )
+            throw AssertionError("Fehler erwartet")
+        } catch (expected: HttpError) {
+            assertEquals(403, expected.code)
+        }
+        Net.transport = { _ -> "<html><body>Kein Video</body></html>" }
+        assertNull(
+            Trailers.resolve(
+                "https://sololeveling-anime.net",
+                referer = "https://aniworld.to/anime/solo-leveling"
+            )
+        )
+        Net.transport = { url -> page(url) }
     }
 
     @Test

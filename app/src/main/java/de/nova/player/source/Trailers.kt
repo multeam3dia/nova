@@ -33,6 +33,9 @@ internal object Trailers {
     private val URL_PARAM = Regex("""[?&]url=([^&#]+)""")
     private val YOUTUBE_ID = Regex("[A-Za-z0-9_-]{6,}")
     private val DAILYMOTION_ID = Regex("[A-Za-z0-9]+")
+    private val SCRIPT_YOUTUBE_ID = Regex(
+        """(?i)\b(?:[A-Za-z0-9_]*youtube[A-Za-z0-9_]*id|yt[_-]?id)\b\s*[:=]\s*["']([A-Za-z0-9_-]{11})["']"""
+    )
 
     /** Returns a YouTube watch link for a valid video ID, or null otherwise. */
     fun youtubeWatch(id: String): String? {
@@ -115,7 +118,10 @@ internal object Trailers {
         }
         // Frames and video elements.
         for (el in doc.select("iframe, embed, object, video, source")) {
-            val attrs = listOf("src", "data-src", "data-embed-src", "data-video-url", "data-url")
+            val attrs = listOf(
+                "src", "data-src", "data-embed-src", "data-video-url", "data-url",
+                "data-iframe-src", "data-modal-iframe-src", "data-lazy-src", "data-original"
+            )
             for (attr in attrs) {
                 val raw = if (attr == "src") el.attr("src").ifBlank { el.absUrl("src") } else el.attr(attr)
                 if (raw.isBlank()) continue
@@ -138,6 +144,12 @@ internal object Trailers {
                 youtubeWatch(value)?.let { return it }
             }
         }
+        // Player containers that name a YouTube video with a plain data ID.
+        for (el in doc.select("[data-id]")) {
+            val marker = (el.className() + " " + el.id()).lowercase()
+            if (!marker.contains("youtube") && !marker.contains("yt-")) continue
+            youtubeWatch(el.attr("data-id"))?.let { return it }
+        }
         // Plain links to a video page.
         for (el in doc.select("a[href]")) {
             candidate(el.attr("href"), baseUrl)?.let { return it }
@@ -145,6 +157,10 @@ internal object Trailers {
         // Players that are built in scripts, for example with escaped URLs.
         val text = html.replace("\\/", "/").replace("&amp;", "&")
         findVideo(text)?.let { return it }
+        // Some official pages only name the YouTube ID in a script field.
+        SCRIPT_YOUTUBE_ID.find(text)?.groupValues?.get(1)?.let { id ->
+            youtubeWatch(id)?.let { return it }
+        }
         DIRECT_VIDEO_IN_TEXT.find(text)?.value?.let { directVideo(it) }?.let { return it }
         return null
     }
