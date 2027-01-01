@@ -15,7 +15,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Looks up trailer links on demand, after the trailer button was pressed and
  * the source itself has no direct trailer. Found links and videos stay cached
  * for a few hours. An empty result is cached for a short time only, so a
- * repeated click does not read the same page or service again at once.
+ * repeated click does not read the same page or service again at once. A real
+ * error is not cached, so the next click tries again and can report the error.
  */
 class ExternalTrailer(
     private val anilistTrailer: suspend (Int) -> String? =
@@ -26,6 +27,12 @@ class ExternalTrailer(
     private data class PageEntry(val link: String?, val at: Long)
 
     private data class EarlyExternal(val attempted: Boolean, val link: String?)
+
+    private sealed interface PageResult {
+        data class Video(val link: String) : PageResult
+        object Empty : PageResult
+        object Failed : PageResult
+    }
 
     private val cache = object : LinkedHashMap<String, Pair<String, Long>>(16, 0.75f, true) {}
     private val misses = object : LinkedHashMap<String, Long>(16, 0.75f, true) {}
@@ -131,17 +138,33 @@ class ExternalTrailer(
         return link
     }
 
-    /** Reads the video of a source trailer page, with a short cache for hits and misses. */
-    private suspend fun pageVideo(pageUrl: String, extract: suspend (String) -> String?): String? {
+    /**
+     * Reads the video of a source trailer page. Found videos and empty pages
+     * are cached briefly. A failed fetch is returned as [PageResult.Failed]
+     * and is not cached, so the next click tries the page again.
+     */
+    private suspend fun pageVideo(
+        pageUrl: String,
+        extract: suspend (String) -> String?
+    ): PageResult {
         val started = now()
         synchronized(pages) {
             val hit = pages[pageUrl]
             if (hit != null) {
                 val ttl = if (hit.link != null) PAGE_TTL_MS else PAGE_MISS_TTL_MS
-                if (started - hit.at in 0 until ttl) return hit.link
+                if (started - hit.at in 0 until ttl) {
+                    return hit.link?.let { PageResult.Video(it) } ?: PageResult.Empty
+                }
             }
         }
-        val found = extract(pageUrl)
+        val found = try {
+            extract(pageUrl)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (_: Throwable) {
+            synchronized(pages) { pages.remove(pageUrl) }
+            return PageResult.Failed
+        }
         synchronized(pages) {
             pages[pageUrl] = PageEntry(found, now())
             while (pages.size > PAGE_MAX_ENTRIES) {
@@ -151,7 +174,7 @@ class ExternalTrailer(
                 it.remove()
             }
         }
-        return found
+        return found?.let { PageResult.Video(it) } ?: PageResult.Empty
     }
 
     fun clearCache() {
@@ -188,6 +211,11 @@ class ExternalTrailer(
      * lookup starts in parallel so the click does not wait for both in turn.
      * Its result counts only when the page yields no video. A fast page or a
      * fast empty page makes no parallel external request.
+     *
+     * [extractLocal] throws a non-cancellation exception when the page fetch
+     * fails. Such a failure is not cached. It also does not fall back to the
+     * page link; the caller can report the error. An empty page still falls
+     * back to the page link.
      */
     suspend fun pickTrailer(
         local: String?,
@@ -214,10 +242,10 @@ class ExternalTrailer(
             } else {
                 null
             }
-            val pageLink = page?.await()
-            if (pageLink != null) {
+            val pageResult = page?.await()
+            if (pageResult is PageResult.Video) {
                 early?.cancel()
-                return@coroutineScope pageLink
+                return@coroutineScope pageResult.link
             }
             val result = early?.await()
             val externalLink = when {
@@ -225,7 +253,7 @@ class ExternalTrailer(
                 result.attempted -> result.link
                 else -> loadExternal()
             }
-            externalLink ?: source
+            externalLink ?: if (pageResult is PageResult.Failed) null else source
         }
     }
 }

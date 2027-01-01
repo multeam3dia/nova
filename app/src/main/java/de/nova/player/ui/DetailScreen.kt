@@ -728,7 +728,7 @@ fun DetailScreen(
                                                         throw c
                                                     } catch (t: Throwable) {
                                                         recordFailure(t)
-                                                        null
+                                                        throw t
                                                     }
                                                 },
                                                 loadExternal = {

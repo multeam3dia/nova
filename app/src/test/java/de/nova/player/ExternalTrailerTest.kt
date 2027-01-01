@@ -267,6 +267,43 @@ class ExternalTrailerTest {
         trailer.clearCache()
     }
 
+    @Test fun failedPageFetchIsNotCachedAndTriedAgainOnNextClick() = runBlocking {
+        var clock = 10L
+        var extracted = 0
+        var fail = true
+        val trailer = ExternalTrailer(now = { clock })
+        val local = "https://anime-seite.test/trailer"
+        val extract: suspend (String) -> String? = {
+            extracted += 1
+            if (fail) throw IllegalStateException("HTTP 403")
+            "https://www.youtube.com/watch?v=afterRetry"
+        }
+        val noExternal: suspend () -> String? = { null }
+        // A failed page fetch is an error, not an empty page. No page fallback.
+        assertNull(trailer.pickTrailer(local, false, false, extract, noExternal))
+        assertEquals(1, extracted)
+        // The next click within the empty-page time tries the page again.
+        clock += 1_000L
+        assertEquals(
+            "https://www.youtube.com/watch?v=external",
+            trailer.pickTrailer(
+                local, true, false, extract,
+                { "https://www.youtube.com/watch?v=external" }
+            )
+        )
+        assertEquals(2, extracted)
+        // When the page works again, its video is found and cached.
+        fail = false
+        assertEquals(
+            "https://www.youtube.com/watch?v=afterRetry",
+            trailer.pickTrailer(local, false, false, extract, noExternal)
+        )
+        assertEquals(3, extracted)
+        trailer.pickTrailer(local, false, false, extract, noExternal)
+        assertEquals(3, extracted)
+        trailer.clearCache()
+    }
+
     @Test fun slowPageStartsExternalLookupInParallel() = runBlocking {
         // The page waits for the external lookup. Only a parallel start
         // completes both without a deadlock.

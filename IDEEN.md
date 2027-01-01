@@ -1022,6 +1022,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.168 (01.01.2027)
+
+- Trailer: Scheitert der Abruf einer Trailer-Seite, gilt das nicht mehr als Seite ohne Video. Der Fehler wird kurz nicht gespeichert; der nächste Klick versucht die Seite sofort erneut.
+- Trailer: Ein echter Seitenfehler zeigt die Fehlermeldung statt „Kein Trailer gefunden“ und öffnet nicht ersatzweise die Seite. Ein leerer Seitenbefund bleibt kurz gespeichert und nutzt weiter den Seiten-Link als Rückfall. Ein externer Trailer wird bei einem Seitenfehler weiterhin genutzt.
+- Tests: Unit-Tests prüfen, dass ein Seitenfehler nicht als leerer Befund gespeichert wird, der nächste Klick erneut lädt, ein externer Trailer greift und ein danach gefundenes Video gespeichert wird.
+- Hinweis: Echte Gerätetests für den Trailer-Knopf stehen aus; die Änderung ist über Unit-Tests, Lint und den Bau geprüft.
+
 ## Stand 0.9.167 (01.01.2027)
 
 - Trailer: Ein auf einer Trailer-Seite gefundenes Video wird kurz gespeichert. Ein erneuter Klick auf denselben Titel liest die Seite nicht noch einmal. Findet der Abruf kein Video oder scheitert er, versucht Nova es nach zehn Minuten erneut.
