@@ -15,7 +15,7 @@ internal data class DirectoryPerson(val id: Int, val name: String, val departmen
 
 /**
  * Finds people for the second movie source over the TMDB people search. The
- * lookups are installed by the app (when metadata services are on) and in
+ * lookups are installed by the app (when external metadata is on) and in
  * tests. Only actors and directors are kept.
  */
 internal object HdFilmePeople {
@@ -60,12 +60,12 @@ internal object HdFilmePeople {
         onTrace = null
     }
 
-    /** Connects the TMDB people search; runs only while metadata services are on. */
+    /** Connects the TMDB people search; runs only while external metadata is on. */
     fun install(settings: Flow<Settings>, embeddedToken: String, trace: (String) -> Unit = {}) {
         onTrace = trace
         lookup = { query ->
             val prefs = settings.first()
-            if (!prefs.metadataServicesEnabled) {
+            if (!prefs.externalMetadataEnabled) {
                 emptyList()
             } else {
                 val token = prefs.tmdbToken.ifBlank { embeddedToken }.trim()

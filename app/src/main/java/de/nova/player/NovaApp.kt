@@ -20,6 +20,7 @@ import de.nova.player.data.ContentCache
 import de.nova.player.data.Diagnose
 import de.nova.player.data.HomeSnapshot
 import de.nova.player.data.LayoutMode
+import de.nova.player.data.SearchLogic
 import de.nova.player.data.ExternalSimilar
 import de.nova.player.data.ExternalTrailer
 import de.nova.player.data.LibraryStore
@@ -176,8 +177,6 @@ class NovaApp : Application(), ImageLoaderFactory {
         private set
     @Volatile
     private var metadataCorrections = MetadataCorrections()
-    @Volatile
-    private var metadataServicesActive = false
 
     private val libraries = mutableMapOf<String, LibraryStore>()
     private val scope = CoroutineScope(
@@ -190,6 +189,8 @@ class NovaApp : Application(), ImageLoaderFactory {
     private val updateDownloadLock = Mutex()
     @Volatile
     private var preloadJob: Job? = null
+    @Volatile
+    private var updatePreloadAllowed = true
 
     private val _pendingUpdate = MutableStateFlow<UpdateRelease?>(null)
     /** A newer release that the app found at start, unless it is skipped or snoozed. */
@@ -210,6 +211,7 @@ class NovaApp : Application(), ImageLoaderFactory {
     }
     private val checkLock = Mutex()
     private val updateLock = Mutex()
+    private val mdbAuthLock = Mutex()
     @Volatile
     private var installQuietUntil = 0L
     private lateinit var updateScheduler: UpdateScheduler
@@ -359,11 +361,17 @@ class NovaApp : Application(), ImageLoaderFactory {
             embeddedToken = EmbeddedSecrets.tmdbToken,
             trace = { Diagnose.log("Filmquelle 2", it) }
         )
+        // Search results with people from external metadata must not stay after
+        // the external metadata switch changes.
         scope.launch {
             settings.flow
-                .map { it.metadataServicesEnabled }
+                .map { it.externalMetadataEnabled }
                 .distinctUntilChanged()
-                .collect { active -> metadataServicesActive = active }
+                .drop(1)
+                .collect {
+                    SearchLogic.clearCache()
+                    tileRatingAttempted.clear()
+                }
         }
         // Only the DNS provider is set at start. The catalog domains and the
         // anime list load on first use, so the start stays light.
@@ -449,6 +457,7 @@ class NovaApp : Application(), ImageLoaderFactory {
                 settings.flow.first().tmdbToken.ifBlank { EmbeddedSecrets.tmdbToken }
             },
             mdbAuth = { mdbListAuth() },
+            mdbConfigured = { mdbListConfigured() },
             trace = { Diagnose.log("Metadaten", it) },
             newResolver = { tmdb, mdb, corrections ->
                 MetadataResolver(
@@ -656,14 +665,19 @@ class NovaApp : Application(), ImageLoaderFactory {
             }
         )
         scope.launch {
-            settings.flow.collect { emitted ->
-                quietly {
-                    TrackingScheduler.sync(
-                        this@NovaApp,
-                        emitted.profiles.map { settings.trackingConfigFor(it) }
-                    )
+            settings.flow
+                .map { emitted ->
+                    emitted.profiles.map { profile ->
+                        if (profile == emitted.profile) emitted.trackingConfig()
+                        else settings.trackingConfigFor(profile)
+                    }
                 }
-            }
+                .distinctUntilChanged()
+                .collect { configs ->
+                    quietly {
+                        TrackingScheduler.sync(this@NovaApp, configs)
+                    }
+                }
         }
         // When the network returns, sync tracking at once, not only after the
         // delayed one-time job or the six-hour periodic run.
@@ -723,6 +737,19 @@ class NovaApp : Application(), ImageLoaderFactory {
                 .distinctUntilChanged()
                 .drop(1)
                 .collect { updateScheduler.wake() }
+        }
+        // Switching the background preload off stops a running download.
+        scope.launch {
+            settings.flow
+                .map { it.updatePreload }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    updatePreloadAllowed = enabled
+                    if (!enabled) {
+                        preloadJob?.cancel()
+                        preloadJob = null
+                    }
+                }
         }
         // A DNS change applies at once, also when it comes from a backup.
         scope.launch {
@@ -895,16 +922,21 @@ class NovaApp : Application(), ImageLoaderFactory {
      * setting is on and the connection is not metered. Errors stay quiet.
      */
     private fun maybePreloadUpdate(release: UpdateRelease) {
-        if (preloadJob?.isActive == true) return
+        if (!updatePreloadAllowed || preloadJob?.isActive == true) return
         preloadJob = scope.launch {
             val prefs = quietly { settings.flow.first() } ?: return@launch
-            if (!UpdatePolicy.shouldPreload(prefs.updatePreload, UpdateNetwork.isUnmetered(this@NovaApp))) {
+            if (!updatePreloadAllowed ||
+                !UpdatePolicy.shouldPreload(prefs.updatePreload, UpdateNetwork.isUnmetered(this@NovaApp))
+            ) {
                 return@launch
             }
             if (Updater.cachedApk(this@NovaApp, release) != null) return@launch
             try {
-                // Stop when the connection becomes metered or is lost.
-                updateApk(release, {}) { UpdateNetwork.isUnmetered(this@NovaApp) }
+                // Stop when the switch is turned off, the connection becomes
+                // metered or is lost.
+                updateApk(release, {}) {
+                    updatePreloadAllowed && UpdateNetwork.isUnmetered(this@NovaApp)
+                }
                 _preloadedUpdate.value = release.tag
                 Diagnose.log("Update-Hinweis", "Update ${release.tag} im Hintergrund geladen")
             } catch (c: CancellationException) {
@@ -947,20 +979,29 @@ class NovaApp : Application(), ImageLoaderFactory {
         }
     }
 
+    /** True when an MDBList key or token is stored, without any network call. */
+    private suspend fun mdbListConfigured(): Boolean {
+        val prefs = quietly { settings.flow.first() } ?: return false
+        return prefs.mdbListAccessToken.isNotBlank() ||
+            prefs.mdbListRefreshToken.isNotBlank() ||
+            prefs.mdbListKey.isNotBlank() ||
+            EmbeddedSecrets.mdbListKey.isNotBlank()
+    }
+
     /** OAuth access token, refreshed token or API key for MDBList. */
-    suspend fun mdbListAuth(): MdbListAuth? {
+    suspend fun mdbListAuth(): MdbListAuth? = mdbAuthLock.withLock {
         val prefs = try {
             settings.flow.first()
         } catch (c: CancellationException) {
             throw c
         } catch (t: Throwable) {
             Diagnose.record("Metadaten", "MDBList-Zugang: Einstellungen lesen", t)
-            return null
+            return@withLock null
         }
         val now = System.currentTimeMillis()
         val access = prefs.mdbListAccessToken
         if (access.isNotBlank() && (prefs.mdbListExpiresAt == 0L || now < prefs.mdbListExpiresAt - 60_000L)) {
-            return MdbListAuth.Bearer(access)
+            return@withLock MdbListAuth.Bearer(access)
         }
         val refresh = prefs.mdbListRefreshToken
         val clientId = BuildConfig.MDBLIST_CLIENT_ID
@@ -968,17 +1009,17 @@ class NovaApp : Application(), ImageLoaderFactory {
             try {
                 val tokens = MdbListOAuth(clientId).refresh(refresh)
                 settings.setMdbListTokens(tokens.accessToken, tokens.refreshToken, tokens.expiresAt)
-                return MdbListAuth.Bearer(tokens.accessToken)
+                return@withLock MdbListAuth.Bearer(tokens.accessToken)
             } catch (c: CancellationException) {
                 throw c
             } catch (t: Throwable) {
                 Diagnose.record("Metadaten", "MDBList-Zugang: Token erneuern", t)
             }
         }
-        if (prefs.mdbListKey.isNotBlank()) return MdbListAuth.ApiKey(prefs.mdbListKey)
+        if (prefs.mdbListKey.isNotBlank()) return@withLock MdbListAuth.ApiKey(prefs.mdbListKey)
         val embedded = EmbeddedSecrets.mdbListKey
-        if (embedded.isNotBlank()) return MdbListAuth.ApiKey(embedded)
-        return null
+        if (embedded.isNotBlank()) return@withLock MdbListAuth.ApiKey(embedded)
+        null
     }
 
     /** Starts metadata lookup in the background when playback really begins. */
@@ -1038,7 +1079,7 @@ class NovaApp : Application(), ImageLoaderFactory {
                         "Wertung",
                         "Titel-Slug=${TitleDiagnose.slug(key)}, Art=$kind, $text"
                     )
-                    if (!prefs.metadataServicesEnabled) {
+                    if (!prefs.externalMetadataEnabled) {
                         val value = if (old == null) {
                             TitleRatings(
                                 key = key,
@@ -1271,7 +1312,9 @@ class NovaApp : Application(), ImageLoaderFactory {
             try {
                 tileRatingGate.withPermit {
                     val prefs = settings.flow.first()
-                    if (!prefs.ratingsInTilesEnabled && !prefs.ageRatingsInTilesEnabled) {
+                    if (!prefs.externalMetadataEnabled ||
+                        (!prefs.ratingsInTilesEnabled && !prefs.ageRatingsInTilesEnabled)
+                    ) {
                         tileRatingAttempted.remove(card.url)
                         return@withPermit
                     }

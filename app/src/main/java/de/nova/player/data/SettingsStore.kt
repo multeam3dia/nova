@@ -111,7 +111,7 @@ data class Settings(
     val trackingMdbListExpiresAt: Long = 0,
     val trackingMdbListKey: String = "",
     /** External suggestions for the open title. Off = genre-based row. */
-    val externalRecommendationsEnabled: Boolean = true,
+    val externalRecommendationsEnabled: Boolean = false,
     /** Optional external trailer lookup on the trailer button. Off = source trailer only. */
     val externalTrailersEnabled: Boolean = false,
     /** Loads ratings already while tile covers are shown. Off by default. */
@@ -148,7 +148,11 @@ data class Settings(
     val savedList: WatchlistLabel
         get() = WatchlistLabel.parse(savedListName)
 
-    /** Metadata lookups run only when chosen directly or needed by enabled skip services or tracking. */
+    /**
+     * Metadata ID lookups run when external metadata is chosen directly or
+     * needed by enabled skip services or tracking. External ratings, people
+     * search and their display use [externalMetadataEnabled] only.
+     */
     val metadataServicesEnabled: Boolean
         get() = externalMetadataEnabled || skipServicesEnabled ||
             (trackingEnabled && trackingConnectedServices.isNotEmpty())
@@ -332,7 +336,7 @@ class SettingsStore(private val context: Context) {
             } ?: skipTypeNames,
             animeSkipClientId = prefs[keyAnimeSkip].orEmpty(),
             externalMetadataEnabled = prefs[keyExternalMetadata] ?: false,
-            externalRecommendationsEnabled = prefs[keyExternalRecommendations] ?: true,
+            externalRecommendationsEnabled = prefs[keyExternalRecommendations] ?: false,
             externalTrailersEnabled = prefs[keyExternalTrailers] ?: false,
             ratingsInTilesEnabled = prefs[keyRatingsInTiles] ?: false,
             ageRatingsInTilesEnabled = prefs[keyAgeRatingsInTiles] ?: false,

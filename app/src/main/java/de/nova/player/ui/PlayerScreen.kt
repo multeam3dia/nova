@@ -917,9 +917,8 @@ fun PlayerScreen(
                 "${titleContext()}; Modus=$mode; einfacher Knopf ohne externe Dienste"
             }
         )
-        if (!metadataServicesEnabled) {
-            logPlayer(null)
-            Diagnose.log("Skip", "${titleContext()}; Modus=$mode; keine Dienste, keine Metadaten")
+        if (!skipServicesEnabled) {
+            Diagnose.log("Skip", "${titleContext()}; Modus=lokal; keine Skip-Dienste")
             skipStamps = emptyList()
             return@LaunchedEffect
         }
@@ -940,10 +939,6 @@ fun PlayerScreen(
                     )
                 )
                 logPlayer(meta)
-                if (!skipServicesEnabled) {
-                    Diagnose.log("Skip", "${titleContext()}; Modus=$mode; keine Skip-Dienste")
-                    return@withTimeoutOrNull emptyList<SkipStamp>()
-                }
                 val titleUrl = source.titleUrl(now.url)
                 val mapped = app.mapMalEpisode(
                     kind = kind,

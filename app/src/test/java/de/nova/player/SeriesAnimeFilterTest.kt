@@ -637,10 +637,12 @@ class SeriesAnimeFilterTest {
     }
 
     @Test
-    fun kitsuFailureOnOpenIsRetriedNextTime() = runBlocking {
+    fun kitsuFailureOnOpenIsNotRetriedInTheSameRun() = runBlocking {
         var failKitsu = true
+        var kitsuCalls = 0
         Net.apiTransport = { url, _, _ ->
             if (url.contains("kitsu.io")) {
+                kitsuCalls += 1
                 if (failKitsu) throw java.io.IOException("offline")
                 val decoded = java.net.URLDecoder.decode(url, "UTF-8")
                 if (decoded.contains("Card Captor Sakura") || decoded.contains("Cardcaptors")) {
@@ -657,11 +659,11 @@ class SeriesAnimeFilterTest {
         val card = hits.single { it.source == SourceId.SERIENSTREAM }
         assertEquals(null, SeriesAnimeFilter.resolveDoubtfulOnOpen(card.url, messages::add))
         assertTrue(messages.any { it.contains("vorübergehend nicht verfügbar") })
+        val callsAfterFirstOpen = kitsuCalls
+        assertTrue(callsAfterFirstOpen > 0)
         failKitsu = false
-        assertEquals(
-            "https://aniworld.to/anime/cardcaptors",
-            SeriesAnimeFilter.resolveDoubtfulOnOpen(card.url, messages::add)
-        )
+        assertEquals(null, SeriesAnimeFilter.resolveDoubtfulOnOpen(card.url, messages::add))
+        assertEquals(callsAfterFirstOpen, kitsuCalls)
     }
 
     @Test

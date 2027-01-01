@@ -320,6 +320,64 @@ class MetadataServiceTest {
     }
 
     @Test
+    fun freshRecordSkipsMdbTokenRefreshAndNetwork() = runBlocking {
+        val store = MetadataStore({ null }, {})
+        val rec = TitleMetadata("https://aniworld.to/anime/x", "X", 2024, Kind.ANIME, SourceId.ANIWORLD,
+            "tt21209876", ExternalIds(imdb = "tt21209876", mal = 52299), MetadataStatus.CONFIRMED, MetadataOrigin.MDBLIST, 1000, null)
+        store.put(rec)
+        var configured = 0
+        var tokenCalls = 0
+        var authCalls = 0
+        val service = MetadataService(
+            scope = CoroutineScope(SupervisorJob()),
+            store = store,
+            corrections = { MetadataCorrections() },
+            loadDetails = { _, _, _ -> error("Details darf nicht laden") },
+            tmdbToken = { tokenCalls++; error("Token darf nicht gelesen werden") },
+            mdbAuth = { authCalls++; error("Token darf nicht erneuert werden") },
+            newResolver = { _, _, _ -> error("Resolver darf nicht laufen") },
+            now = { 2000L },
+            mdbConfigured = { configured++; true }
+        )
+        assertEquals(rec, service.resolve(Kind.ANIME, rec.key, "X"))
+        assertEquals(1, configured)
+        assertEquals(0, tokenCalls)
+        assertEquals(0, authCalls)
+    }
+
+    @Test
+    fun animeWithoutMalIsRetriedWhenMdbListIsConfigured() = runBlocking {
+        val store = MetadataStore({ null }, {})
+        val checkedAt = 1000L
+        val rec = TitleMetadata("https://aniworld.to/anime/x", "X", 2024, Kind.ANIME, SourceId.ANIWORLD,
+            "tt21209876", ExternalIds(imdb = "tt21209876", tmdb = 123), MetadataStatus.CONFIRMED, MetadataOrigin.TMDB, checkedAt, null)
+        store.put(rec)
+        var authCalls = 0
+        var searches = 0
+        val provider = object : MetadataProvider {
+            override val origin = MetadataOrigin.TMDB
+            override suspend fun search(title: String, year: Int?, kind: Kind?): List<MetadataCandidate> {
+                searches += 1
+                return emptyList()
+            }
+        }
+        val service = MetadataService(
+            scope = CoroutineScope(SupervisorJob()),
+            store = store,
+            corrections = { MetadataCorrections() },
+            loadDetails = { _, _, _ -> null },
+            tmdbToken = { "" },
+            mdbAuth = { authCalls++; MdbListAuth.ApiKey("key") },
+            newResolver = { _, _, corrections -> MetadataResolver(provider, null, corrections, store) },
+            now = { checkedAt + 25L * 60 * 60 * 1000 },
+            mdbConfigured = { true }
+        )
+        service.resolve(Kind.ANIME, rec.key, "X")
+        assertTrue(authCalls > 0)
+        assertTrue(searches > 0)
+    }
+
+    @Test
     fun episodeCountNeedsAllNumberedSeasons() {
         val details = Details(
             "Dark", "https://serienstream.to/serie/dark", SourceId.SERIENSTREAM, Kind.SERIES,

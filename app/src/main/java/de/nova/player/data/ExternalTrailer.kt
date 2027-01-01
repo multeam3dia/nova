@@ -58,6 +58,7 @@ class ExternalTrailer(
         var resolved = false
         var queried = false
         var current = ids
+        var error: Throwable? = null
         suspend fun resolve(): ExternalIds? {
             if (!resolved) {
                 resolved = true
@@ -65,7 +66,8 @@ class ExternalTrailer(
                     resolveIds()
                 } catch (c: CancellationException) {
                     throw c
-                } catch (_: Throwable) {
+                } catch (t: Throwable) {
+                    if (error == null) error = t
                     null
                 }
             }
@@ -99,7 +101,8 @@ class ExternalTrailer(
                         anilistTrailer(malId)
                     } catch (c: CancellationException) {
                         throw c
-                    } catch (_: Throwable) {
+                    } catch (t: Throwable) {
+                        if (error == null) error = t
                         null
                     }
                 }
@@ -124,7 +127,7 @@ class ExternalTrailer(
                 }
             }
             synchronized(misses) { misses.remove(key) }
-        } else if (queried) {
+        } else if (queried && error == null) {
             synchronized(misses) {
                 misses[key] = now()
                 while (misses.size > MAX_ENTRIES) {
@@ -135,6 +138,8 @@ class ExternalTrailer(
                 }
             }
         }
+        val failure = error
+        if (link == null && failure != null) throw failure
         return link
     }
 

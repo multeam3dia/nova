@@ -100,18 +100,19 @@ class SkipEpisodeMapper(
     private val now: () -> Long = System::currentTimeMillis,
     private val onError: (Throwable) -> Unit = {}
 ) {
-    suspend fun map(absoluteEpisode: Int, tmdbId: Int?, tvdbId: Int?): MappedSkipEpisodes {
-        if (absoluteEpisode <= 0) return MappedSkipEpisodes()
-        val tmdb = tmdbId?.let { id ->
-            val seasons = seasons("tmdb:$id", id, fetchTmdb)
-            mapAbsolute(absoluteEpisode, seasons)
+    suspend fun map(absoluteEpisode: Int, tmdbId: Int?, tvdbId: Int?): MappedSkipEpisodes =
+        coroutineScope {
+            if (absoluteEpisode <= 0) return@coroutineScope MappedSkipEpisodes()
+            val tmdbJob = tmdbId?.let { id ->
+                async { seasons("tmdb:$id", id, fetchTmdb) }
+            }
+            val tvdbJob = tvdbId?.let { id ->
+                async { seasons("tvdb:$id", id, fetchTvdb) }
+            }
+            val tmdb = tmdbJob?.await()?.let { mapAbsolute(absoluteEpisode, it) }
+            val tvdb = tvdbJob?.await()?.let { mapAbsolute(absoluteEpisode, it) }
+            MappedSkipEpisodes(tmdb, tvdb)
         }
-        val tvdb = tvdbId?.let { id ->
-            val seasons = seasons("tvdb:$id", id, fetchTvdb)
-            mapAbsolute(absoluteEpisode, seasons)
-        }
-        return MappedSkipEpisodes(tmdb, tvdb)
-    }
 
     private suspend fun seasons(
         key: String,

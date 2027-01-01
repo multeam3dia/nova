@@ -1133,19 +1133,20 @@ internal object SeriesAnimeFilter {
                 if (transientFailure) {
                     note(
                         "Prüfung ${TitleDiagnose.quoted(stEntry.title)}: ${lastReason}; " +
-                            "Serienstream bleibt, nächster Öffnen-Versuch prüft erneut " +
-                            "(Dauer=${System.currentTimeMillis() - started} ms)",
+                            "Serienstream bleibt und wird in diesem App-Lauf nicht erneut " +
+                            "geprüft (Dauer=${System.currentTimeMillis() - started} ms)",
                         log
                     )
-                    return@withLock null
+                } else {
+                    note(
+                        "Prüfung ${TitleDiagnose.quoted(stEntry.title)}: keine Dublette " +
+                            "(${lastReason ?: "keine Zuordnung"}); Serienstream bleibt, " +
+                            "Dauer=${System.currentTimeMillis() - started} ms",
+                        log
+                    )
                 }
-                note(
-                    "Prüfung ${TitleDiagnose.quoted(stEntry.title)}: keine Dublette " +
-                        "(${lastReason ?: "keine Zuordnung"}); Serienstream bleibt, " +
-                        "Dauer=${System.currentTimeMillis() - started} ms",
-                    log
-                )
             }
+            // One check per title and app run, also after a transient failure.
             resolvedDetails.putBounded(key, target.orEmpty(), MAX_RESOLVED_CACHE)
             pendingDetails.remove(key)
             target

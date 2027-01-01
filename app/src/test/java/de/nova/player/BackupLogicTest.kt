@@ -267,7 +267,7 @@ class BackupLogicTest {
 
     @Test
     fun externalDiscoverSwitchesDefaultsAndTravelWithBackup() {
-        assertTrue(Settings().externalRecommendationsEnabled)
+        assertFalse(Settings().externalRecommendationsEnabled)
         assertFalse(Settings().externalTrailersEnabled)
         assertFalse(Settings().ratingsInTilesEnabled)
         assertFalse(Settings().ageRatingsInTilesEnabled)

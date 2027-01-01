@@ -1066,7 +1066,8 @@ private fun DiscoverSettings(store: SettingsStore, settings: Settings) {
 
     SectionTitle("Empfehlungen und Trailer")
     Text(
-        text = "Ähnliche Titel kommen standardmäßig von externer Quelle: für Filme TMDB, " +
+        text = "Ähnliche Titel kommen standardmäßig aus der Genre-Zeile der Quelle. " +
+            "Eingeschaltet lädt Nova sie von externer Quelle: für Filme TMDB, " +
             "für Serien IMDb (Rückfall TMDB) und für Anime AniList. Sie erscheinen nur, wenn " +
             "sie im Bestand sind. Ausgeschaltet nutzt Nova die Genre-Vorschläge der Quelle. " +
             "Trailer kommen standardmäßig von der Titelseite; eingeschaltet sucht Nova " +
@@ -1153,17 +1154,17 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
 
     SectionTitle("Metadaten")
     Text(
-        text = "Aus (Standard): keine Abfragen bei TMDB, MDBList oder IMDb. " +
-            "Es gelten nur die Angaben der Quelle. Beim Öffnen eines zweifelhaften " +
-            "Anime-Titels prüft Nova einmalig Kitsu und springt bei einer Dublette " +
-            "zur passenden Seite. An: Beim Abspielen und beim Öffnen der Infoseite " +
-                "werden Kennungen und Metadaten extern abgefragt. Eine Wertung oder " +
-                "Altersfreigabe kommt nur von außen, wenn die Quelle keine eigene " +
-                "liefert. Angezeigt wird jede Wertung gleich als ★ x,x und jede " +
-                "Altersfreigabe einheitlich als kurze Angabe (z. B. FSK 12). Sind " +
-                "Skip-Dienste an, läuft diese " +
-                "Abfrage automatisch als Abhängigkeit mit. Ist sie aus, zeigt Nova nur " +
-                "Wertung und Altersfreigabe der Quelle.",
+        text = "Aus (Standard): keine externen Wertungen, Altersfreigaben oder " +
+            "Personensuchen bei TMDB, MDBList oder IMDb. Es gelten nur die Angaben der " +
+            "Quelle. Beim Öffnen eines zweifelhaften Anime-Titels prüft Nova einmalig " +
+            "Kitsu und springt bei einer Dublette zur passenden Seite. An: Beim " +
+            "Abspielen und beim Öffnen der Infoseite werden Kennungen und Metadaten " +
+            "extern abgefragt. Eine Wertung oder Altersfreigabe kommt nur von außen, " +
+            "wenn die Quelle keine eigene liefert. Angezeigt wird jede Wertung gleich " +
+            "als ★ x,x und jede Altersfreigabe einheitlich als kurze Angabe (z. B. FSK 12). " +
+            "Sind Skip-Dienste oder Tracking an, werden die dafür nötigen Kennungen " +
+            "automatisch abgefragt; Wertungen, Altersfreigaben und Personensuche bleiben " +
+            "dann aus, solange dieser Schalter aus ist.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
@@ -1180,18 +1181,19 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
             modifier = Modifier.weight(1f)
         )
         Switch(
-            checked = settings.metadataServicesEnabled,
+            checked = settings.externalMetadataEnabled,
             onCheckedChange = { scope.launch { store.setExternalMetadataEnabled(it) } },
-            enabled = !settings.skipServicesEnabled,
             modifier = Modifier
                 .focusRing(CircleShape)
                 .buttonHint(
                     "Externe Metadaten verwenden",
                     when {
-                        settings.skipServicesEnabled ->
-                            "Ist grau, weil Skip-Dienste an sind. Die Metadaten-Abfrage läuft dann automatisch mit."
-                        settings.metadataServicesEnabled ->
-                            "Schaltet die externen Abfragen ab. Danach gelten nur die Angaben der Quelle."
+                        settings.skipServicesEnabled && !settings.externalMetadataEnabled ->
+                            "Skip-Dienste holen nur die nötigen Kennungen. Schaltet zusätzlich " +
+                                "externe Wertungen, Altersfreigaben und die Personensuche ein."
+                        settings.externalMetadataEnabled ->
+                            "Schaltet die externen Abfragen für Wertungen, Altersfreigaben und " +
+                                "Personensuche ab. Danach gelten nur die Angaben der Quelle."
                         else ->
                             "Fragt Kennungen und Metadaten bei TMDB, MDBList, IMDb und AniList ab. " +
                                 "Eine Wertung kommt nur von außen, wenn die Quelle keine eigene hat. " +
@@ -1214,16 +1216,20 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
         Switch(
             checked = settings.ratingsInTilesEnabled,
             onCheckedChange = { scope.launch { store.setRatingsInTilesEnabled(it) } },
+            enabled = settings.externalMetadataEnabled || settings.ratingsInTilesEnabled,
             modifier = Modifier
                 .focusRing(CircleShape)
                 .buttonHint(
                     "Wertungen in Kacheln laden",
-                    if (settings.ratingsInTilesEnabled) {
-                        "Schaltet das Laden der Wertungen in Kacheln aus. Wertungen erscheinen " +
-                            "dann erst beim Öffnen eines Titels."
-                    } else {
-                        "Schaltet das Laden der Wertungen in Kacheln ein. Nova lädt Wertungen " +
-                            "dann schon beim Anzeigen der Kacheln. Standardmäßig aus."
+                    when {
+                        !settings.externalMetadataEnabled && !settings.ratingsInTilesEnabled ->
+                            "Braucht externe Metadaten. Schalte zuerst „Externe Metadaten verwenden“ ein."
+                        settings.ratingsInTilesEnabled ->
+                            "Schaltet das Laden der Wertungen in Kacheln aus. Wertungen erscheinen " +
+                                "dann erst beim Öffnen eines Titels."
+                        else ->
+                            "Schaltet das Laden der Wertungen in Kacheln ein. Nova lädt Wertungen " +
+                                "dann schon beim Anzeigen der Kacheln. Standardmäßig aus."
                     }
                 )
         )
@@ -1242,16 +1248,20 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
         Switch(
             checked = settings.ageRatingsInTilesEnabled,
             onCheckedChange = { scope.launch { store.setAgeRatingsInTilesEnabled(it) } },
+            enabled = settings.externalMetadataEnabled || settings.ageRatingsInTilesEnabled,
             modifier = Modifier
                 .focusRing(CircleShape)
                 .buttonHint(
                     "Altersfreigaben in Kacheln laden",
-                    if (settings.ageRatingsInTilesEnabled) {
-                        "Schaltet das Laden der Altersfreigaben in Kacheln aus. Sie erscheinen " +
-                            "dann erst beim Öffnen eines Titels."
-                    } else {
-                        "Schaltet das Laden der Altersfreigaben in Kacheln ein. Nova lädt sie " +
-                            "dann schon beim Anzeigen der Kacheln. Standardmäßig aus."
+                    when {
+                        !settings.externalMetadataEnabled && !settings.ageRatingsInTilesEnabled ->
+                            "Braucht externe Metadaten. Schalte zuerst „Externe Metadaten verwenden“ ein."
+                        settings.ageRatingsInTilesEnabled ->
+                            "Schaltet das Laden der Altersfreigaben in Kacheln aus. Sie erscheinen " +
+                                "dann erst beim Öffnen eines Titels."
+                        else ->
+                            "Schaltet das Laden der Altersfreigaben in Kacheln ein. Nova lädt sie " +
+                                "dann schon beim Anzeigen der Kacheln. Standardmäßig aus."
                     }
                 )
         )

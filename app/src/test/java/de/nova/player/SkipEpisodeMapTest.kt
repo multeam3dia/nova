@@ -7,7 +7,9 @@ import de.nova.player.metadata.SkipEpisodeMapStore
 import de.nova.player.metadata.SkipEpisodeMapper
 import de.nova.player.metadata.TmdbClient
 import de.nova.player.metadata.fetchTvdbSeasons
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -34,6 +36,28 @@ class SkipEpisodeMapTest {
         val mapped = mapper.map(46, tmdbId = 30983, tvdbId = 72454)
         assertEquals(ServiceEpisode(1, 46), mapped.tmdb)
         assertEquals(ServiceEpisode(2, 18), mapped.tvdb)
+    }
+
+    @Test
+    fun tmdbAndTvdbCountsLoadInParallel() = runBlocking {
+        val tvdbStarted = CompletableDeferred<Unit>()
+        val mapper = SkipEpisodeMapper(
+            store = SkipEpisodeMapStore({ null }, {}),
+            fetchTmdb = {
+                tvdbStarted.await()
+                listOf(ServiceSeason(1, 10))
+            },
+            fetchTvdb = {
+                tvdbStarted.complete(Unit)
+                listOf(ServiceSeason(1, 4), ServiceSeason(2, 9))
+            },
+            now = { 1000L }
+        )
+        val mapped = withTimeout(5_000) {
+            mapper.map(5, tmdbId = 7, tvdbId = 8)
+        }
+        assertEquals(ServiceEpisode(1, 5), mapped.tmdb)
+        assertEquals(ServiceEpisode(2, 1), mapped.tvdb)
     }
 
     @Test

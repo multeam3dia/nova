@@ -350,6 +350,37 @@ class ExternalTrailerTest {
         trailer.clearCache()
     }
 
+    @Test fun anilistErrorIsNotCachedAndRetriedOnNextClick() = runBlocking {
+        var clock = 10L
+        var calls = 0
+        var fail = true
+        val trailer = ExternalTrailer(
+            anilistTrailer = {
+                calls += 1
+                if (fail) throw IllegalStateException("HTTP 503")
+                "https://www.youtube.com/watch?v=afterRetry"
+            },
+            now = { clock }
+        )
+        val details = Details(
+            title = "Attack on Titan", url = "https://aniworld.to/anime/aot",
+            source = SourceId.ANIWORLD, kind = Kind.ANIME
+        )
+        val error = runCatching {
+            trailer.load(Kind.ANIME, details, ExternalIds(mal = 16498), { null }, null)
+        }.exceptionOrNull()
+        assertTrue(error is IllegalStateException)
+        assertEquals(1, calls)
+        clock += 1_000L
+        fail = false
+        assertEquals(
+            "https://www.youtube.com/watch?v=afterRetry",
+            trailer.load(Kind.ANIME, details, ExternalIds(mal = 16498), { null }, null)
+        )
+        assertEquals(2, calls)
+        trailer.clearCache()
+    }
+
     @Test fun externalMissIsCachedBriefly() = runBlocking {
         var clock = 10L
         var anilistCalls = 0

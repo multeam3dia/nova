@@ -217,11 +217,11 @@ fun PosterCard(
     val isTv = LocalIsTv.current
     val settings = LocalAppSettings.current
     val ratingEntry = rememberTitleRating(card.url)
-    val ratingBadge = if (settings.ratingsInTilesEnabled) {
-        RatingsLogic.coverBadge(ratingEntry, settings.metadataServicesEnabled, card.kind)
+    val ratingBadge = if (settings.ratingsInTilesEnabled && settings.externalMetadataEnabled) {
+        RatingsLogic.coverBadge(ratingEntry, true, card.kind)
     } else null
-    val ageBadge = if (settings.ageRatingsInTilesEnabled) {
-        AgeRatings.coverBadge(ratingEntry, settings.metadataServicesEnabled)
+    val ageBadge = if (settings.ageRatingsInTilesEnabled && settings.externalMetadataEnabled) {
+        AgeRatings.coverBadge(ratingEntry, true)
     } else null
     var wasFocused by remember { mutableStateOf(false) }
     Column(
@@ -349,7 +349,8 @@ fun PosterGrid(
     // Optional: load ratings already while the tile covers are visible.
     val settings = LocalAppSettings.current
     val app = LocalContext.current.applicationContext as NovaApp
-    val ratingsInTiles = settings.ratingsInTilesEnabled || settings.ageRatingsInTilesEnabled
+    val ratingsInTiles = settings.externalMetadataEnabled &&
+        (settings.ratingsInTilesEnabled || settings.ageRatingsInTilesEnabled)
     LaunchedEffect(ratingsInTiles, gridState, items) {
         if (!ratingsInTiles) return@LaunchedEffect
         snapshotFlow { gridState.layoutInfo.visibleItemsInfo.map { it.index } }

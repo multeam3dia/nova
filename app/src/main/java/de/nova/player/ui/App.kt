@@ -198,6 +198,15 @@ fun NovaRoot() {
                 val wait = (last + CheckInterval.intervalMs(hours) - System.currentTimeMillis())
                     .coerceAtLeast(1_000L)
                 delay(wait)
+                // A background worker may have checked in the meantime.
+                if (!CheckInterval.isDue(
+                        app.lastNewEpisodeCheck(profile),
+                        System.currentTimeMillis(),
+                        hours
+                    )
+                ) {
+                    continue
+                }
                 checkQuietly { app.runCheck(profile) }
             }
         }

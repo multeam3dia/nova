@@ -1022,6 +1022,18 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.169 (01.01.2027)
+
+- Empfehlungen: Die lokale Genre-Zeile der Quelle ist jetzt Standard. Externe Empfehlungen über TMDB, IMDb oder AniList laufen nur, wenn der Schalter eingeschaltet ist; die Einstellung erklärt beide Wege.
+- Metadaten: „Externe Metadaten verwenden“ steuert jetzt allein Wertungen, Altersfreigaben, Personensuche und deren Anzeige. Skip-Dienste und Tracking holen nur noch die nötigen Kennungen, wenn der Schalter aus ist. Die Kachel-Schalter sind ohne externe Metadaten gesperrt und erklärt; im Aus-Zustand wird auch die Kachel-Ladung ganz übersprungen.
+- Skip: Ist der lokale Modus gewählt, löst der Player keine Metadaten-Abfrage mehr für den Skip-Pfad aus. Der einfache Knopf bleibt der Standard.
+- Metadaten: Ein aktueller gespeicherter Titel führt nicht mehr zu einer MDBList-Token-Erneuerung. Ein Token wird nur einmal gleichzeitig erneuert. TMDB- und TVDB-Staffelzahlen für die Skip-Zuordnung werden parallel geladen.
+- Anime-Zuordnung: Kitsu prüft einen zweifelhaften Titel höchstens einmal pro App-Lauf, auch nach einem vorübergehenden Fehler.
+- Trailer: Fehler von AniList oder der Kennungsauflösung werden nicht mehr 15 Minuten als leerer Befund gespeichert. Der nächste Klick versucht es erneut und meldet den Fehler.
+- Tracking und Hintergrund: Der Tracking-Zeitplan wird nur bei geänderter Tracking-Einstellung neu gesetzt. Wechselt die Einstellung, wird der Suchcache für Personen geleert. Nach einer Hintergrundprüfung entfällt die doppelte Neue-Folgen-Prüfung. Schaltet man das Vorladen von Updates aus, bricht ein laufender Download ab.
+- Tests: Unit-Tests prüfen die neuen Standardwerte, Personensuche ohne externe Metadaten, Kitsu ohne Wiederholung, AniList-Fehler ohne Cache, MDBList ohne Token-Abruf bei aktuellem Cache, den Sonderfall Anime ohne MAL-ID mit MDBList und paralleles Laden von TMDB- und TVDB-Staffelzahlen.
+- Hinweis: Echte Gerätetests für Einstellungen, Trailer-Knopf und Hintergrundabläufe stehen aus; die Änderung ist über Unit-Tests, Lint und den Bau geprüft.
+
 ## Stand 0.9.168 (01.01.2027)
 
 - Trailer: Scheitert der Abruf einer Trailer-Seite, gilt das nicht mehr als Seite ohne Video. Der Fehler wird kurz nicht gespeichert; der nächste Klick versucht die Seite sofort erneut.

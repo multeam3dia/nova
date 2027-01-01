@@ -28,6 +28,18 @@ class HdFilmeWiringTest {
             embeddedToken = "embedded-token"
         )
         assertTrue(HdFilmePeople.search("Al Pacino").isEmpty())
+        // Skip services may need metadata IDs, but not a TMDB people search.
+        HdFilmePeople.install(
+            flowOf(
+                Settings(
+                    externalMetadataEnabled = false,
+                    skipServicesEnabled = true,
+                    tmdbToken = "settings-token"
+                )
+            ),
+            embeddedToken = "embedded-token"
+        )
+        assertTrue(HdFilmePeople.search("Al Pacino").isEmpty())
     }
 
     @Test fun installUsesSettingsTokenAndEmbeddedTokenAsFallback() = runBlocking {

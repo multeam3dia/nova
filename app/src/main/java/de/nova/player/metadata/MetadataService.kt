@@ -43,7 +43,9 @@ class MetadataService(
     private val newResolver: (MetadataProvider?, MetadataProvider?, MetadataCorrections) -> MetadataResolver,
     private val now: () -> Long = System::currentTimeMillis,
     private val onError: (Throwable) -> Unit = {},
-    private val trace: (String) -> Unit = {}
+    private val trace: (String) -> Unit = {},
+    /** Cheap check for stored MDBList credentials, without a token refresh. */
+    private val mdbConfigured: (suspend () -> Boolean)? = null
 ) {
     /** One running lookup per title URL. ensure and resolve share it. */
     private val running = HashMap<String, Deferred<TitleMetadata?>>()
@@ -138,6 +140,41 @@ class MetadataService(
         source: SourceId,
         directTitleOnly: Boolean = false
     ): TitleMetadata? {
+        val currentCorrections = corrections()
+        val old = store.get(titleUrl)
+        val slug = TitleDiagnose.slug(titleUrl)
+        val nowMs = now()
+        fun ageText(at: Long): String {
+            val seconds = ((nowMs - at).coerceAtLeast(0L)) / 1000L
+            return if (seconds >= 60L) "${seconds / 60L} min" else "$seconds s"
+        }
+        fun cacheFresh(hasMdbList: Boolean): Boolean = currentCorrections.get(titleUrl) == null &&
+            old != null && !MetadataPolicy.isDue(old, nowMs, hasMdbList)
+        fun logFresh() {
+            if (old == null) return
+            trace(
+                "Prüfung Titel-Slug=$slug, Art=$kind, Quelle=$source: Cache aktuell " +
+                    "(Status=${old.status.name}, Herkunft=${old.origin.name}, " +
+                    "Alter=${ageText(old.checkedAt)}, IDs ${TitleDiagnose.ids(old.ids)})"
+            )
+        }
+        // Check the cache before refreshing an MDBList token. A fresh record
+        // needs no network call at all.
+        val checkConfigured = mdbConfigured
+        if (checkConfigured != null && cacheFresh(hasMdbList = false)) {
+            val configured = try {
+                checkConfigured()
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                onError(t)
+                true
+            }
+            if (!configured || cacheFresh(hasMdbList = true)) {
+                logFresh()
+                return old
+            }
+        }
         val token = try {
             tmdbToken()
         } catch (c: CancellationException) {
@@ -154,22 +191,8 @@ class MetadataService(
             onError(t)
             null
         }
-        val currentCorrections = corrections()
-        val old = store.get(titleUrl)
-        val slug = TitleDiagnose.slug(titleUrl)
-        val nowMs = now()
-        fun ageText(at: Long): String {
-            val seconds = ((nowMs - at).coerceAtLeast(0L)) / 1000L
-            return if (seconds >= 60L) "${seconds / 60L} min" else "$seconds s"
-        }
-        if (currentCorrections.get(titleUrl) == null && old != null &&
-            !MetadataPolicy.isDue(old, nowMs, hasMdbList = auth != null)
-        ) {
-            trace(
-                "Prüfung Titel-Slug=$slug, Art=$kind, Quelle=$source: Cache aktuell " +
-                    "(Status=${old.status.name}, Herkunft=${old.origin.name}, " +
-                    "Alter=${ageText(old.checkedAt)}, IDs ${TitleDiagnose.ids(old.ids)})"
-            )
+        if (cacheFresh(hasMdbList = auth != null)) {
+            logFresh()
             return old
         }
         trace(

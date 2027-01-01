@@ -76,10 +76,10 @@ fun TitleInfoDialog(
     val ratingLine = listOf(
         RatingsLogic.detailLine(
             ratingsEntry,
-            settings.metadataServicesEnabled,
+            settings.externalMetadataEnabled,
             card.kind
         ),
-        AgeRatings.detailLine(ratingsEntry, settings.metadataServicesEnabled)
+        AgeRatings.detailLine(ratingsEntry, settings.externalMetadataEnabled)
     ).filter { it.isNotBlank() }.joinToString(" · ")
     val meta = TitleInfoLogic.meta(details, hasRatingLine = ratingLine.isNotBlank())
     val genres = TitleInfoLogic.genres(details)

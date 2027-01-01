@@ -587,10 +587,10 @@ fun DetailScreen(
                 val ratingLine = listOf(
                     RatingsLogic.detailLine(
                         ratingEntry,
-                        settings.metadataServicesEnabled,
+                        settings.externalMetadataEnabled,
                         kind
                     ),
-                    AgeRatings.detailLine(ratingEntry, settings.metadataServicesEnabled)
+                    AgeRatings.detailLine(ratingEntry, settings.externalMetadataEnabled)
                 ).filter { it.isNotBlank() }.joinToString(" · ")
                 val listState = rememberLazyListState()
                 // A focus jump up from the episodes scrolls right to the top,
