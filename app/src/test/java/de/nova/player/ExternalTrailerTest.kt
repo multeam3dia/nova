@@ -8,7 +8,10 @@ import de.nova.player.data.ExternalTrailer
 import de.nova.player.metadata.ExternalIds
 import de.nova.player.metadata.TmdbClient
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,7 +42,7 @@ class ExternalTrailerTest {
     @Test fun sourcePageVideoWinsOverExternalTrailer() = runBlocking {
         var extracted = 0
         var external = 0
-        val link = ExternalTrailer.pickTrailer(
+        val link = ExternalTrailer().pickTrailer(
             local = "https://anime-seite.test/trailer",
             externalEnabled = true,
             offline = false,
@@ -59,7 +62,7 @@ class ExternalTrailerTest {
     }
 
     @Test fun externalTrailerReplacesAnimePageWithoutEmbeddedVideo() = runBlocking {
-        val link = ExternalTrailer.pickTrailer(
+        val link = ExternalTrailer().pickTrailer(
             local = "https://anime-seite.test/trailer",
             externalEnabled = true,
             offline = false,
@@ -70,7 +73,7 @@ class ExternalTrailerTest {
     }
 
     @Test fun sourcePageStaysFallbackWithoutExternalTrailer() = runBlocking {
-        val page = ExternalTrailer.pickTrailer(
+        val page = ExternalTrailer().pickTrailer(
             local = "https://anime-seite.test/trailer",
             externalEnabled = true,
             offline = false,
@@ -78,7 +81,7 @@ class ExternalTrailerTest {
             loadExternal = { null }
         )
         assertEquals("https://anime-seite.test/trailer", page)
-        val off = ExternalTrailer.pickTrailer(
+        val off = ExternalTrailer().pickTrailer(
             local = "https://anime-seite.test/trailer",
             externalEnabled = false,
             offline = false,
@@ -86,7 +89,7 @@ class ExternalTrailerTest {
             loadExternal = { throw AssertionError("kein externer Aufruf bei aus") }
         )
         assertEquals("https://anime-seite.test/trailer", off)
-        val offline = ExternalTrailer.pickTrailer(
+        val offline = ExternalTrailer().pickTrailer(
             local = "https://anime-seite.test/trailer",
             externalEnabled = true,
             offline = true,
@@ -97,7 +100,7 @@ class ExternalTrailerTest {
     }
 
     @Test fun directSourceVideoMakesNoExternalRequest() = runBlocking {
-        val link = ExternalTrailer.pickTrailer(
+        val link = ExternalTrailer().pickTrailer(
             local = "https://www.youtube.com/watch?v=source123",
             externalEnabled = true,
             offline = false,
@@ -201,6 +204,132 @@ class ExternalTrailerTest {
         TmdbClient.clearCache()
         trailer.load(Kind.MOVIE, movie(), null, { null }, TmdbClient("t"))
         assertEquals(2, calls)
+        trailer.clearCache()
+    }
+
+    @Test fun pageVideoIsCachedForRepeatedClicks() = runBlocking {
+        var clock = 10L
+        var extracted = 0
+        val trailer = ExternalTrailer(now = { clock })
+        val local = "https://anime-seite.test/trailer"
+        val extract: suspend (String) -> String? = {
+            extracted += 1
+            "https://www.youtube.com/watch?v=fromPage1"
+        }
+        val external: suspend () -> String? = { throw AssertionError("kein externer Aufruf") }
+        assertEquals(
+            "https://www.youtube.com/watch?v=fromPage1",
+            trailer.pickTrailer(local, true, false, extract, external)
+        )
+        assertEquals(
+            "https://www.youtube.com/watch?v=fromPage1",
+            trailer.pickTrailer(local, true, false, extract, external)
+        )
+        assertEquals(1, extracted)
+        clock += ExternalTrailer.PAGE_TTL_MS + 1
+        trailer.pickTrailer(local, true, false, extract, external)
+        assertEquals(2, extracted)
+        trailer.clearCache()
+    }
+
+    @Test fun emptyPageVideoIsCachedOnlyBriefly() = runBlocking {
+        var clock = 10L
+        var extracted = 0
+        var external = 0
+        val trailer = ExternalTrailer(now = { clock })
+        val local = "https://anime-seite.test/trailer"
+        val extract: suspend (String) -> String? = {
+            extracted += 1
+            null
+        }
+        val externalLink: suspend () -> String? = {
+            external += 1
+            "https://www.youtube.com/watch?v=external"
+        }
+        assertEquals(
+            "https://www.youtube.com/watch?v=external",
+            trailer.pickTrailer(local, true, false, extract, externalLink)
+        )
+        // Within the short miss time the page is not read again.
+        assertEquals(local, trailer.pickTrailer(local, false, false, extract, externalLink))
+        assertEquals(1, extracted)
+        assertEquals(1, external)
+        assertEquals(
+            "https://www.youtube.com/watch?v=external",
+            trailer.pickTrailer(local, true, false, extract, externalLink)
+        )
+        assertEquals(1, extracted)
+        assertEquals(2, external)
+        // After that short time the page is tried again.
+        clock += ExternalTrailer.PAGE_MISS_TTL_MS + 1
+        trailer.pickTrailer(local, true, false, extract, externalLink)
+        assertEquals(2, extracted)
+        trailer.clearCache()
+    }
+
+    @Test fun slowPageStartsExternalLookupInParallel() = runBlocking {
+        // The page waits for the external lookup. Only a parallel start
+        // completes both without a deadlock.
+        val gate = CompletableDeferred<Unit>()
+        val trailer = ExternalTrailer(externalGraceMs = 20L)
+        val link = withTimeout(5_000) {
+            trailer.pickTrailer(
+                local = "https://anime-seite.test/trailer",
+                externalEnabled = true,
+                offline = false,
+                extractLocal = { gate.await(); null },
+                loadExternal = { gate.complete(Unit); "https://www.youtube.com/watch?v=external" }
+            )
+        }
+        assertEquals("https://www.youtube.com/watch?v=external", link)
+        trailer.clearCache()
+    }
+
+    @Test fun slowPageVideoWinsAndStopsEarlyExternalLookup() = runBlocking {
+        val externalStarted = CompletableDeferred<Unit>()
+        var externalStopped = false
+        val trailer = ExternalTrailer(externalGraceMs = 20L)
+        val link = withTimeout(5_000) {
+            trailer.pickTrailer(
+                local = "https://anime-seite.test/trailer",
+                externalEnabled = true,
+                offline = false,
+                extractLocal = {
+                    externalStarted.await()
+                    "https://www.youtube.com/watch?v=pageVideo"
+                },
+                loadExternal = {
+                    externalStarted.complete(Unit)
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        externalStopped = true
+                    }
+                }
+            )
+        }
+        assertEquals("https://www.youtube.com/watch?v=pageVideo", link)
+        assertTrue(externalStopped)
+        trailer.clearCache()
+    }
+
+    @Test fun externalMissIsCachedBriefly() = runBlocking {
+        var clock = 10L
+        var anilistCalls = 0
+        val trailer = ExternalTrailer(
+            anilistTrailer = { anilistCalls += 1; null },
+            now = { clock }
+        )
+        val details = Details(
+            title = "Attack on Titan", url = "https://aniworld.to/anime/aot",
+            source = SourceId.ANIWORLD, kind = Kind.ANIME
+        )
+        assertNull(trailer.load(Kind.ANIME, details, ExternalIds(mal = 16498), { null }, null))
+        assertNull(trailer.load(Kind.ANIME, details, ExternalIds(mal = 16498), { null }, null))
+        assertEquals(1, anilistCalls)
+        clock += ExternalTrailer.MISS_TTL_MS + 1
+        assertNull(trailer.load(Kind.ANIME, details, ExternalIds(mal = 16498), { null }, null))
+        assertEquals(2, anilistCalls)
         trailer.clearCache()
     }
 }

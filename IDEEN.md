@@ -1022,6 +1022,15 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.167 (01.01.2027)
+
+- Trailer: Ein auf einer Trailer-Seite gefundenes Video wird kurz gespeichert. Ein erneuter Klick auf denselben Titel liest die Seite nicht noch einmal. Findet der Abruf kein Video oder scheitert er, versucht Nova es nach zehn Minuten erneut.
+- Trailer: Braucht das Lesen der Seite länger als etwa anderthalb Sekunden, startet die Suche nach einem externen Trailer parallel. Ihr Ergebnis zählt nur, wenn die Seite kein Video liefert. Antwortet die Seite schnell, entsteht keine externe Abfrage.
+- Trailer: Auch ein leerer externer Befund wird kurz gespeichert (15 Minuten), damit nicht jeder Klick dieselben Dienste erneut fragt.
+- Trailer: Das Zeitlimit für das Lesen einer Trailer-Seite sinkt von 20 auf 10 Sekunden. So bleibt bei einer langsamen Seite schneller Zeit für den Rückfall.
+- Tests: Unit-Tests prüfen den kurzen Video-Cache, den kurzen Leer-Cache für Seite und externe Suche, den parallelen Start bei langsamer Seite und den Abbruch der externen Suche, wenn die Seite doch ein Video liefert.
+- Hinweis: Echte Gerätetests für den Trailer-Knopf stehen aus; die Änderung ist über Unit-Tests, Lint und den Bau geprüft.
+
 ## Stand 0.9.166 (01.01.2027)
 
 - Trailer: Offizielle Anime-Seiten betten ihre Trailer oft nur über Player-Daten oder Skript-Felder ein. Nova erkennt jetzt zusätzlich YouTube-Kennungen in `data-id`-Feldern von YouTube-/YT-Player-Elementen, in `data-iframe-src`-Attributen und in Skript-Feldern wie `modalYoutubeID`.

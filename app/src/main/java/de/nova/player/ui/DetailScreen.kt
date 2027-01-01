@@ -87,7 +87,6 @@ import de.nova.player.data.DownloadEntry
 import de.nova.player.data.DownloadLogic
 import de.nova.player.data.DownloadState
 import de.nova.player.data.DownloadTask
-import de.nova.player.data.ExternalTrailer
 import de.nova.player.data.OfflineDownloads
 import de.nova.player.data.OfflineStartLogic
 import de.nova.player.data.PublicStorage
@@ -718,7 +717,7 @@ fun DetailScreen(
                                                     t
                                                 )
                                             }
-                                            val link = ExternalTrailer.pickTrailer(
+                                            val link = app.externalTrailer.pickTrailer(
                                                 local = local,
                                                 externalEnabled = settings.externalTrailersEnabled,
                                                 offline = offline,

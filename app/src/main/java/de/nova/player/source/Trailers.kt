@@ -12,6 +12,9 @@ import java.net.URLDecoder
  * available.
  */
 internal object Trailers {
+    // Short limit, so a slow trailer page leaves room for an external trailer.
+    private const val PAGE_TIMEOUT_SECONDS = 10L
+
     private val YOUTUBE = listOf(
         Regex(
             """(?:youtube\.com|youtube-nocookie\.com)/(?:watch\?(?:[^#]*?&)?v=|embed/|shorts/|v/|live/)([A-Za-z0-9_-]{6,})"""
@@ -100,7 +103,7 @@ internal object Trailers {
     suspend fun resolve(raw: String, referer: String? = null): String? {
         normalize(raw)?.let { return it }
         val page = webLink(raw) ?: return null
-        val (finalUrl, html) = Net.follow(page, referer, timeoutSeconds = 20)
+        val (finalUrl, html) = Net.follow(page, referer, timeoutSeconds = PAGE_TIMEOUT_SECONDS)
         return videoFromPage(html, finalUrl) ?: videoFromPage(html, page)
     }
 
