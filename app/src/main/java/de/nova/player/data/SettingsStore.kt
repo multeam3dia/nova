@@ -114,9 +114,9 @@ data class Settings(
     val externalRecommendationsEnabled: Boolean = false,
     /** Optional external trailer lookup on the trailer button. Off = source trailer only. */
     val externalTrailersEnabled: Boolean = false,
-    /** Loads ratings already while tile covers are shown. Off by default. */
+    /** Loads source ratings already while tile covers are shown; external values need [externalMetadataEnabled]. Off by default. */
     val ratingsInTilesEnabled: Boolean = false,
-    /** Loads age ratings already while tile covers are shown. Off by default. */
+    /** Loads source age ratings already while tile covers are shown; external values need [externalMetadataEnabled]. Off by default. */
     val ageRatingsInTilesEnabled: Boolean = false
 ) {
     val trackingConnectedServices: Set<TrackingService>

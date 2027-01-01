@@ -1022,6 +1022,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.170 (01.01.2027)
+
+- Korrektur zu 0.9.169: Kachel-Wertungen und Altersfreigaben kommen weiterhin auch ohne externe Metadaten aus der Quelle. Die beiden Kachel-Schalter sind wieder frei bedienbar und ihre Hinweise erklären das.
+- Ohne externe Metadaten lädt Nova für Kacheln nur die Angaben der Quelle und zeigt sie an. Externe Wertungen und Altersfreigaben werden nur bei eingeschalteten externen Metadaten ergänzt.
+- Tests: Ein Unit-Test prüft, dass die Wertung der Quelle auch ohne externe Metadaten auf dem Cover erscheint und rein externe Werte dann ausgeblendet bleiben.
+
 ## Stand 0.9.169 (01.01.2027)
 
 - Empfehlungen: Die lokale Genre-Zeile der Quelle ist jetzt Standard. Externe Empfehlungen über TMDB, IMDb oder AniList laufen nur, wenn der Schalter eingeschaltet ist; die Einstellung erklärt beide Wege.

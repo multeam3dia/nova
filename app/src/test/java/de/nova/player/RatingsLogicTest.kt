@@ -141,4 +141,13 @@ class RatingsLogicTest {
         assertEquals("★ 7,5", RatingsLogic.detailLine(ratings, metadataEnabled = true, kind = Kind.SERIES))
         assertNull(RatingsLogic.coverBadge(null, metadataEnabled = true, kind = Kind.MOVIE))
     }
+
+    @Test
+    fun sourceValueShowsWithoutExternalMetadata() {
+        val both = TitleRatings(key = "k", source = 7.5, imdb = RatingValue(8.7))
+        assertEquals("★ 7,5", RatingsLogic.coverBadge(both, metadataEnabled = false, kind = Kind.MOVIE))
+        val externalOnly = TitleRatings(key = "k", imdb = RatingValue(8.7), anilist = 90)
+        assertNull(RatingsLogic.coverBadge(externalOnly, metadataEnabled = false, kind = Kind.ANIME))
+        assertEquals("★ 8,7", RatingsLogic.coverBadge(externalOnly, metadataEnabled = true, kind = Kind.MOVIE))
+    }
 }

@@ -1216,20 +1216,17 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
         Switch(
             checked = settings.ratingsInTilesEnabled,
             onCheckedChange = { scope.launch { store.setRatingsInTilesEnabled(it) } },
-            enabled = settings.externalMetadataEnabled || settings.ratingsInTilesEnabled,
             modifier = Modifier
                 .focusRing(CircleShape)
                 .buttonHint(
                     "Wertungen in Kacheln laden",
-                    when {
-                        !settings.externalMetadataEnabled && !settings.ratingsInTilesEnabled ->
-                            "Braucht externe Metadaten. Schalte zuerst „Externe Metadaten verwenden“ ein."
-                        settings.ratingsInTilesEnabled ->
-                            "Schaltet das Laden der Wertungen in Kacheln aus. Wertungen erscheinen " +
-                                "dann erst beim Öffnen eines Titels."
-                        else ->
-                            "Schaltet das Laden der Wertungen in Kacheln ein. Nova lädt Wertungen " +
-                                "dann schon beim Anzeigen der Kacheln. Standardmäßig aus."
+                    if (settings.ratingsInTilesEnabled) {
+                        "Schaltet das Laden der Wertungen in Kacheln aus. Wertungen erscheinen " +
+                            "dann erst beim Öffnen eines Titels."
+                    } else {
+                        "Lädt die Wertung der Quelle schon beim Anzeigen der Kacheln. Sind " +
+                            "externe Metadaten an, ergänzt Nova fehlende Wertungen von außen. " +
+                            "Standardmäßig aus."
                     }
                 )
         )
@@ -1248,20 +1245,17 @@ private fun MetadataSettings(store: SettingsStore, settings: Settings) {
         Switch(
             checked = settings.ageRatingsInTilesEnabled,
             onCheckedChange = { scope.launch { store.setAgeRatingsInTilesEnabled(it) } },
-            enabled = settings.externalMetadataEnabled || settings.ageRatingsInTilesEnabled,
             modifier = Modifier
                 .focusRing(CircleShape)
                 .buttonHint(
                     "Altersfreigaben in Kacheln laden",
-                    when {
-                        !settings.externalMetadataEnabled && !settings.ageRatingsInTilesEnabled ->
-                            "Braucht externe Metadaten. Schalte zuerst „Externe Metadaten verwenden“ ein."
-                        settings.ageRatingsInTilesEnabled ->
-                            "Schaltet das Laden der Altersfreigaben in Kacheln aus. Sie erscheinen " +
-                                "dann erst beim Öffnen eines Titels."
-                        else ->
-                            "Schaltet das Laden der Altersfreigaben in Kacheln ein. Nova lädt sie " +
-                                "dann schon beim Anzeigen der Kacheln. Standardmäßig aus."
+                    if (settings.ageRatingsInTilesEnabled) {
+                        "Schaltet das Laden der Altersfreigaben in Kacheln aus. Sie erscheinen " +
+                            "dann erst beim Öffnen eines Titels."
+                    } else {
+                        "Lädt die Altersfreigabe der Quelle schon beim Anzeigen der Kacheln. " +
+                            "Sind externe Metadaten an, ergänzt Nova fehlende Angaben von außen. " +
+                            "Standardmäßig aus."
                     }
                 )
         )

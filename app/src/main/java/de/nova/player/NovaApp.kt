@@ -1312,9 +1312,7 @@ class NovaApp : Application(), ImageLoaderFactory {
             try {
                 tileRatingGate.withPermit {
                     val prefs = settings.flow.first()
-                    if (!prefs.externalMetadataEnabled ||
-                        (!prefs.ratingsInTilesEnabled && !prefs.ageRatingsInTilesEnabled)
-                    ) {
+                    if (!prefs.ratingsInTilesEnabled && !prefs.ageRatingsInTilesEnabled) {
                         tileRatingAttempted.remove(card.url)
                         return@withPermit
                     }
