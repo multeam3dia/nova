@@ -1022,6 +1022,13 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.163 (01.01.2027)
+
+- Suche: Die erste Suche nach dem App-Start hing teils lange an der zweiten Filmquelle. Hängt die Seitensuche oder die Ersatz-Abfrage, bricht Nova nach wenigen Sekunden ab. Die andere Quelle und die übrigen Treffer kommen weiterhin. Eine langsame Personensuche bei TMDB hält die Filmtitel nicht mehr auf.
+- Suche: Auch die übrigen Quellen haben ein Zeitlimit von 6 Sekunden. Die zweite Filmquelle hat 4 Sekunden. Abgefragt wird weiter nur bei aktivierter Quelle.
+- Tests: Unit-Tests prüfen, dass langsame Antworten der zweiten Filmquelle, der Ersatz-Abfrage und der Personensuche die Filmtitel nicht aufhalten.
+- Hinweis: Die Darstellung auf echten Geräten steht aus; die Änderung ist über Unit-Tests, Lint und den Bau geprüft.
+
 ## Stand 0.9.162 (01.01.2027)
 
 - Altersfreigaben: Gängige Angaben wie „TV-MA“, „TV-14“, „PG-13“, „R“, „12A“ oder „15“ werden auf die FSK-Stufen 0, 6, 12, 16 oder 18 abgebildet. Angaben ohne Altersstufe wie „Unrated“ entfallen. Das gilt auch für schon gespeicherte Werte und braucht keine neuen Abfragen.

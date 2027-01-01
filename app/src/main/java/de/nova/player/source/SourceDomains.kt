@@ -311,20 +311,27 @@ object SourceDomains {
     }
 
     /** Loads a catalog page. Tries alternatives when the request fails. */
-    suspend fun doc(id: SourceId, url: String, referer: String? = null): Document =
-        html(id, url, referer) { doc -> doc }
+    suspend fun doc(
+        id: SourceId,
+        url: String,
+        referer: String? = null,
+        timeoutSeconds: Long? = null
+    ): Document =
+        html(id, url, referer, timeoutSeconds) { doc -> doc }
 
     /**
      * Loads a page and evaluates its HTML on a worker thread. Parsing and DOM
-     * queries never run on the main thread.
+     * queries never run on the main thread. [timeoutSeconds] limits one
+     * request. Null uses the network defaults.
      */
     suspend fun <T> html(
         id: SourceId,
         url: String,
         referer: String? = null,
+        timeoutSeconds: Long? = null,
         evaluate: (Document) -> T
     ): T = withContext(Dispatchers.Default) {
-        val (finalUrl, body) = follow(id, url, referer)
+        val (finalUrl, body) = follow(id, url, referer, timeoutSeconds)
         evaluate(Jsoup.parse(body, finalUrl))
     }
 

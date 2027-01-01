@@ -5,7 +5,9 @@ import de.nova.player.core.Kind
 import de.nova.player.core.Net
 import de.nova.player.core.SourceId
 import de.nova.player.data.SearchLogic
+import de.nova.player.source.HdFilmePeople
 import de.nova.player.source.SourceDomains
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -15,8 +17,13 @@ import org.junit.Test
 import java.net.UnknownHostException
 
 class HdFilmeSearchTest {
-    @Before fun setUp() { SourceDomains.resetForTests(); Net.transport = null; SearchLogic.clearCache() }
-    @After fun tearDown() { SourceDomains.resetForTests(); Net.transport = null; SearchLogic.clearCache() }
+    @Before fun setUp() {
+        SourceDomains.resetForTests(); HdFilmePeople.clear(); Net.transport = null; SearchLogic.clearCache()
+    }
+
+    @After fun tearDown() {
+        SourceDomains.resetForTests(); HdFilmePeople.clear(); Net.transport = null; SearchLogic.clearCache()
+    }
 
     private fun fixture(name: String): String =
         checkNotNull(javaClass.classLoader?.getResourceAsStream("fixtures/$name")) { "missing fixture $name" }
@@ -132,6 +139,60 @@ class HdFilmeSearchTest {
         val hits = SearchLogic.one(Kind.MOVIE, "Heat", extraMovieSource = false)
         assertEquals(listOf("https://filmo.to/movies/heat"), hits.cards.map { it.url })
         assertEquals(listOf(SourceId.FILMO), hits.cards.map { it.source })
+    }
+
+    @Test fun slowHdFilmeDoesNotBlockFilmoResults() = runBlocking {
+        SearchLogic.extraSourceTimeoutMs = 150
+        Net.transport = { url ->
+            when {
+                url.startsWith("https://filmo.to/search") -> filmoHtml("Heat")
+                url.startsWith("https://hdfilme.to/suche") -> {
+                    delay(5_000)
+                    hdHtml("777-hd-nur-film-stream" to "Hd Nur Film")
+                }
+                else -> down(url)
+            }
+        }
+        val started = System.currentTimeMillis()
+        val hits = SearchLogic.one(Kind.MOVIE, "Heat")
+        assertTrue(System.currentTimeMillis() - started < 2_000)
+        assertEquals(listOf("https://filmo.to/movies/heat"), hits.cards.map { it.url })
+    }
+
+    @Test fun slowHdFilmeApiFallbackDoesNotBlockFilmoResults() = runBlocking {
+        SearchLogic.extraSourceTimeoutMs = 300
+        Net.transport = { url ->
+            when {
+                url.startsWith("https://filmo.to/search") -> filmoHtml("Heat")
+                url.contains("/api/suche") -> {
+                    delay(5_000)
+                    """{"results":[]}"""
+                }
+                else -> down(url)
+            }
+        }
+        val started = System.currentTimeMillis()
+        val hits = SearchLogic.one(Kind.MOVIE, "Heat")
+        assertTrue(System.currentTimeMillis() - started < 2_000)
+        assertEquals(listOf("https://filmo.to/movies/heat"), hits.cards.map { it.url })
+    }
+
+    @Test fun slowPeopleLookupDoesNotBlockMovieResults() = runBlocking {
+        SearchLogic.peopleTimeoutMs = 150
+        HdFilmePeople.lookup = { delay(5_000); emptyList() }
+        Net.transport = { url ->
+            when {
+                url.startsWith("https://filmo.to/search") -> filmoHtml("Heat")
+                url.startsWith("https://hdfilme.to/suche") ->
+                    hdHtml("777-hd-nur-film-stream" to "Hd Nur Film")
+                else -> down(url)
+            }
+        }
+        val started = System.currentTimeMillis()
+        val hits = SearchLogic.one(Kind.MOVIE, "Heat")
+        assertTrue(System.currentTimeMillis() - started < 2_000)
+        assertEquals(2, hits.cards.size)
+        assertTrue(hits.people.isEmpty())
     }
 
     @Test fun seriesSearchDoesNotAskHdFilme() = runBlocking {

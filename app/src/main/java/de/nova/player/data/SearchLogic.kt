@@ -11,10 +11,12 @@ import de.nova.player.source.HdFilmePeople
 import de.nova.player.source.HdFilmeSource
 import de.nova.player.source.SeriesAnimeFilter
 import de.nova.player.source.Sources
+import java.net.SocketTimeoutException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Search across all three catalogs at once. */
 object SearchLogic {
@@ -28,6 +30,16 @@ object SearchLogic {
     // Last result per scope (0 = all catalogs, 1 and up = the categories).
     // Kept until the app process ends, so the same search is shown at once.
     private val cache = java.util.concurrent.ConcurrentHashMap<Int, CachedResult>()
+
+    // A hanging source or people lookup must not hold up the other results.
+    private const val SOURCE_TIMEOUT_MS = 6_000L
+    private const val EXTRA_SOURCE_TIMEOUT_MS = 4_000L
+    private const val PEOPLE_TIMEOUT_MS = 1_500L
+
+    // Test seams for the time limits.
+    @Volatile internal var sourceTimeoutMs: Long = SOURCE_TIMEOUT_MS
+    @Volatile internal var extraSourceTimeoutMs: Long = EXTRA_SOURCE_TIMEOUT_MS
+    @Volatile internal var peopleTimeoutMs: Long = PEOPLE_TIMEOUT_MS
 
     private val CONNECTOR_WORD = Regex("""(?i)(?<!\p{L})(?:und|and)(?!\p{L})""")
     private val AMPERSAND = Regex("""\s*[&+]\s*""")
@@ -83,9 +95,12 @@ object SearchLogic {
         return if (hit.query == key && hit.extraMovieSource == extraMovieSource) hit.hits else null
     }
 
-    /** Test seam: drops all kept search results. */
+    /** Test seam: drops all kept search results and resets the time limits. */
     fun clearCache() {
         cache.clear()
+        sourceTimeoutMs = SOURCE_TIMEOUT_MS
+        extraSourceTimeoutMs = EXTRA_SOURCE_TIMEOUT_MS
+        peopleTimeoutMs = PEOPLE_TIMEOUT_MS
     }
 
     private fun queryKey(query: String): String =
@@ -138,8 +153,12 @@ object SearchLogic {
             val useExtraMovie = kind == Kind.MOVIE && extraMovieSource
             // One TMDB people lookup per film search, shared by all spelling variants.
             // Without the extra film source, no lookup runs.
-            val moviePeople = if (useExtraMovie) {
-                async { HdFilmePeople.search(variants.first()) }
+            val moviePeople: Deferred<List<PersonHit>>? = if (useExtraMovie) {
+                async<List<PersonHit>> {
+                    withTimeoutOrNull(peopleTimeoutMs.coerceAtLeast(1L)) {
+                        HdFilmePeople.search(variants.first())
+                    } ?: emptyList<PersonHit>()
+                }
             } else {
                 null
             }
@@ -174,6 +193,7 @@ object SearchLogic {
         source: ContentSource,
         variant: String,
         trace: (String) -> Unit,
+        timeoutMs: Long? = null,
         call: suspend () -> SearchHits = { source.searchWithPeople(variant) }
     ): Result<SearchHits> {
         val started = System.currentTimeMillis()
@@ -182,13 +202,22 @@ object SearchLogic {
                 "Suchbegriff=${TitleDiagnose.quoted(variant)}: Start"
         )
         return try {
-            val hits = call()
-            trace(
-                "Art=${kind.name}, Quelle=${source.id.name}: " +
-                    "${hits.cards.size} Treffer, ${hits.people.size} Personen in " +
-                    "${System.currentTimeMillis() - started} ms"
-            )
-            Result.success(hits)
+            val limit = (timeoutMs ?: sourceTimeoutMs).coerceAtLeast(1L)
+            val hits = withTimeoutOrNull(limit) { call() }
+            if (hits == null) {
+                trace(
+                    "Art=${kind.name}, Quelle=${source.id.name}: " +
+                        "Zeitüberschreitung nach ${System.currentTimeMillis() - started} ms"
+                )
+                Result.failure(SocketTimeoutException("Zeitüberschreitung"))
+            } else {
+                trace(
+                    "Art=${kind.name}, Quelle=${source.id.name}: " +
+                        "${hits.cards.size} Treffer, ${hits.people.size} Personen in " +
+                        "${System.currentTimeMillis() - started} ms"
+                )
+                Result.success(hits)
+            }
         } catch (c: kotlinx.coroutines.CancellationException) {
             throw c
         } catch (t: Throwable) {
@@ -213,9 +242,14 @@ object SearchLogic {
         val hdJob = async {
             val extra = extraSource as? HdFilmeSource
             if (extra != null) {
-                searchSource(Kind.MOVIE, extra, variant, trace) {
-                    extra.searchWithPeople(variant) { extraPeople.await() }
-                }
+                searchSource(
+                    Kind.MOVIE,
+                    extra,
+                    variant,
+                    trace,
+                    timeoutMs = extraSourceTimeoutMs,
+                    call = { extra.searchWithPeople(variant) { extraPeople.await() } }
+                )
             } else {
                 searchSource(Kind.MOVIE, extraSource, variant, trace)
             }

@@ -13,6 +13,7 @@ import de.nova.player.core.Stream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URLEncoder
 
@@ -55,7 +56,10 @@ class HdFilmeSource : ContentSource {
             }
             val peopleJob = async { people() }
             val cards = cardsJob.await()
-            val found = peopleJob.await()
+            val found = withTimeoutOrNull(PEOPLE_WAIT_MS) { peopleJob.await() } ?: run {
+                peopleJob.cancel()
+                emptyList()
+            }
             if (cards.isFailure && found.isEmpty()) {
                 throw cards.exceptionOrNull() ?: IllegalStateException("Suche fehlgeschlagen")
             }
@@ -67,17 +71,26 @@ class HdFilmeSource : ContentSource {
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         val htmlUrl = "${base}/suche?q=$encoded"
         return try {
-            SourceDomains.html(id, htmlUrl) { doc -> HdFilmeParser.searchCards(doc, base) }
+            SourceDomains.html(id, htmlUrl, timeoutSeconds = SEARCH_TIMEOUT_SECONDS) { doc ->
+                HdFilmeParser.searchCards(doc, base)
+            }
         } catch (c: CancellationException) {
             throw c
         } catch (first: Throwable) {
-            try {
-                val apiUrl = "${base}/api/suche?q=$encoded&g=1"
-                val (_, body) = SourceDomains.follow(id, apiUrl)
-                HdFilmeParser.searchCardsFromJson(body, base)
+            val body = try {
+                withTimeoutOrNull(API_TIMEOUT_MS) {
+                    val apiUrl = "${base}/api/suche?q=$encoded&g=1"
+                    SourceDomains.follow(id, apiUrl).second
+                }
             } catch (c: CancellationException) {
                 throw c
-            } catch (second: Throwable) {
+            } catch (_: Throwable) {
+                null
+            }
+            if (body == null) throw first
+            try {
+                HdFilmeParser.searchCardsFromJson(body, base)
+            } catch (_: Throwable) {
                 throw first
             }
         }
@@ -105,6 +118,11 @@ class HdFilmeSource : ContentSource {
 
     companion object {
         const val CANONICAL_ORIGIN = "https://hdfilme.to"
+
+        // A slow search page or fallback must not hold up the film results.
+        private const val SEARCH_TIMEOUT_SECONDS = 3L
+        private const val API_TIMEOUT_MS = 2_000L
+        private const val PEOPLE_WAIT_MS = 1_500L
 
         /** Keeps the title or person path under the canonical origin. */
         fun canonicalUrl(url: String): String {
