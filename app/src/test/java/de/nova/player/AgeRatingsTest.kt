@@ -26,11 +26,47 @@ class AgeRatingsTest {
         assertEquals("FSK 12", AgeRatings.normalize("12"))
         assertEquals("FSK 12", AgeRatings.normalize("FSK 12"))
         assertEquals("FSK 6", AgeRatings.normalize("ab 6"))
-        assertEquals("PG-13", AgeRatings.normalize("PG-13"))
+        assertEquals("FSK 12", AgeRatings.normalize("PG-13"))
+        assertEquals("FSK 16", AgeRatings.normalize("15"))
+        assertEquals("FSK 16", AgeRatings.normalize("ab 15"))
         assertNull(AgeRatings.normalize("NR"))
         assertNull(AgeRatings.normalize("Not Rated"))
+        assertNull(AgeRatings.normalize("Unrated"))
+        assertNull(AgeRatings.normalize("Approved"))
+        assertNull(AgeRatings.normalize("Passed"))
         assertNull(AgeRatings.normalize("7.5"))
         assertNull(AgeRatings.normalize(null))
+    }
+
+    @Test
+    fun usLabelsBecomeNearestFskLevel() {
+        assertEquals("FSK 0", AgeRatings.normalize("G"))
+        assertEquals("FSK 0", AgeRatings.normalize("U"))
+        assertEquals("FSK 0", AgeRatings.normalize("TV-G"))
+        assertEquals("FSK 0", AgeRatings.normalize("TV-Y7-FV"))
+        assertEquals("FSK 0", AgeRatings.normalize("TV-Y"))
+        assertEquals("FSK 0", AgeRatings.normalize("TV-Y7"))
+        assertEquals("FSK 6", AgeRatings.normalize("PG"))
+        assertEquals("FSK 6", AgeRatings.normalize("TV-PG"))
+        assertEquals("FSK 12", AgeRatings.normalize("PG-13"))
+        assertEquals("FSK 12", AgeRatings.normalize("TV-14"))
+        assertEquals("FSK 16", AgeRatings.normalize("R"))
+        assertEquals("FSK 16", AgeRatings.normalize("TV-MA"))
+        assertEquals("FSK 18", AgeRatings.normalize("NC-17"))
+        assertEquals("FSK 18", AgeRatings.normalize("X"))
+        assertEquals("FSK 16", AgeRatings.normalize("tv-ma"))
+        assertEquals("FSK 12", AgeRatings.normalize("TV 14"))
+        assertEquals("FSK 12", AgeRatings.normalize("12A"))
+        assertEquals("FSK 18", AgeRatings.normalize("R18"))
+    }
+
+    @Test
+    fun storedUsLabelShowsAsFskLevel() {
+        val stored = TitleRatings(key = "k", imdbAge = "TV-MA")
+        assertEquals("FSK 16", AgeRatings.display(stored, metadataEnabled = true))
+        assertEquals("FSK 16", AgeRatings.coverBadge(stored, metadataEnabled = true))
+        assertEquals("FSK 16", AgeRatings.detailLine(stored, metadataEnabled = true))
+        assertNull(AgeRatings.display(stored, metadataEnabled = false))
     }
 
     @Test

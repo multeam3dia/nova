@@ -64,6 +64,26 @@ class RatingsProvidersTest {
     }
 
     @Test
+    fun tmdbUsFallbackCertificationBecomesFsk() = runBlocking {
+        Net.apiTransport = { _, _, _ ->
+            """{"vote_average":7.0,"vote_count":100,"release_dates":{"results":[""" +
+                """{"iso_3166_1":"US","release_dates":[{"certification":"PG-13"}]}]}}"""
+        }
+        val found = TmdbClient("t").ratingAndAge(949, Kind.MOVIE)
+        assertEquals("FSK 12", found.age)
+    }
+
+    @Test
+    fun imdbTvLabelBecomesFsk() = runBlocking {
+        Net.jsonTransport = { _, _, _ ->
+            """{"data":{"title":{"ratingsSummary":{"aggregateRating":8.4,""" +
+                """"voteCount":9000},"certificate":{"rating":"TV-MA"}}}}"""
+        }
+        val found = ImdbGraphqlClient().ratingAndAge("tt0944947")
+        assertEquals("FSK 16", found.age)
+    }
+
+    @Test
     fun imdbRatingAndAgeReadsCertificate() = runBlocking {
         Net.jsonTransport = { _, _, _ ->
             """{"data":{"title":{"ratingsSummary":{"aggregateRating":8.7,""" +

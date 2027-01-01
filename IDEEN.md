@@ -1022,6 +1022,12 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.162 (01.01.2027)
+
+- Altersfreigaben: Gängige Angaben wie „TV-MA“, „TV-14“, „PG-13“, „R“, „12A“ oder „15“ werden auf die FSK-Stufen 0, 6, 12, 16 oder 18 abgebildet. Angaben ohne Altersstufe wie „Unrated“ entfallen. Das gilt auch für schon gespeicherte Werte und braucht keine neuen Abfragen.
+- Tests: Unit-Tests prüfen die Zuordnung und die Anzeige gespeicherter US-Angaben.
+- Hinweis: Die Darstellung auf echten Geräten steht aus; die Änderung ist über Unit-Tests, Lint und den Bau geprüft.
+
 ## Stand 0.9.161 (01.01.2027)
 
 - Cover: Manche Titel hatten in der Kachelansicht nur ein graues Farbverlaufs-Bild, weil die Filmquelle dafür kein echtes Cover liefert. Nova erkennt ein solches Platzhalterbild und lädt einmal das echte Cover von der Titelseite nach.
