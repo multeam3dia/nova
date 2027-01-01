@@ -4,6 +4,7 @@ import de.nova.player.core.HttpError
 import de.nova.player.core.Kind
 import de.nova.player.core.Net
 import de.nova.player.core.SourceId
+import de.nova.player.source.HdFilmeParser
 import de.nova.player.source.HdFilmeSource
 import de.nova.player.source.SourceDomains
 import de.nova.player.source.Sources
@@ -14,6 +15,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.jsoup.Jsoup
 import java.net.UnknownHostException
 
 class HdFilmeTest {
@@ -114,6 +116,41 @@ class HdFilmeTest {
         assertTrue(cards.any { it.url == moviePage && it.title == "Heat" })
         assertEquals(949, cards.first { it.url == moviePage }.tmdbId)
         assertTrue(cards.none { it.url.contains("/serie/") })
+    }
+
+    @Test fun tmdbImageMapsTheSourcesImageHost() {
+        assertEquals(
+            "https://image.tmdb.org/t/p/w342/9fMjOLFXGGRcrazhstY8VzpFPm5.jpg",
+            HdFilmeSource.tmdbImage(
+                "https://img.hdfilme.to/t/p/w342/9fMjOLFXGGRcrazhstY8VzpFPm5.jpg"
+            )
+        )
+        assertEquals(
+            "https://image.tmdb.org/t/p/w342/9fMjOLFXGGRcrazhstY8VzpFPm5.jpg",
+            HdFilmeSource.tmdbImage(
+                "https://image.tmdb.org/t/p/w342/9fMjOLFXGGRcrazhstY8VzpFPm5.jpg"
+            )
+        )
+        assertEquals(
+            "https://hdfilme.to/brand/logo.png",
+            HdFilmeSource.tmdbImage("https://hdfilme.to/brand/logo.png")
+        )
+        assertNull(HdFilmeSource.tmdbImage(null))
+    }
+
+    @Test fun searchCardsUseTmdbForProxiedPosters() {
+        val doc = Jsoup.parse(
+            """<a class="cv" href="/filme1/949-heat-stream" title="Heat">""" +
+                """<div class="cv-art"><img src="https://img.hdfilme.to/t/p/w342/""" +
+                """9fMjOLFXGGRcrazhstY8VzpFPm5.jpg"/></div>""" +
+                """<div class="cv-t">Heat</div></a>""",
+            "https://hdfilme.to/suche?q=Heat"
+        )
+        val cards = HdFilmeParser.searchCards(doc, "https://hdfilme.to")
+        assertEquals(
+            "https://image.tmdb.org/t/p/w342/9fMjOLFXGGRcrazhstY8VzpFPm5.jpg",
+            cards.single().poster
+        )
     }
 
     @Test fun tmdbIdComesFromTitleUrl() {

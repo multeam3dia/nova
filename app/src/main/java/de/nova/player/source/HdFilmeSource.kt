@@ -120,6 +120,19 @@ class HdFilmeSource : ContentSource {
             }
         }
 
+        /**
+         * Maps the image host of the source to TMDB, which serves the same
+         * file under `/t/p/...`. The own image host can be blocked or slow.
+         */
+        fun tmdbImage(url: String?): String? {
+            val value = url?.trim()?.takeIf { it.isNotBlank() } ?: return null
+            val parsed = value.toHttpUrlOrNull() ?: return value
+            if (parsed.host.equals("image.tmdb.org", ignoreCase = true)) return value
+            if (!parsed.encodedPath.startsWith("/t/p/")) return value
+            val query = parsed.encodedQuery
+            return "https://image.tmdb.org" + parsed.encodedPath + if (query == null) "" else "?$query"
+        }
+
         /** Reads the TMDB movie id from `/filme1/<id>-<slug>-stream`. */
         fun tmdbId(url: String): Int? {
             val parsed = url.trim().toHttpUrlOrNull() ?: return null

@@ -1,5 +1,7 @@
 package de.nova.player.ui
 
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -69,13 +71,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import de.nova.player.NovaApp
 import de.nova.player.core.Card
+import de.nova.player.core.SourceId
+import de.nova.player.data.CoverPlaceholderLogic
 import de.nova.player.data.QuickInfoArea
 import de.nova.player.metadata.AgeRatings
 import de.nova.player.metadata.RatingsLogic
+import de.nova.player.source.Sources
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 
 /** Result of one network call, shown by every screen. */
 sealed interface Load<out T> {
@@ -84,6 +95,10 @@ sealed interface Load<out T> {
     data class Ok<T>(val value: T) : Load<T>
     data class Fail(val message: String) : Load<Nothing>
 }
+
+// At most two cover fallback requests run at once, so a list with many
+// placeholder covers does not flood the source.
+private val coverFallbackGate = Semaphore(2)
 
 // Shared by PosterCard and PosterGrid, so the measured title height matches
 // the real card and the reserve never drifts.
@@ -96,6 +111,92 @@ private val TITLE_TOP_PADDING = 4.dp
 private fun posterTitleStyle(): TextStyle =
     if (LocalIsTv.current) MaterialTheme.typography.bodyMedium
     else MaterialTheme.typography.bodySmall
+
+/**
+ * Shows the cover of a card. If the list sends only a smooth gradient as a
+ * missing cover, or the image fails, the title page is asked once for its real
+ * cover, like the title page itself shows it.
+ */
+@Composable
+private fun TileCover(card: Card, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val app = context.applicationContext as? NovaApp
+    val initial = card.poster?.takeIf { it.isNotBlank() }
+    var fallback by remember(card.url) { mutableStateOf<String?>(null) }
+    // A result of the second film source can arrive without a cover. It gets
+    // the cover of its title page too.
+    var needsFallback by remember(card.url) {
+        mutableStateOf(initial == null && card.source == SourceId.HD_FILME)
+    }
+    val model = fallback ?: initial
+    if (model != null) {
+        // Only the poster files of the film source can be a missing-cover
+        // gradient. They load as a software bitmap, so the pixels can be read.
+        val checkFlat = fallback == null &&
+            card.source == SourceId.FILMO && model.contains("/img/poster/")
+        val request = remember(model, checkFlat) {
+            ImageRequest.Builder(context)
+                .data(model)
+                .apply { if (checkFlat) allowHardware(false) }
+                .build()
+        }
+        AsyncImage(
+            model = request,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            onSuccess = { result ->
+                if (checkFlat) {
+                    val bitmap = (result.result.drawable as? BitmapDrawable)?.bitmap
+                    if (bitmap != null && isFlatCover(bitmap)) needsFallback = true
+                }
+            },
+            onError = { if (fallback == null) needsFallback = true },
+            modifier = modifier
+        )
+    }
+    LaunchedEffect(needsFallback, card.url) {
+        if (!needsFallback || app == null) return@LaunchedEffect
+        val real = loadRealCover(app, card, initial)
+        if (!real.isNullOrBlank() && real != model) fallback = real
+    }
+}
+
+/** Reads a small grid of pixels and checks whether the picture is only a flat gradient. */
+private fun isFlatCover(bitmap: Bitmap): Boolean {
+    val columns = CoverPlaceholderLogic.SAMPLE_COLUMNS
+    val rows = CoverPlaceholderLogic.SAMPLE_ROWS
+    if (bitmap.width < columns || bitmap.height < rows) return false
+    val samples = IntArray(columns * rows)
+    for (row in 0 until rows) {
+        val y = (((row * 2 + 1) * bitmap.height) / (rows * 2)).coerceIn(0, bitmap.height - 1)
+        for (column in 0 until columns) {
+            val x = (((column * 2 + 1) * bitmap.width) / (columns * 2))
+                .coerceIn(0, bitmap.width - 1)
+            samples[row * columns + column] = bitmap.getPixel(x, y)
+        }
+    }
+    return CoverPlaceholderLogic.isFlat(samples, columns, rows)
+}
+
+/** Poster of the title page, kept in the details cache like the title page does. */
+private suspend fun loadRealCover(app: NovaApp, card: Card, initial: String?): String? = try {
+    val cached = withContext(Dispatchers.IO) { app.cache.details(card.url) }
+    val cachedPoster = cached?.poster?.takeIf { it.isNotBlank() && it != initial }
+    if (cachedPoster != null) {
+        cachedPoster
+    } else {
+        val fetched = coverFallbackGate.withPermit {
+            Sources.byId(card.source).details(card.url)
+        }
+        val normalized = if (fetched.kind == card.kind) fetched else fetched.copy(kind = card.kind)
+        withContext(Dispatchers.IO) { app.cache.putDetails(card.url, normalized) }
+        normalized.poster?.takeIf { it.isNotBlank() && it != initial }
+    }
+} catch (c: CancellationException) {
+    throw c
+} catch (_: Throwable) {
+    null
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -155,14 +256,7 @@ fun PosterCard(
                 .clip(RoundedCornerShape(10.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
-            if (!card.poster.isNullOrBlank()) {
-                AsyncImage(
-                    model = card.poster,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+            TileCover(card, Modifier.fillMaxSize())
             if (showKind) {
                 // On the cover, so the card does not get taller.
                 Text(

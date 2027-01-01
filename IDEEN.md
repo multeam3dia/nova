@@ -1022,6 +1022,14 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.161 (01.01.2027)
+
+- Cover: Manche Titel hatten in der Kachelansicht nur ein graues Farbverlaufs-Bild, weil die Filmquelle dafür kein echtes Cover liefert. Nova erkennt ein solches Platzhalterbild und lädt einmal das echte Cover von der Titelseite nach.
+- Cover: Die zweite Filmquelle liefert Cover teils über einen eigenen Bild-Host. Nova nutzt dieselbe Datei direkt bei TMDB. Damit erscheinen die Cover auch in der Kachelansicht.
+- Cover: Fehlt einer Kachel ein Cover oder schlägt das Bild fehl, lädt Nova ebenfalls das Cover der Titelseite nach. Höchstens zwei solcher Nachladevorgänge laufen gleichzeitig.
+- Tests: Unit-Tests prüfen die Erkennung des Platzhalterbilds und die Zuordnung der Cover-Adresse.
+- Hinweis: Die Darstellung auf echten Geräten steht aus; die Änderung ist über Unit-Tests, Lint und den Bau geprüft.
+
 ## Stand 0.9.160 (01.01.2027)
 
 - Altersfreigaben: Nova liest die Altersfreigabe der Quelle (z. B. „FSK 12“) und zeigt sie auf der Detailseite und in der Schnellinfo einheitlich an. Fehlt sie, kommt sie bei eingeschalteten Metadaten von IMDb oder TMDB, in derselben Reihenfolge wie bei den Wertungen. Die Quellangabe hat Vorrang.

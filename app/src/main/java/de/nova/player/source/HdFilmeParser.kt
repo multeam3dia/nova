@@ -56,7 +56,9 @@ internal object HdFilmeParser {
             if (canonical in out) continue
             val title = row.string("titolo").orEmpty()
             if (title.isBlank()) continue
-            val poster = row.string("poster")?.let { Net.absolute(base, it) }
+            val poster = row.string("poster")
+                ?.let { Net.absolute(base, it) }
+                ?.let { HdFilmeSource.tmdbImage(it) }
             val id = (row["id"] as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }
             out[canonical] = Card(
                 title = title,
@@ -88,8 +90,10 @@ internal object HdFilmeParser {
         val poster = doc.selectFirst(".scheda .poster img")
             ?.let { Cards.poster(it) }
             ?.let { Net.absolute(posterBase, it) }
+            ?.let { HdFilmeSource.tmdbImage(it) }
         val backdrop = doc.selectFirst("meta[property=og:image]")
             ?.attr("content")?.trim()?.takeIf { it.isNotBlank() }
+            ?.let { HdFilmeSource.tmdbImage(it) }
         val imdb = Cards.imdbId(doc) ?: IMDB_JSON.find(doc.html())?.groupValues?.get(1)
         val title = doc.selectFirst("h1.dh1, h1")?.text()?.trim().orEmpty()
         return Details(
@@ -203,6 +207,7 @@ internal object HdFilmeParser {
             val poster = a.selectFirst("img")
                 ?.let { Cards.poster(it) }
                 ?.let { Net.absolute(base, it) }
+                ?.let { HdFilmeSource.tmdbImage(it) }
             out[canonical] = Card(
                 title = title,
                 url = canonical,
