@@ -13,6 +13,12 @@ data class MissingBindingTitle(
     val line: String
 )
 
+data class ConflictTitleInfo(
+    val title: String,
+    val kind: Kind?,
+    val source: SourceId?
+)
+
 object TrackingSettingsLogic {
     fun accountStatus(
         service: TrackingService,
@@ -129,5 +135,94 @@ object TrackingSettingsLogic {
         TrackingService.SIMKL -> "Simkl"
         TrackingService.MDBLIST -> "MDBList"
         TrackingService.MAL -> "MAL"
+    }
+
+    /** Title name and open target from the binding of the conflicted service. */
+    fun conflictTitleInfo(
+        conflict: TrackingConflict,
+        bindings: List<TrackingBinding>
+    ): ConflictTitleInfo {
+        val sameTitle = bindings.filter {
+            it.service == conflict.service && it.titleKey == conflict.titleKey
+        }
+        val binding = sameTitle.firstOrNull { it.bucket == conflict.bucket }
+            ?: sameTitle.firstOrNull()
+            ?: bindings.firstOrNull { it.titleKey == conflict.titleKey }
+        return ConflictTitleInfo(
+            title = binding?.title?.trim().orEmpty().ifBlank { "Ohne Titel" },
+            kind = binding?.kind,
+            source = binding?.source
+        )
+    }
+
+    fun conflictFieldLabel(field: String): String = when (field.trim().uppercase()) {
+        MergeField.WATCHED.name -> "Gesehen"
+        MergeField.RESUME.name -> "Pausenstand"
+        MergeField.STATUS.name -> "Status"
+        else -> field.trim().ifBlank { "Wert" }
+    }
+
+    fun conflictTargetLabel(mediaKey: MediaKey?, field: String): String {
+        if (field.trim().uppercase() == MergeField.STATUS.name || mediaKey == null) {
+            return "Status des Titels"
+        }
+        return when {
+            mediaKey.isMovie -> "Film"
+            mediaKey.season == null ->
+                "Folge ${mediaKey.number} (über alle Staffeln gezählt)"
+            else -> "Staffel ${mediaKey.season}, Folge ${mediaKey.number}"
+        }
+    }
+
+    fun conflictValueLabel(field: String, raw: String): String {
+        val value = raw.trim()
+        return when (field.trim().uppercase()) {
+            MergeField.WATCHED.name -> when (value.lowercase()) {
+                "true" -> "Gesehen"
+                "false" -> "Nicht gesehen"
+                else -> value.ifBlank { "Unbekannt" }
+            }
+            MergeField.RESUME.name -> when {
+                value.isEmpty() -> "Kein Pausenstand"
+                value.toIntOrNull() != null -> "$value % gesehen"
+                else -> value
+            }
+            MergeField.STATUS.name -> watchStatusLabel(value)
+            else -> value.ifBlank { "Kein Wert" }
+        }
+    }
+
+    private fun watchStatusLabel(raw: String): String = when (raw.trim().uppercase()) {
+        WatchStatus.PLAN_TO_WATCH.name -> "Geplant"
+        WatchStatus.WATCHING.name -> "Schaue ich gerade"
+        WatchStatus.ON_HOLD.name -> "Pausiert"
+        WatchStatus.DROPPED.name -> "Abgebrochen"
+        WatchStatus.COMPLETED.name -> "Abgeschlossen"
+        WatchStatus.UNKNOWN.name, "" -> "Unbekannt"
+        else -> raw.trim()
+    }
+
+    /** Says plainly whether open items wait for the user or only for the next sync. */
+    fun pendingStatus(pending: Int, openConflicts: Int, missingBindings: Int): String {
+        val parts = buildList {
+            if (openConflicts > 0) {
+                add(if (openConflicts == 1) "1 Konflikt" else "$openConflicts Konflikte")
+            }
+            if (missingBindings > 0) {
+                add(
+                    if (missingBindings == 1) "1 fehlende Zuordnung"
+                    else "$missingBindings fehlende Zuordnungen"
+                )
+            }
+        }
+        if (parts.isNotEmpty()) {
+            val verb = if (openConflicts + missingBindings == 1) "wartet" else "warten"
+            return "${parts.joinToString(" und ")} $verb auf deine Entscheidung. Siehe unten."
+        }
+        if (pending > 0) {
+            return "Nichts wartet auf eine Entscheidung. " +
+                "Die offenen Meldungen gehen beim nächsten Abgleich an die Dienste."
+        }
+        return "Nichts wartet auf eine Entscheidung."
     }
 }

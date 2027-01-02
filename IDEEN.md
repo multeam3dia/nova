@@ -1022,6 +1022,15 @@ Umschalten des Layouts an.
 
 - Eigenes Episodenmapping für TheIntroDB und IntroDB: Aus der absoluten Folge werden die TMDB-Staffel/-Folge für TheIntroDB und die TVDB-Aired-Order-Staffel/-Folge für IntroDB. Die Staffelzahlen werden über TMDB bzw. TVDB geholt und 7 Tage gespeichert. Die Diagnose-Zeile „Skip“ zeigt zusätzlich die Zuordnung für TheIntroDB und IntroDB.
 
+## Stand 0.9.171 (02.01.2027)
+
+- Quellen: Weiterleitungen zu Anbietern laufen jetzt auch dann weiter, wenn die aktuelle Domain gesperrt ist oder eine Prüfung verlangt. Antwortet die aktuelle Domain mit einem Fehler oder einer Sperre, probiert Nova die anderen bekannten Domains mit demselben Weiterleitungslink. Die funktionierende Domain wird behalten.
+- Quellen: Verlangt die Weiterleitung eine ALTCHA-Aufgabe, löst Nova die Rechenaufgabe und sendet das Ergebnis einmal mit. Bleibt die Weiterleitung danach gesperrt, versucht Nova die anderen Domains.
+- Player: Gibt es Anbieter für die gewählte Spur, aber alle schlagen fehl, zeigt der Player den Abspielfehler statt „Spur nicht verfügbar“. Der Hinweis auf die fehlende Spur erscheint nur, wenn die Spur gar nicht angeboten wird.
+- Tracking: Die Konflikt-Anzeige nennt jetzt klar, was verglichen wird: den Namen des Titels, den Bereich (Gesehen, Pausenstand, Status), die betroffene Folge, Staffel oder den Film und lesbare Werte wie „Kein Pausenstand“ oder „Abgeschlossen“ statt „Remote:“ leer und „Schlüssel: a:251“. Der Titelname in jeder Konflikt-Zeile ist antippbar und öffnet die Detailseite wie bei den fehlenden Zuordnungen. Die Knöpfe heißen „Auf Gerät behalten“ und „Von <Dienst> übernehmen“. Erledigte Konflikte werden nicht mehr angezeigt. „Offene Meldungen“ sagt jetzt, ob ein Konflikt oder eine fehlende Zuordnung auf eine Entscheidung wartet oder ob die Meldungen nur auf den nächsten Abgleich warten.
+- Tests: Unit-Tests prüfen das Lösen der ALTCHA-Aufgabe, die Weiterleitung mit Seiten-Token und ALTCHA auf der Hauptdomain, den Domain-Rückfall bei Weiterleitungen, die Konflikt-Texte und die Statuszeile zu offenen Meldungen.
+- Hinweis: Echte Gerätetests für Quellen-Weiterleitungen und Einstellungen stehen aus; die Änderung ist über Unit-Tests, Lint und den Bau geprüft.
+
 ## Stand 0.9.170 (01.01.2027)
 
 - Korrektur zu 0.9.169: Kachel-Wertungen und Altersfreigaben kommen weiterhin auch ohne externe Metadaten aus der Quelle. Die beiden Kachel-Schalter sind wieder frei bedienbar und ihre Hinweise erklären das.

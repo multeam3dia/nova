@@ -5,6 +5,9 @@ import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -97,6 +100,7 @@ private fun TrackingSettingsOn(
     val pending by app.tracking.pendingCount(profile).collectAsState(initial = 0)
     val missingBindings by app.tracking.needsBinding(profile).collectAsState(initial = emptyList())
     val conflicts by app.tracking.conflicts(profile).collectAsState(initial = emptyList())
+    val bindings by app.tracking.bindingFlow(profile).collectAsState(initial = emptyList())
     val reports by app.tracking.reports(profile).collectAsState(initial = emptyList())
 
     var syncing by remember(profile) { mutableStateOf(false) }
@@ -295,7 +299,9 @@ private fun TrackingSettingsOn(
 
     TrackingDivider()
     SectionTitle("Status")
+    val openConflicts = conflicts.filter { it.resolvedAt == null }
     TrackingHint("Offene Meldungen: $pending")
+    TrackingHint(TrackingSettingsLogic.pendingStatus(pending, openConflicts.size, missingBindings.size))
     if (missingBindings.isNotEmpty()) {
         val countLabel = if (missingBindings.size == 1) "1 Meldung" else "${missingBindings.size} Meldungen"
         TrackingHint("Fehlende Zuordnung ($countLabel):")
@@ -306,9 +312,25 @@ private fun TrackingSettingsOn(
             )
         }
     }
-    conflicts.forEach { conflict ->
-        ConflictRow(conflict) { chooseLocal ->
-            scope.launch { app.tracking.resolveConflict(profile, conflict.id, chooseLocal) }
+    if (openConflicts.isNotEmpty()) {
+        val countLabel = if (openConflicts.size == 1) "1 Konflikt" else "${openConflicts.size} Konflikte"
+        TrackingHint("Konflikte ($countLabel) – bitte einen Stand wählen:")
+        openConflicts.forEach { conflict ->
+            val titleInfo = TrackingSettingsLogic.conflictTitleInfo(conflict, bindings)
+            val titleKind = titleInfo.kind
+            val titleSource = titleInfo.source
+            ConflictRow(
+                conflict = conflict,
+                title = titleInfo.title,
+                onOpenTitle = if (titleKind != null && titleSource != null) {
+                    {
+                        onOpenTitle(conflict.titleKey, titleKind, titleSource)
+                    }
+                } else null,
+                onResolve = { chooseLocal ->
+                    scope.launch { app.tracking.resolveConflict(profile, conflict.id, chooseLocal) }
+                }
+            )
         }
     }
     TrackingSettingsLogic.reportMessages(reports).forEach { TrackingHint(it) }
@@ -729,49 +751,96 @@ private fun AccountHeader(service: TrackingService, status: String) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ConflictRow(conflict: TrackingConflict, onResolve: (Boolean) -> Unit) {
+private fun ConflictRow(
+    conflict: TrackingConflict,
+    title: String,
+    onOpenTitle: (() -> Unit)?,
+    onResolve: (Boolean) -> Unit
+) {
+    val service = serviceLabel(conflict.service)
+    val field = TrackingSettingsLogic.conflictFieldLabel(conflict.field)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 6.dp)
     ) {
         Text(
-            text = "${serviceLabel(conflict.service)} · ${conflict.field}",
+            text = "$service · $field",
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold
         )
+        if (onOpenTitle != null) {
+            TextButton(
+                onClick = onOpenTitle,
+                contentPadding = PaddingValues(0.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRing(RoundedCornerShape(8.dp))
+                    .buttonHint(
+                        "Titel öffnen",
+                        "Öffnet die Detailseite dieses Titels."
+                    )
+            ) {
+                Text(
+                    text = "Titel: $title",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        } else {
+            Text(
+                text = "Titel: $title",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         Text(
-            text = "Schlüssel: ${conflict.mediaKey?.wire() ?: "Status"}",
+            text = "Betrifft: " +
+                TrackingSettingsLogic.conflictTargetLabel(conflict.mediaKey, conflict.field),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Text(
-            text = "Lokal: ${conflict.localValue}",
+            text = "Auf diesem Gerät: " +
+                TrackingSettingsLogic.conflictValueLabel(conflict.field, conflict.localValue),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Text(
-            text = "Remote: ${conflict.remoteValue}",
+            text = "Bei $service: " +
+                TrackingSettingsLogic.conflictValueLabel(conflict.field, conflict.remoteValue),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Row(
-            modifier = Modifier.padding(top = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             FilledTonalButton(
                 onClick = { onResolve(true) },
                 modifier = Modifier
                     .focusRing(RoundedCornerShape(24.dp))
-                    .buttonHint("Lokal", "Behält den Stand auf diesem Gerät und überschreibt den Dienst.")
-            ) { Text("Lokal", maxLines = 1, softWrap = false) }
+                    .buttonHint(
+                        "Auf Gerät behalten",
+                        "Behält den Stand auf diesem Gerät und überschreibt den Stand bei $service."
+                    )
+            ) { Text("Auf Gerät behalten", maxLines = 1, softWrap = false) }
             FilledTonalButton(
                 onClick = { onResolve(false) },
                 modifier = Modifier
                     .focusRing(RoundedCornerShape(24.dp))
-                    .buttonHint("Remote", "Übernimmt den Stand des Dienstes auf dieses Gerät.")
-            ) { Text("Remote", maxLines = 1, softWrap = false) }
+                    .buttonHint(
+                        "Von $service übernehmen",
+                        "Übernimmt den Stand von $service auf dieses Gerät."
+                    )
+            ) { Text("Von $service übernehmen", maxLines = 1, softWrap = false) }
         }
     }
 }

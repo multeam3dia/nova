@@ -566,7 +566,10 @@ fun PlayerScreen(
                         reason = "kein Anbieter gestartet"
                     )
                 }
-                if (ready == null && !fallbackChosen) {
+                // Only ask for another option when the track is really not
+                // offered. Providers that exist but all failed are a playback
+                // error, not a missing track.
+                if (ready == null && !fallbackChosen && candidates.isEmpty()) {
                     Diagnose.log(
                         "Player",
                         "${titleContext()}; Spur=${TitleDiagnose.quoted(settings.track)} " +

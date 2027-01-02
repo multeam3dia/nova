@@ -2,9 +2,12 @@ package de.nova.player
 
 import de.nova.player.core.Kind
 import de.nova.player.core.SourceId
+import de.nova.player.tracking.MediaKey
 import de.nova.player.tracking.OutboxState
 import de.nova.player.tracking.ServiceReport
+import de.nova.player.tracking.TrackingBinding
 import de.nova.player.tracking.TrackingConfig
+import de.nova.player.tracking.TrackingConflict
 import de.nova.player.tracking.TrackingIntent
 import de.nova.player.tracking.TrackingOutboxRow
 import de.nova.player.tracking.TrackingSelection
@@ -116,6 +119,112 @@ class TrackingSettingsLogicTest {
         assertEquals(listOf("Staffel 2, Folge 1", "Staffel 2, Folge 3"), titles[2].episodes)
         assertEquals(titles.map { it.line }, TrackingSettingsLogic.missingBindingLines(rows))
     }
+
+    @Test fun conflictTextsNameFieldTargetAndReadableValues() {
+        assertEquals("Gesehen", TrackingSettingsLogic.conflictFieldLabel("WATCHED"))
+        assertEquals("Pausenstand", TrackingSettingsLogic.conflictFieldLabel("RESUME"))
+        assertEquals("Status", TrackingSettingsLogic.conflictFieldLabel("STATUS"))
+        assertEquals("Film", TrackingSettingsLogic.conflictTargetLabel(MediaKey.MOVIE, "RESUME"))
+        assertEquals(
+            "Staffel 1, Folge 2",
+            TrackingSettingsLogic.conflictTargetLabel(MediaKey(1, 2), "RESUME")
+        )
+        assertEquals(
+            "Folge 251 (über alle Staffeln gezählt)",
+            TrackingSettingsLogic.conflictTargetLabel(MediaKey(null, 251), "RESUME")
+        )
+        assertEquals(
+            "Status des Titels",
+            TrackingSettingsLogic.conflictTargetLabel(null, "STATUS")
+        )
+        assertEquals("40 % gesehen", TrackingSettingsLogic.conflictValueLabel("RESUME", "40"))
+        assertEquals("Kein Pausenstand", TrackingSettingsLogic.conflictValueLabel("RESUME", ""))
+        assertEquals("Gesehen", TrackingSettingsLogic.conflictValueLabel("WATCHED", "true"))
+        assertEquals("Nicht gesehen", TrackingSettingsLogic.conflictValueLabel("WATCHED", "false"))
+        assertEquals("Abgeschlossen", TrackingSettingsLogic.conflictValueLabel("STATUS", "COMPLETED"))
+        assertEquals("Schaue ich gerade", TrackingSettingsLogic.conflictValueLabel("STATUS", "WATCHING"))
+        assertEquals("Unbekannt", TrackingSettingsLogic.conflictValueLabel("STATUS", ""))
+    }
+
+    @Test fun conflictTitleComesFromBindingOfAffectedService() {
+        val conflict = TrackingConflict(
+            id = 1L,
+            service = TrackingService.SIMKL,
+            titleKey = "https://example.invalid/serie/a",
+            bucket = "title",
+            mediaKey = MediaKey(1, 2),
+            field = "RESUME",
+            localValue = "40",
+            remoteValue = ""
+        )
+        val bindings = listOf(
+            conflictBinding(TrackingService.MDBLIST, conflict.titleKey, "title", "Serie A bei MDBList"),
+            conflictBinding(TrackingService.SIMKL, conflict.titleKey, "remote:7", "Anderer Name"),
+            conflictBinding(TrackingService.SIMKL, conflict.titleKey, "title", "Serie A")
+        )
+        fun titleOf(choices: List<TrackingBinding>) =
+            TrackingSettingsLogic.conflictTitleInfo(conflict, choices).title
+        val info = TrackingSettingsLogic.conflictTitleInfo(conflict, bindings)
+        assertEquals("Serie A", info.title)
+        assertEquals(Kind.SERIES, info.kind)
+        assertEquals(SourceId.ANIWORLD, info.source)
+        assertEquals(
+            "Serie A bei MDBList",
+            titleOf(bindings.filter { it.service == TrackingService.MDBLIST })
+        )
+        assertEquals("Ohne Titel", titleOf(emptyList()))
+        val withoutBinding = TrackingSettingsLogic.conflictTitleInfo(conflict, emptyList())
+        assertEquals("Ohne Titel", withoutBinding.title)
+        assertNull(withoutBinding.kind)
+        assertNull(withoutBinding.source)
+        assertEquals(
+            "Ohne Titel",
+            titleOf(listOf(conflictBinding(TrackingService.SIMKL, conflict.titleKey, "title", " ")))
+        )
+    }
+
+    @Test fun pendingStatusExplainsWhetherADecisionIsNeeded() {
+        assertEquals(
+            "Nichts wartet auf eine Entscheidung.",
+            TrackingSettingsLogic.pendingStatus(0, 0, 0)
+        )
+        assertEquals(
+            "Nichts wartet auf eine Entscheidung. " +
+                "Die offenen Meldungen gehen beim nächsten Abgleich an die Dienste.",
+            TrackingSettingsLogic.pendingStatus(3, 0, 0)
+        )
+        assertEquals(
+            "1 Konflikt wartet auf deine Entscheidung. Siehe unten.",
+            TrackingSettingsLogic.pendingStatus(0, 1, 0)
+        )
+        assertEquals(
+            "1 fehlende Zuordnung wartet auf deine Entscheidung. Siehe unten.",
+            TrackingSettingsLogic.pendingStatus(1, 0, 1)
+        )
+        assertEquals(
+            "2 Konflikte und 1 fehlende Zuordnung warten auf deine Entscheidung. Siehe unten.",
+            TrackingSettingsLogic.pendingStatus(4, 2, 1)
+        )
+    }
+
+    private fun conflictBinding(
+        service: TrackingService,
+        titleKey: String,
+        bucket: String,
+        title: String
+    ) = TrackingBinding(
+        profile = "p",
+        titleKey = titleKey,
+        service = service,
+        bucket = bucket,
+        remoteId = "r-$service-$bucket",
+        manual = false,
+        numbering = "STANDARD",
+        title = title,
+        updatedAt = 0L,
+        kind = Kind.SERIES,
+        source = SourceId.ANIWORLD
+    )
 
     private fun pendingRow(
         id: Long,

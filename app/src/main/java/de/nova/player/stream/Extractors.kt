@@ -32,13 +32,28 @@ object Extractors {
     )
 
     suspend fun resolve(hoster: String, embedUrl: String, referer: String?): Stream =
+        resolve(
+            hoster,
+            embedUrl,
+            referer,
+            follow = { url, ref -> Net.follow(url, ref) },
+            redirect = { url, ref, timeout -> Net.redirect(url, ref, timeout) }
+        )
+
+    suspend fun resolve(
+        hoster: String,
+        embedUrl: String,
+        referer: String?,
+        follow: suspend (String, String?) -> Pair<String, String>,
+        redirect: suspend (String, String?, Long) -> Pair<Int, String?>
+    ): Stream =
         withContext(Dispatchers.Default) {
             val name = hoster.lowercase()
             if (name.contains("vidmoly")) {
-                vidmolyStream(embedUrl, referer)?.let { return@withContext it }
+                vidmolyStream(embedUrl, referer, redirect)?.let { return@withContext it }
                 throw IllegalStateException("Kein Stream gefunden.")
             }
-            var (url, html) = Net.follow(embedUrl, referer)
+            var (url, html) = follow(embedUrl, referer)
 
             // Some hosters answer with a tiny page that only bounces to their real
             // embed domain. Follow those hops before reading the player code.
@@ -134,28 +149,32 @@ object Extractors {
      * redirect once, then load the embed directly on vidmoly.biz with a short
      * timeout, so a stuck route cannot block the whole hoster attempt.
      */
-    private suspend fun vidmolyStream(embedUrl: String, referer: String?): Stream? {
+    private suspend fun vidmolyStream(
+        embedUrl: String,
+        referer: String?,
+        redirect: suspend (String, String?, Long) -> Pair<Int, String?>
+    ): Stream? {
         val timeout = 10L
-        val redirect = try {
-            Net.redirect(embedUrl, referer, timeout)
+        val firstRedirect = try {
+            redirect(embedUrl, referer, timeout)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.d(TAG, "vidmoly redirect failed: ${e.javaClass.simpleName}: ${e.message.orEmpty()}")
             null
         }
-        val target = redirect?.second?.let { Net.absolute(embedUrl, it) }
+        val target = firstRedirect?.second?.let { Net.absolute(embedUrl, it) }
         val code = target?.let {
             Regex("""embed-([A-Za-z0-9]+)\.html""").find(it)?.groupValues?.get(1)
         }
         val candidates = LinkedHashSet<String>()
         if (code != null) candidates.add("https://vidmoly.biz/embed-$code.html")
         if (target != null && target !in candidates) candidates.add(target)
-        if (candidates.isEmpty() && redirect != null && redirect.first in 200..299) {
+        if (candidates.isEmpty() && firstRedirect != null && firstRedirect.first in 200..299) {
             candidates.add(embedUrl)
         }
         if (candidates.isEmpty()) {
-            Log.d(TAG, "vidmoly no redirect target (status=${redirect?.first})")
+            Log.d(TAG, "vidmoly no redirect target (status=${firstRedirect?.first})")
             return null
         }
         for (candidate in candidates) {

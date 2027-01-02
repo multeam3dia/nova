@@ -95,7 +95,10 @@ object SourceDomains {
         )
     )
 
+    private data class GatePage(val csrf: String, val altchaUrl: String?, val at: Long)
+
     private val active = ConcurrentHashMap<SourceId, String>()
+    private val gatePages = ConcurrentHashMap<String, GatePage>()
     private val discovered = ConcurrentHashMap<SourceId, List<String>>()
     private val discoveredAt = ConcurrentHashMap<SourceId, Long>()
     private val discoveryAttemptAt = ConcurrentHashMap<SourceId, Long>()
@@ -111,6 +114,8 @@ object SourceDomains {
     private const val INFO_TIMEOUT_SECONDS = 8L
     private const val SCRIPT_TIMEOUT_SECONDS = 8L
     private const val DNS_TEST_TIMEOUT_SECONDS = 8L
+    private const val GATE_TTL_MS = 5L * 60L * 1000L
+    private const val GATE_CACHE_MAX = 64
 
     private data class DnsTestTarget(val id: SourceId, val host: String, val url: String)
 
@@ -366,6 +371,199 @@ object SourceDomains {
         )
         adoptRedirect(id, out.first)
         out
+    }
+
+    /**
+     * Follows a hoster redirect such as `/r?t=...`. The redirect leaves the
+     * catalog, so a foreign final host counts as success. If the active domain
+     * answers with a block or error, another catalog domain is tried with the
+     * same path and token and becomes the active base when it works.
+     */
+    suspend fun followHoster(
+        id: SourceId,
+        url: String,
+        referer: String? = null
+    ): Pair<String, String> = withContext(Dispatchers.Default) {
+        fetchWithFallback(
+            id = id,
+            url = url,
+            referer = referer,
+            timeoutSeconds = null,
+            firstResponseOk = { hosterResponseOk(id, it.first, it.second) },
+            candidateOk = { hosterResponseOk(id, it.first, it.second) },
+            finalUrl = { it.first },
+            call = { target, ref, timeout -> followHosterFrom(id, target, ref, timeout) }
+        )
+    }
+
+    /** Same fallback for a redirect that is only read, for example Vidmoly's target. */
+    suspend fun redirectHoster(
+        id: SourceId,
+        url: String,
+        referer: String?,
+        timeoutSeconds: Long
+    ): Pair<Int, String?> = withContext(Dispatchers.Default) {
+        fetchWithFallback(
+            id = id,
+            url = url,
+            referer = referer,
+            timeoutSeconds = timeoutSeconds,
+            firstResponseOk = { it.first in 200..399 },
+            candidateOk = { it.first in 200..399 },
+            finalUrl = { null },
+            call = { target, ref, timeout ->
+                redirectHosterFrom(id, target, ref, timeout ?: timeoutSeconds)
+            }
+        )
+    }
+
+    /**
+     * Loads a hoster redirect. The catalog's redirect gate first answers with
+     * a small bridge page that hands a token to the page; the page then posts
+     * the token back to `/r` with its CSRF token and reaches the hoster. When
+     * the page offers an ALTCHA challenge and the service still answers with
+     * the bridge, the proof-of-work is solved and posted once. If that also
+     * fails, another catalog domain is tried.
+     */
+    private suspend fun followHosterFrom(
+        id: SourceId,
+        url: String,
+        referer: String?,
+        timeoutSeconds: Long?
+    ): Pair<String, String> {
+        val first = Net.follow(url, referer, timeoutSeconds)
+        val step = bridgeStep(id, first.first, first.second) ?: return first
+        val gate = referer?.let { pageGate(it, timeoutSeconds) }
+            ?: throw IllegalStateException("Seiten-Token fehlt.")
+        return postGate(id, url, step, gate, referer, timeoutSeconds)
+    }
+
+    /** Resolves a hoster redirect without letting a slow hoster chain block it. */
+    private suspend fun redirectHosterFrom(
+        id: SourceId,
+        url: String,
+        referer: String?,
+        timeoutSeconds: Long
+    ): Pair<Int, String?> {
+        val first = Net.redirect(url, referer, timeoutSeconds)
+        if (first.first !in 200..299 || first.second != null) return first
+        val host = hostOf(url)
+        if (host == null || !belongs(id, host)) return first
+        val page = Net.follow(url, referer, timeoutSeconds)
+        val step = bridgeStep(id, page.first, page.second)
+        if (step == null) {
+            return if (hostOf(page.first)?.let { !belongs(id, it) } == true) {
+                302 to page.first
+            } else {
+                first
+            }
+        }
+        val gate = referer?.let { pageGate(it, timeoutSeconds) } ?: return 403 to null
+        val posted = postGate(id, url, step, gate, referer, timeoutSeconds)
+        if (isBridgePage(id, posted.first, posted.second)) return 403 to null
+        val finalHost = hostOf(posted.first)
+        if (finalHost == null || belongs(id, finalHost)) return 403 to null
+        return 302 to posted.first
+    }
+
+    /** Returns the bridge token when a page is the catalog's redirect bridge. */
+    private fun bridgeStep(id: SourceId, url: String, body: String): String? {
+        val host = hostOf(url) ?: return null
+        if (!belongs(id, host) || !body.contains("frameBridge") ||
+            !body.contains("postMessage")
+        ) {
+            return null
+        }
+        val raw = Regex("""var\s+t\s*=\s*["']([^"']+)["']""").find(body)
+            ?.groupValues?.get(1) ?: return null
+        return Net.unescapeHtml(raw.replace("\\/", "/")).trim().takeIf { it.isNotEmpty() }
+    }
+
+    private fun isBridgePage(id: SourceId, url: String, body: String): Boolean =
+        bridgeStep(id, url, body) != null
+
+    private fun postAction(url: String): String {
+        val parsed = url.toHttpUrlOrNull() ?: return url
+        val port = if (parsed.port == HttpUrl.defaultPort(parsed.scheme)) "" else ":${parsed.port}"
+        return "${parsed.scheme}://${parsed.host}$port${parsed.encodedPath}"
+    }
+
+    private suspend fun postGate(
+        id: SourceId,
+        url: String,
+        step: String,
+        gate: GatePage,
+        referer: String?,
+        timeoutSeconds: Long?
+    ): Pair<String, String> {
+        val fields = mapOf("_token" to gate.csrf, "t" to step)
+        val posted = Net.postFormFollow(postAction(url), fields, referer, timeoutSeconds)
+        if (!isBridgePage(id, posted.first, posted.second)) return posted
+        val challengeUrl = gate.altchaUrl ?: return posted
+        val solution = altchaSolution(challengeUrl, referer, timeoutSeconds) ?: return posted
+        return Net.postFormFollow(
+            postAction(url),
+            fields + ("altcha" to solution),
+            referer,
+            timeoutSeconds
+        )
+    }
+
+    private suspend fun altchaSolution(
+        challengeUrl: String,
+        referer: String?,
+        timeoutSeconds: Long?
+    ): String? {
+        val body = try {
+            Net.text(challengeUrl, referer, timeoutSeconds ?: 10L)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            return null
+        }
+        return AltchaSolver.solveJson(body)
+    }
+
+    private suspend fun pageGate(pageUrl: String, timeoutSeconds: Long? = null): GatePage? {
+        val now = System.currentTimeMillis()
+        gatePages[pageUrl]?.takeIf { now - it.at < GATE_TTL_MS }?.let { return it }
+        val (finalUrl, body) = try {
+            Net.follow(pageUrl, null, timeoutSeconds)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            return null
+        }
+        val doc = Jsoup.parse(body, finalUrl)
+        val token = doc.selectFirst("meta[name=csrf-token]")?.attr("content")?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: doc.selectFirst("input[name=_token]")?.attr("value")?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val root = doc.selectFirst("#episode-redirect-gate-root")
+        val tier = root?.attr("data-redirect-gate-tier").orEmpty().lowercase(Locale.ROOT)
+        val rawAltcha = root?.attr("data-altcha-challenge-url").orEmpty().trim()
+        val altchaUrl = if ("altcha" in tier.split('_')) {
+            Net.absolute(finalUrl, rawAltcha)?.takeIf { it.startsWith("https://") }
+        } else {
+            null
+        }
+        return GatePage(token, altchaUrl, now).also {
+            if (gatePages.size >= GATE_CACHE_MAX) gatePages.clear()
+            gatePages[pageUrl] = it
+        }
+    }
+
+    private fun hosterResponseOk(id: SourceId, finalUrl: String, body: String): Boolean {
+        if (body.isBlank() || looksDdosChallenge(body)) return false
+        val host = hostOf(finalUrl) ?: return false
+        return !belongs(id, host)
+    }
+
+    private fun looksDdosChallenge(body: String): Boolean {
+        val lower = body.lowercase(Locale.ROOT)
+        return lower.contains("<title>ddos-guard</title>") ||
+            lower.contains("/.well-known/ddos-guard/")
     }
 
     /** POST with a JSON body, with the same alternative-domain fallback. */
@@ -732,6 +930,7 @@ object SourceDomains {
 
     internal fun resetForTests() {
         active.clear()
+        gatePages.clear()
         discovered.clear()
         discoveredAt.clear()
         discoveryAttemptAt.clear()

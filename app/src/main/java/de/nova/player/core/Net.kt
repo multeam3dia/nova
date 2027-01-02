@@ -191,6 +191,9 @@ object Net {
     /** Test seam for redirect lookups without following redirects. */
     var redirectTransport: (suspend (String) -> Pair<Int, String?>)? = null
 
+    /** Test seam for a form POST that follows redirects and returns final URL and body. */
+    var formFollowTransport: (suspend (String, Map<String, String>, String?) -> Pair<String, String>)? = null
+
     /** Test seam for API calls with headers and an optional form body. */
     var apiTransport: (suspend (url: String, headers: Map<String, String>, form: Map<String, String>?) -> String)? = null
 
@@ -434,6 +437,41 @@ object Net {
             .header("Referer", referer ?: url)
             .build()
         return execute(request).body
+    }
+
+    /** Posts a form, follows redirects and reports the final URL and page. */
+    suspend fun postFormFollow(
+        url: String,
+        fields: Map<String, String>,
+        referer: String?,
+        timeoutSeconds: Long? = null
+    ): Pair<String, String> {
+        formFollowTransport?.let { return it(url, fields, referer) }
+        val form = FormBody.Builder().apply { fields.forEach { (k, v) -> add(k, v) } }.build()
+        val parsed = url.toHttpUrlOrNull()
+        val origin = parsed?.let {
+            val port = if (it.port == HttpUrl.defaultPort(it.scheme)) "" else ":${it.port}"
+            "${it.scheme}://${it.host}$port"
+        }
+        val request = Request.Builder()
+            .url(url)
+            .post(form)
+            .header("User-Agent", UA)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", ACCEPT_LANGUAGE)
+            .header("Upgrade-Insecure-Requests", "1")
+            .apply {
+                if (referer != null) header("Referer", referer)
+                if (origin != null) header("Origin", origin)
+            }
+            .build()
+        val http = if (timeoutSeconds == null) client else client.newBuilder()
+            .callTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .build()
+        val result = execute(request, http)
+        return result.url to result.body
     }
 
     fun absolute(base: String, href: String?): String? {

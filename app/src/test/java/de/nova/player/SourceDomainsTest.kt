@@ -2,22 +2,32 @@ package de.nova.player
 
 import de.nova.player.core.DnsIssue
 import de.nova.player.core.DnsResolver
+import de.nova.player.core.Hoster
+import de.nova.player.core.HttpError
 import de.nova.player.core.Net
 import de.nova.player.core.SourceId
+import de.nova.player.source.AltchaSolver
 import de.nova.player.source.AniworldSource
 import de.nova.player.source.FilmoSource
 import de.nova.player.source.SerienstreamSource
 import de.nova.player.source.SourceDomains
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.net.InetAddress
 import java.net.UnknownHostException
+import java.security.MessageDigest
+import java.util.Base64
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -30,6 +40,8 @@ class SourceDomainsTest {
         DnsIssue.resetForTests()
         Net.transport = null
         Net.followTransport = null
+        Net.redirectTransport = null
+        Net.formFollowTransport = null
     }
 
     @After
@@ -39,7 +51,14 @@ class SourceDomainsTest {
         DnsIssue.resetForTests()
         Net.transport = null
         Net.followTransport = null
+        Net.redirectTransport = null
+        Net.formFollowTransport = null
     }
+
+    private fun fixture(name: String): String =
+        checkNotNull(javaClass.classLoader?.getResourceAsStream("fixtures/$name")) {
+            "missing fixture $name"
+        }.bufferedReader().use { it.readText() }
 
     private fun validHome(path: String): String =
         """<html><body><a href="/$path/x"><img alt="X" src="https://x/a.jpg"></a></body></html>"""
@@ -598,6 +617,176 @@ class SourceDomainsTest {
     }
 
     @Test
+    fun hosterRedirectFallsBackToWorkingDomainAndKeepsIt() = runBlocking {
+        val calls = Collections.synchronizedList(ArrayList<String>())
+        Net.transport = { throw UnknownHostException("down") }
+        Net.followTransport = { url ->
+            calls += url
+            when {
+                url.startsWith("https://aniworld.to/r?t=") -> throw HttpError(403, url)
+                url.startsWith("https://aniworld.cc/r?t=") ->
+                    "https://juliaeachsomeone.com/e/nrn8djmpn2mm" to fixture("voe_embed.html")
+                url.startsWith("https://aniworld.") ||
+                    url.startsWith("https://anicloud.") ||
+                    url.startsWith("http://186.2.175.111") ->
+                    throw UnknownHostException("blocked")
+                else -> throw IllegalArgumentException("No fixture for $url")
+            }
+        }
+        val page = "https://aniworld.to/anime/solo-leveling/staffel-1/episode-1"
+        val first = AniworldSource().resolve(
+            Hoster("VOE", "Deutsch · Synchron", "https://aniworld.to/r?t=abc"),
+            page
+        )
+        assertTrue("no playlist: ${first.url}", first.url.contains(".m3u8"))
+        assertTrue("alternative domain not tried: $calls", calls.any {
+            it == "https://aniworld.cc/r?t=abc"
+        })
+        assertEquals("https://aniworld.cc", SourceDomains.base(SourceId.ANIWORLD))
+
+        // The working redirect domain comes first for the next hoster link.
+        calls.clear()
+        val second = AniworldSource().resolve(
+            Hoster("VOE", "Deutsch · Synchron", "https://aniworld.to/r?t=def"),
+            page
+        )
+        assertTrue("no playlist: ${second.url}", second.url.contains(".m3u8"))
+        assertFalse("blocked domain tried again: $calls", calls.any {
+            it.startsWith("https://aniworld.to/")
+        })
+        assertTrue("working domain not used: $calls", calls.any {
+            it == "https://aniworld.cc/r?t=def"
+        })
+    }
+
+    @Test
+    fun vidmolyRedirectFallsBackToWorkingDomain() = runBlocking {
+        val calls = Collections.synchronizedList(ArrayList<String>())
+        Net.transport = { url ->
+            when (url) {
+                "https://vidmoly.biz/embed-abc123.html" ->
+                    """<script>var player = player.setup({ sources: [{ file: 'https://cdn.example/hls/master.m3u8?t=1&s=2' }] });</script>"""
+                else -> throw UnknownHostException("down")
+            }
+        }
+        Net.redirectTransport = { url ->
+            calls += url
+            when (url) {
+                "https://aniworld.to/r?t=vid" -> 403 to null
+                "https://aniworld.cc/r?t=vid" -> 302 to "https://vidmoly.net/embed-abc123.html"
+                else -> throw UnknownHostException("blocked")
+            }
+        }
+        val stream = AniworldSource().resolve(
+            Hoster("Vidmoly", "Deutsch · Synchron", "https://aniworld.to/r?t=vid"),
+            "https://aniworld.to/anime/solo-leveling/staffel-1/episode-1"
+        )
+        assertEquals("https://cdn.example/hls/master.m3u8?t=1&s=2", stream.url)
+        assertTrue("alternative domain not tried: $calls", calls.any {
+            it == "https://aniworld.cc/r?t=vid"
+        })
+        assertEquals("https://aniworld.cc", SourceDomains.base(SourceId.ANIWORLD))
+    }
+
+    private fun bridgePage(host: String, token: String): String =
+        """<html><body><script>var t = "$token"; var err = null;
+            window.parent.postMessage({type: 'frameBridge', v: 1, t: t}, 'https://$host');
+        </script></body></html>"""
+
+    private fun csrfPage(token: String): String =
+        """<html><head><meta name="csrf-token" content="$token"></head><body></body></html>"""
+
+    @Test
+    fun redirectGatePostsTokenWithPageCsrfAndUsesWorkingDomain() = runBlocking {
+        val posted = Collections.synchronizedList(ArrayList<String>())
+        Net.transport = { throw UnknownHostException("down") }
+        Net.followTransport = { url ->
+            when (url) {
+                "https://serienstream.to/serie/dark/staffel-1/episode-1" ->
+                    "https://serienstream.to/serie/dark/staffel-1/episode-1" to csrfPage("to-csrf")
+                "https://serienstream.to/r?t=play" ->
+                    "https://serienstream.to/r?t=play" to bridgePage("serienstream.to", "to-step")
+                "https://serienstream.cx/serie/dark/staffel-1/episode-1" ->
+                    "https://serienstream.cx/serie/dark/staffel-1/episode-1" to csrfPage("cx-csrf")
+                "https://serienstream.cx/r?t=play" ->
+                    "https://serienstream.cx/r?t=play" to bridgePage("serienstream.cx", "cx-step")
+                else -> throw UnknownHostException("blocked: $url")
+            }
+        }
+        Net.formFollowTransport = { url, fields, _ ->
+            posted += "$url|${fields["_token"]}|${fields["t"]}"
+            when (url) {
+                // The main domain asks for a captcha and sends the bridge again.
+                "https://serienstream.to/r" ->
+                    "https://serienstream.to/r" to bridgePage("serienstream.to", "to-step-2")
+                "https://serienstream.cx/r" ->
+                    "https://juliaeachsomeone.com/e/nrn8djmpn2mm" to fixture("voe_embed.html")
+                else -> throw UnknownHostException("blocked: $url")
+            }
+        }
+        val stream = SerienstreamSource().resolve(
+            Hoster("VOE", "Deutsch", "https://serienstream.to/r?t=play"),
+            "https://serienstream.to/serie/dark/staffel-1/episode-1"
+        )
+        assertTrue("no playlist: ${stream.url}", stream.url.contains(".m3u8"))
+        assertTrue("working domain not used: $posted", posted.any {
+            it == "https://serienstream.cx/r|cx-csrf|cx-step"
+        })
+        assertEquals("https://serienstream.cx", SourceDomains.base(SourceId.SERIENSTREAM))
+    }
+
+    @Test
+    fun vidmolyGatePostRedirectUsesWorkingDomain() = runBlocking {
+        val posted = Collections.synchronizedList(ArrayList<String>())
+        Net.transport = { url ->
+            when (url) {
+                "https://vidmoly.biz/embed-abc123.html" ->
+                    """<script>var player = player.setup({ sources: [{ file: 'https://cdn.example/hls/master.m3u8?t=1&s=2' }] });</script>"""
+                else -> throw UnknownHostException("down")
+            }
+        }
+        Net.redirectTransport = { url ->
+            when (url) {
+                "https://serienstream.to/r?t=play",
+                "https://serienstream.cx/r?t=play" -> 200 to null
+                else -> throw UnknownHostException("blocked")
+            }
+        }
+        Net.followTransport = { url ->
+            when (url) {
+                "https://serienstream.to/serie/dark/staffel-1/episode-1" ->
+                    url to csrfPage("to-csrf")
+                "https://serienstream.cx/serie/dark/staffel-1/episode-1" ->
+                    url to csrfPage("cx-csrf")
+                "https://serienstream.to/r?t=play" ->
+                    url to bridgePage("serienstream.to", "to-step")
+                "https://serienstream.cx/r?t=play" ->
+                    url to bridgePage("serienstream.cx", "cx-step")
+                else -> throw UnknownHostException("blocked: $url")
+            }
+        }
+        Net.formFollowTransport = { url, fields, _ ->
+            posted += "$url|${fields["_token"]}|${fields["t"]}"
+            when (url) {
+                "https://serienstream.to/r" ->
+                    url to bridgePage("serienstream.to", "to-step-2")
+                "https://serienstream.cx/r" ->
+                    "https://vidmoly.biz/embed-abc123.html" to ""
+                else -> throw UnknownHostException("blocked: $url")
+            }
+        }
+        val stream = SerienstreamSource().resolve(
+            Hoster("Vidmoly", "Deutsch", "https://serienstream.to/r?t=play"),
+            "https://serienstream.to/serie/dark/staffel-1/episode-1"
+        )
+        assertEquals("https://cdn.example/hls/master.m3u8?t=1&s=2", stream.url)
+        assertTrue("working domain not used: $posted", posted.any {
+            it == "https://serienstream.cx/r|cx-csrf|cx-step"
+        })
+        assertEquals("https://serienstream.cx", SourceDomains.base(SourceId.SERIENSTREAM))
+    }
+
+    @Test
     fun filmoHosterFailureDoesNotSwitchDomain() = runBlocking {
         var pageRequests = 0
         Net.transport = { url ->
@@ -618,5 +807,131 @@ class SourceDomainsTest {
         assertTrue("hoster error expected", result.isFailure)
         assertEquals("https://filmo.to", SourceDomains.base(SourceId.FILMO))
         assertEquals(0, pageRequests)
+    }
+
+    private fun altchaHex(salt: String, number: Int): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest((salt + number).toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    private fun altchaJson(salt: String, number: Int): String =
+        """{"algorithm":"SHA-256","challenge":"${altchaHex(salt, number)}",
+            "maxnumber":100000,"salt":"$salt","signature":"sig"}"""
+
+    private fun altchaPage(token: String, challengeUrl: String): String =
+        """<html><head><meta name="csrf-token" content="$token"></head><body>
+            <div id="episode-redirect-gate-root" data-redirect-gate-tier="turnstile_altcha"
+                data-altcha-challenge-url="$challengeUrl"></div>
+        </body></html>"""
+
+    @Test
+    fun altchaSolverBuildsValidProof() {
+        val salt = "test-salt"
+        val number = 42
+        val encoded = AltchaSolver.solveJson(altchaJson(salt, number))
+        val payload = String(Base64.getDecoder().decode(encoded), Charsets.UTF_8)
+        val root = Json.parseToJsonElement(payload).jsonObject
+        assertEquals("SHA-256", root["algorithm"]!!.jsonPrimitive.content)
+        assertEquals(altchaHex(salt, number), root["challenge"]!!.jsonPrimitive.content)
+        assertEquals(number, root["number"]!!.jsonPrimitive.int)
+        assertEquals(salt, root["salt"]!!.jsonPrimitive.content)
+        assertEquals("sig", root["signature"]!!.jsonPrimitive.content)
+        assertNull(AltchaSolver.solveJson(altchaJson(salt, number).replace("SHA-256", "MD5")))
+        assertNull(AltchaSolver.solveJson("not json"))
+    }
+
+    @Test
+    fun redirectGateSolvesAltchaAndKeepsMainDomain() = runBlocking {
+        val salt = "gate-salt"
+        val number = 77
+        val challengeUrl = "https://serienstream.to/api/inline/verify-init"
+        val posted = Collections.synchronizedList(ArrayList<String>())
+        Net.followTransport = { url ->
+            when (url) {
+                "https://serienstream.to/serie/dark/staffel-1/episode-1" ->
+                    url to altchaPage("to-csrf", challengeUrl)
+                "https://serienstream.to/r?t=play" ->
+                    url to bridgePage("serienstream.to", "to-step")
+                else -> throw UnknownHostException("blocked: $url")
+            }
+        }
+        Net.transport = { url ->
+            if (url == challengeUrl) altchaJson(salt, number)
+            else throw UnknownHostException("blocked: $url")
+        }
+        Net.formFollowTransport = { url, fields, _ ->
+            posted += "$url|${fields["_token"]}|${fields["t"]}|${fields["altcha"]}"
+            when {
+                url == "https://serienstream.to/r" && fields["altcha"] == null ->
+                    url to bridgePage("serienstream.to", "to-step-2")
+                url == "https://serienstream.to/r" && fields["altcha"] != null ->
+                    "https://juliaeachsomeone.com/e/nrn8djmpn2mm" to fixture("voe_embed.html")
+                else -> throw UnknownHostException("blocked: $url")
+            }
+        }
+        val stream = SerienstreamSource().resolve(
+            Hoster("VOE", "Deutsch", "https://serienstream.to/r?t=play"),
+            "https://serienstream.to/serie/dark/staffel-1/episode-1"
+        )
+        assertTrue("no playlist: ${stream.url}", stream.url.contains(".m3u8"))
+        assertEquals("https://serienstream.to", SourceDomains.base(SourceId.SERIENSTREAM))
+        assertEquals(2, posted.size)
+        val second = posted[1]
+        assertTrue("altcha missing: $second", second.startsWith("https://serienstream.to/r|to-csrf|to-step|"))
+        val payload = String(
+            Base64.getDecoder().decode(second.substringAfterLast('|')),
+            Charsets.UTF_8
+        )
+        val root = Json.parseToJsonElement(payload).jsonObject
+        assertEquals(number, root["number"]!!.jsonPrimitive.int)
+        assertTrue("alternative domain tried: $posted", posted.none { it.contains("serienstream.cx") })
+    }
+
+    @Test
+    fun vidmolyGateSolvesAltchaAndKeepsMainDomain() = runBlocking {
+        val salt = "gate-salt"
+        val number = 31
+        val challengeUrl = "https://serienstream.to/api/inline/verify-init"
+        val posted = Collections.synchronizedList(ArrayList<String>())
+        Net.redirectTransport = { url ->
+            if (url == "https://serienstream.to/r?t=vid") 200 to null
+            else throw UnknownHostException("blocked: $url")
+        }
+        Net.followTransport = { url ->
+            when (url) {
+                "https://serienstream.to/serie/dark/staffel-1/episode-1" ->
+                    url to altchaPage("to-csrf", challengeUrl)
+                "https://serienstream.to/r?t=vid" ->
+                    url to bridgePage("serienstream.to", "to-step")
+                else -> throw UnknownHostException("blocked: $url")
+            }
+        }
+        Net.transport = { url ->
+            when (url) {
+                challengeUrl -> altchaJson(salt, number)
+                "https://vidmoly.biz/embed-abc123.html" ->
+                    """<script>var player = player.setup({ sources: [{ file: 'https://cdn.example/hls/master.m3u8?t=1&s=2' }] });</script>"""
+                else -> throw UnknownHostException("blocked: $url")
+            }
+        }
+        Net.formFollowTransport = { url, fields, _ ->
+            posted += "$url|${fields["_token"]}|${fields["t"]}|${fields["altcha"]}"
+            when {
+                url == "https://serienstream.to/r" && fields["altcha"] == null ->
+                    url to bridgePage("serienstream.to", "to-step-2")
+                url == "https://serienstream.to/r" && fields["altcha"] != null ->
+                    "https://vidmoly.biz/embed-abc123.html" to ""
+                else -> throw UnknownHostException("blocked: $url")
+            }
+        }
+        val stream = SerienstreamSource().resolve(
+            Hoster("Vidmoly", "Deutsch", "https://serienstream.to/r?t=vid"),
+            "https://serienstream.to/serie/dark/staffel-1/episode-1"
+        )
+        assertEquals("https://cdn.example/hls/master.m3u8?t=1&s=2", stream.url)
+        assertEquals("https://serienstream.to", SourceDomains.base(SourceId.SERIENSTREAM))
+        assertEquals(2, posted.size)
+        assertTrue("altcha missing: ${posted[1]}", posted[1].contains("|to-step|"))
+        assertTrue("alternative domain tried: $posted", posted.none { it.contains("serienstream.cx") })
     }
 }

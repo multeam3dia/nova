@@ -290,8 +290,12 @@ class AniworldSource : ContentSource {
 
     override suspend fun resolve(hoster: Hoster, pageUrl: String): Stream = Extractors.resolve(
         hoster.name,
-        SourceDomains.rewrite(id, hoster.url),
-        SourceDomains.rewrite(id, pageUrl)
+        hoster.url,
+        SourceDomains.rewrite(id, pageUrl),
+        follow = { url, referer -> SourceDomains.followHoster(id, url, referer) },
+        redirect = { url, referer, timeout ->
+            SourceDomains.redirectHoster(id, url, referer, timeout)
+        }
     )
 
     // AniWorld lists audio and subtitle availability with /genre/ links too.
